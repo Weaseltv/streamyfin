@@ -5,6 +5,7 @@ import { NeonHeader } from "@/components/common/NeonHeader";
 import {
   neonRootScreenOptions,
   nestedTabPageScreenOptions,
+  settingsPageScreenOptions,
   stackScreenOptions,
 } from "@/components/stacks/NestedTabPageStack";
 import { ItemNavigationProvider } from "@/providers/ItemNavigationProvider";
@@ -118,6 +119,7 @@ function TabStack() {
       <Stack.Screen
         name='settings/playback-controls/page'
         options={{
+          ...settingsPageScreenOptions,
           title: t("home.settings.playback_controls.title"),
           headerShown: !Platform.isTV,
           headerBlurEffect: "none",
@@ -128,6 +130,7 @@ function TabStack() {
       <Stack.Screen
         name='settings/audio-subtitles/page'
         options={{
+          ...settingsPageScreenOptions,
           title: t("home.settings.audio_subtitles.title"),
           headerShown: !Platform.isTV,
           headerBlurEffect: "none",
@@ -138,6 +141,7 @@ function TabStack() {
       <Stack.Screen
         name='settings/appearance/page'
         options={{
+          ...settingsPageScreenOptions,
           title: t("home.settings.appearance.title"),
           headerShown: !Platform.isTV,
           headerBlurEffect: "none",
@@ -148,6 +152,7 @@ function TabStack() {
       <Stack.Screen
         name='settings/appearance/hide-libraries/page'
         options={{
+          ...settingsPageScreenOptions,
           title: t("home.settings.other.hide_libraries"),
           headerShown: !Platform.isTV,
           headerBlurEffect: "none",
@@ -218,6 +223,7 @@ function TabStack() {
       <Stack.Screen
         name='settings/logs/page'
         options={{
+          ...settingsPageScreenOptions,
           title: t("home.settings.logs.logs_title"),
           headerShown: !Platform.isTV,
           headerBlurEffect: "none",

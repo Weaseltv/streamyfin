@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { type StyleProp, View, type ViewStyle } from "react-native";
-import { glowOf } from "@/constants/Colors";
-import { Sizes } from "@/constants/neon";
+import { glowOf, isSettingsLook } from "@/constants/Colors";
+import { Sizes, textGlow } from "@/constants/neon";
 import { useAccent } from "@/utils/atoms/pageAccent";
 import { SectionRule } from "./SectionHeader";
 import { Text } from "./Text";
@@ -23,7 +23,8 @@ interface Props {
 /**
  * Page head as on WeaselPlex TV: eyebrow (Exo 2 700 upper in the glow
  * colour), Audiowide uppercase title, optional trailing count, and the 3pt
- * section rule with its glow. 16 gutter.
+ * section rule with its glow. 16 gutter. In Settings (`isSettingsLook`) the
+ * title is in the accent with a soft glow, as on the TV.
  */
 export const PageHead: React.FC<Props> = ({
   eyebrow,
@@ -35,6 +36,7 @@ export const PageHead: React.FC<Props> = ({
   bleedRule = false,
 }) => {
   const accent = useAccent(accentProp);
+  const settingsLook = isSettingsLook(accent);
   const gutter = { paddingHorizontal: Sizes.gutter };
   return (
     <View style={[!bleedRule && gutter, { paddingTop: 12 }, style]}>
@@ -50,9 +52,9 @@ export const PageHead: React.FC<Props> = ({
           ) : null}
           <Text
             variant='pageTitle'
-            accent='#FFFFFF'
+            accent={settingsLook ? accent : "#FFFFFF"}
             numberOfLines={2}
-            style={{ marginTop: 2 }}
+            style={[{ marginTop: 2 }, settingsLook && textGlow(accent)]}
           >
             {title}
           </Text>

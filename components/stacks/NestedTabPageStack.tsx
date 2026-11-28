@@ -8,6 +8,12 @@ import { FontFace } from "@/constants/neon";
 
 type ICommonScreenOptions = ComponentProps<typeof Stack.Screen>["options"];
 
+const headerTitleStyle = {
+  ...FontFace.display,
+  fontSize: 24,
+  color: NeonBoard.text,
+};
+
 /**
  * Applied via `<Stack screenOptions={...}>` in every tab layout.
  *
@@ -36,14 +42,20 @@ export const stackScreenOptions: ICommonScreenOptions = {
   headerTintColor: NeonBoard.text,
   headerBackButtonDisplayMode: "minimal",
   headerStyle: { backgroundColor: NeonBoard.stage },
-  headerTitleStyle: {
-    ...FontFace.display,
-    fontSize: 24,
-    color: NeonBoard.text,
-  },
+  headerTitleStyle,
   headerShadowVisible: false,
   contentStyle: { backgroundColor: NeonBoard.stage },
   scrollEdgeEffects: { top: "hidden" },
+};
+
+/**
+ * The Settings pages opened from the Settings list: the title in the Settings
+ * yellow, as on WeaselPlex TV (owner's "Option C", 2026-11-28). The iPhone's
+ * native title can't draw the TV's glow, so these titles go without it on
+ * both phones; the SETTINGS page head has it.
+ */
+export const settingsPageScreenOptions: ICommonScreenOptions = {
+  headerTitleStyle: { ...headerTitleStyle, color: NeonBoard.settings },
 };
 
 /** Tab roots: the brand row instead of a native title. */
