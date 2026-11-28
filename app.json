@@ -172,7 +172,10 @@
         {
           "backgroundColor": "#050608",
           "image": "./assets/images/weaselplex-launch-logo.png",
-          "imageWidth": 200
+          "imageWidth": 200,
+          "android": {
+            "imageWidth": 152
+          }
         }
       ],
       [
