@@ -1,10 +1,19 @@
+import { Ionicons } from "@expo/vector-icons";
 import { useAtomValue, useSetAtom } from "jotai";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Linking, Platform, TouchableOpacity, View } from "react-native";
-import { Button } from "@/components/Button";
+import { Linking, Platform, Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "@/components/common/Text";
+import {
+  SETTINGS_PAGE_PADDING,
+  SETTINGS_SECTION_GAP,
+  SettingsCard,
+  SettingsIconTile,
+  SettingsPrimaryButton,
+  SettingsScrollPage,
+} from "@/components/settings/SettingsLook";
 import { NeonBoard } from "@/constants/Colors";
 import { glowRule, Scrims } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
@@ -38,6 +47,7 @@ const ExpoCamera: ExpoCameraModule | null = Platform.isTV
 export const QuickConnectScanScreen: React.FC = () => {
   const { t } = useTranslation();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const accent = useAccent();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
@@ -131,93 +141,66 @@ export const QuickConnectScanScreen: React.FC = () => {
 
   if (screenState === "no-permission") {
     return (
-      <View className='flex-1 bg-stage'>
-        <View className='flex-1 items-center justify-center p-8'>
-          <Text variant='pageTitle' className='mb-3 text-center'>
-            {t("companion_login.error_permission_denied")}
-          </Text>
-
-          <View className='mt-4 self-stretch'>
-            <Button onPress={() => Linking.openSettings()} accent={accent}>
-              {t("companion_login.open_settings")}
-            </Button>
-          </View>
-
-          <View className='mt-3 self-stretch'>
-            <Button onPress={handleDone} color='white' variant='border'>
-              {t("companion_login.done")}
-            </Button>
-          </View>
-        </View>
-      </View>
+      <ScanStatus
+        icon='camera-outline'
+        title={t("companion_login.error_permission_denied")}
+      >
+        <SettingsPrimaryButton
+          label={t("companion_login.open_settings")}
+          icon='settings-outline'
+          onPress={() => Linking.openSettings()}
+        />
+        <SecondaryButton
+          label={t("companion_login.done")}
+          onPress={handleDone}
+        />
+      </ScanStatus>
     );
   }
 
   if (screenState === "success") {
     return (
-      <View className='flex-1 bg-stage'>
-        <View className='flex-1 items-center justify-center p-8'>
-          <Text variant='pageTitle' className='mb-3 text-center'>
-            {t("home.settings.quick_connect.quick_connect_authorized")}
-          </Text>
-
-          <Text variant='body' muted className='mb-8 text-center'>
-            {t("home.settings.quick_connect.tv_signed_in")}
-          </Text>
-
-          <View className='self-stretch'>
-            <Button onPress={handleDone} accent={accent}>
-              {t("companion_login.done")}
-            </Button>
-          </View>
-        </View>
-      </View>
+      <ScanStatus
+        icon='checkmark-circle-outline'
+        title={t("home.settings.quick_connect.quick_connect_authorized")}
+        detail={t("home.settings.quick_connect.tv_signed_in")}
+      >
+        <SettingsPrimaryButton
+          label={t("companion_login.done")}
+          icon='checkmark'
+          onPress={handleDone}
+        />
+      </ScanStatus>
     );
   }
 
   if (screenState === "error") {
     return (
-      <View className='flex-1 bg-stage'>
-        <View className='flex-1 items-center justify-center p-8'>
-          <Text
-            variant='pageTitle'
-            className='mb-3 text-center'
-            style={{ color: NeonBoard.red }}
-          >
-            {t("home.settings.quick_connect.error")}
-          </Text>
-
-          <Text variant='body' muted className='mb-8 text-center'>
-            {errorMessage}
-          </Text>
-
-          <View className='mt-4 flex-row gap-3 self-stretch'>
-            <View className='flex-1'>
-              <Button onPress={handleScanAgain} accent={accent}>
-                {t("companion_login.scan_again")}
-              </Button>
-            </View>
-
-            <View className='flex-1'>
-              <Button onPress={handleDone} color='white' variant='border'>
-                {t("companion_login.done")}
-              </Button>
-            </View>
-          </View>
-        </View>
-      </View>
+      <ScanStatus
+        icon='alert-circle-outline'
+        tint={NeonBoard.red}
+        title={t("home.settings.quick_connect.error")}
+        detail={errorMessage}
+      >
+        <SettingsPrimaryButton
+          label={t("companion_login.scan_again")}
+          icon='scan-outline'
+          onPress={handleScanAgain}
+        />
+        <SecondaryButton
+          label={t("companion_login.done")}
+          onPress={handleDone}
+        />
+      </ScanStatus>
     );
   }
 
   if (screenState === "authorizing") {
     return (
-      <View className='flex-1 bg-stage'>
-        <View className='flex-1 items-center justify-center p-8'>
-          <Text variant='section' style={{ color: NeonBoard.warn }}>
-            {t("home.settings.quick_connect.authorizing")}
-          </Text>
-        </View>
-      </View>
+      <ScanStatus
+        icon='hourglass-outline'
+        title={t("home.settings.quick_connect.authorizing")}
+      />
     );
   }
 
@@ -226,21 +209,29 @@ export const QuickConnectScanScreen: React.FC = () => {
   if (!CameraView) {
     // Builds without the camera module: nothing to scan with.
     return (
-      <View className='flex-1 bg-stage items-center justify-center p-8'>
-        <Text variant='body' muted className='mb-6 text-center'>
-          {t("home.settings.quick_connect.camera_unavailable")}
-        </Text>
-        <View className='self-stretch'>
-          <Button onPress={handleDone} color='white' variant='border'>
-            {t("companion_login.done")}
-          </Button>
-        </View>
-      </View>
+      <ScanStatus
+        icon='camera-outline'
+        title={t("home.settings.quick_connect.camera_unavailable")}
+      >
+        <SecondaryButton
+          label={t("companion_login.done")}
+          onPress={handleDone}
+        />
+      </ScanStatus>
     );
   }
 
+  // The camera fills the screen under the Settings heading; the frame, the
+  // instructions and the code fallback sit over a flat scrim.
   return (
-    <View className='flex-1 bg-video items-center justify-center'>
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: NeonBoard.video,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
       {cameraPermissionGranted && (
         <CameraView
           style={{
@@ -263,8 +254,15 @@ export const QuickConnectScanScreen: React.FC = () => {
         style={{ backgroundColor: Scrims.modal }}
       />
 
-      {/* Center scan area: a square accent frame with a glow */}
-      <View className='items-center px-8'>
+      {/* Center scan area: a square yellow frame with a glow */}
+      <View
+        style={{
+          alignSelf: "stretch",
+          alignItems: "center",
+          paddingHorizontal: SETTINGS_PAGE_PADDING,
+          paddingBottom: insets.bottom,
+        }}
+      >
         <View
           style={[
             {
@@ -272,28 +270,119 @@ export const QuickConnectScanScreen: React.FC = () => {
               width: 250,
               borderWidth: 2,
               borderColor: accent,
+              borderRadius: 18,
             },
             glowRule(accent),
           ]}
         />
 
-        <Text variant='body' className='mt-6 text-center'>
+        <Text
+          variant='settingsLabel'
+          style={{ marginTop: 24, textAlign: "center" }}
+        >
           {t("companion_login.align_qr")}
         </Text>
 
-        <Text variant='meta' muted className='mt-2 text-center'>
+        <Text
+          variant='meta'
+          muted
+          style={{ marginTop: 8, textAlign: "center" }}
+        >
           {t("home.settings.quick_connect.scan_hint")}
         </Text>
 
-        <TouchableOpacity
-          onPress={handleTypeCodeInstead}
-          className='mt-4 px-5 py-2'
-        >
-          <Text variant='chip' accent={accent}>
-            {t("home.settings.quick_connect.type_code_instead")}
-          </Text>
-        </TouchableOpacity>
+        <View style={{ alignSelf: "stretch", marginTop: 24 }}>
+          <SecondaryButton
+            label={t("home.settings.quick_connect.type_code_instead")}
+            icon='keypad-outline'
+            onPress={handleTypeCodeInstead}
+          />
+        </View>
       </View>
     </View>
   );
 };
+
+/**
+ * A scan result or problem on the Settings stage: one panel with an icon
+ * tile, the message and grey detail, and the actions under it.
+ */
+const ScanStatus: React.FC<
+  React.PropsWithChildren<{
+    icon: keyof typeof Ionicons.glyphMap;
+    title: string;
+    detail?: string | null;
+    tint?: string;
+  }>
+> = ({ icon, title, detail, tint = NeonBoard.settings, children }) => (
+  <SettingsScrollPage
+    contentContainerStyle={{ paddingTop: SETTINGS_SECTION_GAP }}
+  >
+    <SettingsCard
+      style={{
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 14,
+        padding: 16,
+      }}
+    >
+      <SettingsIconTile icon={icon} color={tint} />
+      <View style={{ flex: 1, minWidth: 0, gap: 4, paddingTop: 5 }}>
+        <Text
+          variant='settingsLabel'
+          style={tint === NeonBoard.red ? { color: NeonBoard.red } : null}
+        >
+          {title}
+        </Text>
+        {detail ? (
+          <Text variant='meta' muted>
+            {detail}
+          </Text>
+        ) : null}
+      </View>
+    </SettingsCard>
+    {children ? (
+      <View style={{ gap: 12, paddingTop: 20 }}>{children}</View>
+    ) : null}
+  </SettingsScrollPage>
+);
+
+/**
+ * The second action beside `SettingsPrimaryButton`: a Settings panel with a
+ * yellow border and yellow label, so the filled button stays the main one.
+ */
+const SecondaryButton: React.FC<{
+  label: string;
+  onPress: () => void;
+  icon?: keyof typeof Ionicons.glyphMap;
+}> = ({ label, onPress, icon }) => (
+  <Pressable
+    onPress={onPress}
+    accessibilityRole='button'
+    accessibilityLabel={label}
+    style={({ pressed }) => ({
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 10,
+      minHeight: 56,
+      paddingHorizontal: 18,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: NeonBoard.settingsBorder,
+      backgroundColor: NeonBoard.settingsPanel,
+      opacity: pressed ? 0.8 : 1,
+    })}
+  >
+    {icon ? (
+      <Ionicons name={icon} size={22} color={NeonBoard.settings} />
+    ) : null}
+    <Text
+      variant='settingsLabel'
+      accent={NeonBoard.settings}
+      style={{ textAlign: "center", flexShrink: 1 }}
+    >
+      {label}
+    </Text>
+  </Pressable>
+);

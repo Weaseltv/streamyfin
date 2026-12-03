@@ -3,11 +3,26 @@ import { useAtomValue } from "jotai";
 import type React from "react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { Chip } from "@/components/common/Chip";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { Text } from "@/components/common/Text";
-import { NeonBoard } from "@/constants/Colors";
+import { ListItem } from "@/components/list/ListItem";
+import {
+  DropdownTrigger,
+  type OptionGroup,
+  PlatformDropdown,
+} from "@/components/PlatformDropdown";
+import {
+  SettingsCard,
+  SettingsDivider,
+  SettingsNote,
+  SettingsSectionLabel,
+  settingsAwareAccent,
+  useInSettingsPage,
+} from "@/components/settings/SettingsLook";
+import { isSettingsLook, NeonBoard } from "@/constants/Colors";
+import { useAccent } from "@/utils/atoms/pageAccent";
 import {
   type CustomHeader,
   customHeadersVersionAtom,
@@ -75,6 +90,106 @@ export function CustomHeaderSelector({
     () => Object.keys(getJellyfinHeaders(serverUrl)),
     [serverUrl, customHeadersVersion],
   );
+
+  const inSettingsPage = useInSettingsPage();
+  const accent = settingsAwareAccent(inSettingsPage, null, useAccent());
+  const settingsLook =
+    !Platform.isTV && inSettingsPage && isSettingsLook(accent);
+
+  const sourceLabels: Record<HeaderSource, string> = {
+    jellyfin: t("custom_headers.source_jellyfin"),
+    custom: t("custom_headers.source_custom"),
+    none: t("custom_headers.source_none"),
+  };
+  const sourceGroups: OptionGroup[] = [
+    {
+      options: (["jellyfin", "custom", "none"] as HeaderSource[]).map(
+        (source) => ({
+          type: "radio" as const,
+          label: sourceLabels[source],
+          value: source,
+          selected: config.source === source,
+          onPress: () => setSource(source),
+          disabled: source === "jellyfin" && !serverUrl,
+        }),
+      ),
+    },
+  ];
+
+  // In Settings: the section label, one panel with a picker for where the
+  // headers come from (in place of the three chips) and what that source
+  // sends, and the explanation in grey under the panel.
+  if (settingsLook)
+    return (
+      <View>
+        {title ? <SettingsSectionLabel title={title} /> : null}
+        <SettingsCard>
+          <ListItem title={t("home.settings.network.header_source")}>
+            <PlatformDropdown
+              groups={sourceGroups}
+              trigger={<DropdownTrigger value={sourceLabels[config.source]} />}
+              title={t("home.settings.network.header_source")}
+            />
+          </ListItem>
+          <SettingsDivider />
+          {config.source === "jellyfin" ? (
+            <View
+              style={{ paddingVertical: 14, paddingHorizontal: 16, gap: 8 }}
+            >
+              <Text variant='meta' muted>
+                {t("custom_headers.using_jellyfin_headers")}
+              </Text>
+              {jellyfinHeaderNames.length === 0 ? (
+                <Text variant='meta' muted>
+                  {t("custom_headers.no_jellyfin_headers")}
+                </Text>
+              ) : (
+                jellyfinHeaderNames.map((name) => (
+                  <View
+                    key={name}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
+                    <Feather
+                      name='check'
+                      size={16}
+                      color={NeonBoard.settings}
+                    />
+                    <Text variant='settingsDetail'>{name}</Text>
+                  </View>
+                ))
+              )}
+            </View>
+          ) : null}
+          {config.source === "custom" ? (
+            <CustomHeaderList
+              headers={config.customHeaders}
+              onChange={setHeaders}
+              onCommit={commitHeaders}
+              settingsPanel
+            />
+          ) : null}
+          {config.source === "none" ? (
+            <View
+              style={{
+                minHeight: 64,
+                justifyContent: "center",
+                paddingVertical: 12,
+                paddingHorizontal: 16,
+              }}
+            >
+              <Text variant='meta' muted>
+                {t("custom_headers.integration_none")}
+              </Text>
+            </View>
+          ) : null}
+        </SettingsCard>
+        {description ? <SettingsNote>{description}</SettingsNote> : null}
+      </View>
+    );
 
   return (
     <View className='mt-4'>

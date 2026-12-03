@@ -12,7 +12,7 @@ export const KefinTweaksSettings = () => {
   const locked = pluginSettings?.useKefinTweaks?.locked === true;
 
   return (
-    <ListGroup>
+    <ListGroup title={t("home.settings.plugins.kefinTweaks.watchlist_title")}>
       <ListItem
         title={t("home.settings.plugins.kefinTweaks.watchlist_enabler")}
         disabledByAdmin={locked}

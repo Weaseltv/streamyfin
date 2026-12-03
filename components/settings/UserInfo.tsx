@@ -1,39 +1,28 @@
-import { Feather } from "@expo/vector-icons";
-import { useAtom, useSetAtom } from "jotai";
+import { useSetAtom } from "jotai";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
-import { NeonBoard } from "@/constants/Colors";
+import { SettingsDangerButton } from "@/components/settings/SettingsLook";
 import { useAppUpdate } from "@/hooks/useAppUpdate";
-import { apiAtom, useJellyfin, userAtom } from "@/providers/JellyfinProvider";
+import { useJellyfin } from "@/providers/JellyfinProvider";
 import { appUpdatePromptAtom } from "@/utils/atoms/appUpdate";
 import { useAccent } from "@/utils/atoms/pageAccent";
-import { serverHost } from "@/utils/serverHost";
 import { getVersionInfo } from "@/utils/version";
 import { useConfirmDialog } from "../common/ConfirmDialog";
 import { ListGroup } from "../list/ListGroup";
-import { ListItem, useRowFilled } from "../list/ListItem";
-
-/** Log out's arrow: red, dark on the row's solid Settings fill like the label. */
-const LogOutArrow = () => (
-  <Feather
-    name='arrow-right'
-    size={18}
-    color={useRowFilled() ? NeonBoard.onAccent : NeonBoard.red}
-  />
-);
+import { ListItem } from "../list/ListItem";
 
 interface Props extends ViewProps {
   accent?: string;
 }
 
 /**
- * ACCOUNT: Server, User and Version info rows, then Log out as a red row
- * that confirms through the P14 dialog.
+ * The end of the Settings page, as in the WeaselTV app: ABOUT (App version,
+ * and Check for updates on Android phones), then 32pt down the red Log out
+ * button, which confirms through the P14 dialog. Who is signed in and the
+ * server are on the Status card (`SettingsStatusCard`).
  */
 export const UserInfo: React.FC<Props> = ({ accent: accentProp, ...props }) => {
   const accent = useAccent(accentProp);
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
   const { logout } = useJellyfin();
   const { t } = useTranslation();
   const { confirm, dialog } = useConfirmDialog();
@@ -87,24 +76,11 @@ export const UserInfo: React.FC<Props> = ({ accent: accentProp, ...props }) => {
 
   return (
     <View {...props}>
-      <ListGroup
-        title={t("home.settings.user_info.user_info_title")}
-        accent={accent}
-      >
-        <ListItem
-          icon='server-outline'
-          title={t("home.settings.user_info.server")}
-          value={serverHost(api?.basePath) || api?.basePath}
-        />
-        <ListItem
-          icon='person-outline'
-          title={t("home.settings.user_info.user")}
-          value={user?.Name}
-        />
+      <ListGroup title={t("home.settings.about.title")} accent={accent}>
         <ListItem
           icon='information-circle-outline'
           title={t("home.settings.user_info.app_version")}
-          value={version}
+          subtitle={version}
         />
         {showUpdates && (
           <ListItem
@@ -114,15 +90,13 @@ export const UserInfo: React.FC<Props> = ({ accent: accentProp, ...props }) => {
             onPress={onCheckForUpdates}
           />
         )}
-        <ListItem
-          icon='power-outline'
-          textColor='red'
-          title={t("home.settings.log_out_button")}
-          onPress={onLogout}
-        >
-          <LogOutArrow />
-        </ListItem>
       </ListGroup>
+      <View style={{ paddingTop: 32 }}>
+        <SettingsDangerButton
+          label={t("home.settings.log_out_button")}
+          onPress={onLogout}
+        />
+      </View>
       {dialog}
     </View>
   );

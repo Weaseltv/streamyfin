@@ -3,13 +3,22 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
-import { Stepper } from "@/components/inputs/Stepper";
 import { useSettings } from "@/utils/atoms/settings";
-import { Text } from "../common/Text";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 import { DropdownTrigger, PlatformDropdown } from "../PlatformDropdown";
 import { useMedia } from "./MediaContext";
+import { sameValue, steppedValues } from "./MpvSubtitleSettings";
+import { SettingsNote } from "./SettingsLook";
+
+/** The former stepper's range: 0.1x to 3.0x in 0.1 steps. */
+const SUBTITLE_SCALE = { min: 0.1, max: 3.0, step: 0.1 };
+
+/** "1.0x", "0.5x", "1.25x", as the player's size menu writes them. */
+const scaleLabel = (scale: number) => {
+  const hundredths = Math.round(scale * 100);
+  return `${hundredths % 10 === 0 ? scale.toFixed(1) : hundredths / 100}x`;
+};
 
 interface Props extends ViewProps {}
 
@@ -85,20 +94,48 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
     ];
   }, [settings?.subtitleMode, t, updateSettings]);
 
+  const subtitleScale = settings?.mpvSubtitleScale ?? 1.0;
+  const subtitleSizeLocked = pluginSettings?.subtitleSize?.locked;
+  const subtitleSizeOptionGroups = useMemo(() => {
+    const options = steppedValues(
+      SUBTITLE_SCALE.min,
+      SUBTITLE_SCALE.max,
+      SUBTITLE_SCALE.step,
+      subtitleScale,
+    ).map((value) => ({
+      type: "radio" as const,
+      label: scaleLabel(value),
+      value: String(value),
+      selected: sameValue(value, subtitleScale),
+      onPress: () => updateSettings({ mpvSubtitleScale: value }),
+    }));
+    return [{ options }];
+  }, [subtitleScale, updateSettings]);
+  const subtitleSizeTrigger = (
+    <DropdownTrigger
+      value={scaleLabel(subtitleScale)}
+      disabled={subtitleSizeLocked}
+    />
+  );
+
+  const subtitleModeLocked = pluginSettings?.subtitleMode?.locked;
+  const subtitleModeTrigger = (
+    <DropdownTrigger
+      value={
+        (settings?.subtitleMode &&
+          t(subtitleModeKeys[settings.subtitleMode])) ||
+        t("home.settings.subtitles.loading")
+      }
+      disabled={subtitleModeLocked}
+    />
+  );
+
   if (isTv) return null;
   if (!settings) return null;
 
   return (
     <View {...props}>
-      <ListGroup
-        className='mb-4'
-        title={t("home.settings.subtitles.subtitle_title")}
-        description={
-          <Text variant='meta' muted>
-            {t("home.settings.subtitles.subtitle_hint")}
-          </Text>
-        }
-      >
+      <ListGroup title={t("home.settings.subtitles.subtitle_title")}>
         <ListItem
           stackControlOnCompact
           title={t("home.settings.subtitles.subtitle_language")}
@@ -120,24 +157,39 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
         <ListItem
           stackControlOnCompact
           title={t("home.settings.subtitles.subtitle_mode")}
-          disabled={pluginSettings?.subtitleMode?.locked}
+          disabled={subtitleModeLocked}
         >
-          <PlatformDropdown
-            groups={subtitleModeOptionGroups}
-            trigger={
-              <DropdownTrigger
-                value={
-                  t(subtitleModeKeys[settings?.subtitleMode]) ||
-                  t("home.settings.subtitles.loading")
-                }
-              />
-            }
-            title={t("home.settings.subtitles.subtitle_mode")}
-          />
+          {/* A locked choice is discarded on write, so its picker stays shut. */}
+          {subtitleModeLocked ? (
+            subtitleModeTrigger
+          ) : (
+            <PlatformDropdown
+              groups={subtitleModeOptionGroups}
+              trigger={subtitleModeTrigger}
+              title={t("home.settings.subtitles.subtitle_mode")}
+            />
+          )}
         </ListItem>
 
         <ListItem
-          title={t("home.settings.subtitles.set_subtitle_track")}
+          stackControlOnCompact
+          title={t("home.settings.subtitles.subtitle_size")}
+          disabled={subtitleSizeLocked}
+        >
+          {subtitleSizeLocked ? (
+            subtitleSizeTrigger
+          ) : (
+            <PlatformDropdown
+              groups={subtitleSizeOptionGroups}
+              trigger={subtitleSizeTrigger}
+              title={t("home.settings.subtitles.subtitle_size")}
+            />
+          )}
+        </ListItem>
+
+        <ListItem
+          title={t("home.settings.subtitles.remember_track")}
+          subtitle={t("home.settings.subtitles.remember_track_hint")}
           disabled={pluginSettings?.rememberSubtitleSelections?.locked}
         >
           <SettingSwitch
@@ -152,6 +204,7 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
         {!Platform.isTV && (
           <ListItem
             title={t("home.settings.subtitles.subtitles_on_mute")}
+            subtitle={t("home.settings.subtitles.subtitles_on_mute_hint")}
             disabled={pluginSettings?.subtitlesOnMute?.locked}
           >
             <SettingSwitch
@@ -163,23 +216,8 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
             />
           </ListItem>
         )}
-
-        <ListItem
-          title={t("home.settings.subtitles.subtitle_size")}
-          disabled={pluginSettings?.subtitleSize?.locked}
-        >
-          <Stepper
-            value={settings.mpvSubtitleScale ?? 1.0}
-            disabled={pluginSettings?.subtitleSize?.locked}
-            step={0.1}
-            min={0.1}
-            max={3.0}
-            onUpdate={(value) =>
-              updateSettings({ mpvSubtitleScale: Math.round(value * 10) / 10 })
-            }
-          />
-        </ListItem>
       </ListGroup>
+      <SettingsNote>{t("home.settings.subtitles.subtitle_hint")}</SettingsNote>
     </View>
   );
 };

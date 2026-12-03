@@ -3,27 +3,27 @@ import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { toast } from "sonner-native";
 import { useConfirmDialog } from "@/components/common/ConfirmDialog";
-import { NeonProgress } from "@/components/common/NeonProgress";
-import { SectionHeader } from "@/components/common/SectionHeader";
 import { Text } from "@/components/common/Text";
-import { Sizes } from "@/constants/neon";
+import { NeonBoard } from "@/constants/Colors";
+import { glowProgress } from "@/constants/neon";
 import { useHaptic } from "@/hooks/useHaptic";
 import { useDownload } from "@/providers/DownloadProvider";
-import { useAccent } from "@/utils/atoms/pageAccent";
-import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
+import {
+  SettingsCard,
+  SettingsDivider,
+  SettingsSectionLabel,
+} from "./SettingsLook";
 
-interface Props {
-  accent?: string;
-}
+const INK = NeonBoard.settings;
 
 /**
- * STORAGE: a 3pt usage bar in the accent (the app's share) over the rest of
- * the device's used space in `low`, a `meta` note, and Clear cache as a red
+ * STORAGE, as in the WeaselTV app's Settings: the used space at the right of
+ * the label, then one panel with a 6pt yellow bar of the device's used space,
+ * the App / Device split in grey, and "Delete all downloaded files" as a red
  * row that confirms through the P14 dialog.
  */
-export const StorageSettings: React.FC<Props> = ({ accent: accentProp }) => {
-  const accent = useAccent(accentProp);
+export const StorageSettings: React.FC = () => {
   const { deleteAllFiles, appSizeUsage } = useDownload();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -75,15 +75,13 @@ export const StorageSettings: React.FC<Props> = ({ accent: accentProp }) => {
     return ((value / total) * 100).toFixed(2);
   };
 
-  const appShare = size && size.total > 0 ? size.appSize / size.total : 0;
-  const deviceShare = size && size.total > 0 ? size.used : 0;
+  const usedShare = size && size.total > 0 ? size.used : 0;
 
   return (
     <View>
-      <SectionHeader
+      <SettingsSectionLabel
         title={t("home.settings.storage.storage_title")}
-        accent={accent}
-        count={
+        trailing={
           size
             ? t("home.settings.storage.size_used", {
                 used: Number(size.total - size.remaining).bytesToReadable(),
@@ -92,38 +90,56 @@ export const StorageSettings: React.FC<Props> = ({ accent: accentProp }) => {
             : undefined
         }
       />
-      <View style={{ paddingHorizontal: Sizes.rowLead, paddingTop: 2 }}>
-        {/* The app's share in the accent, drawn over the device's used space. */}
-        <NeonProgress
-          progress={appShare}
-          buffered={deviceShare}
-          color={accent}
-        />
-        {size ? (
-          <Text variant='meta' muted style={{ marginTop: 8 }}>
-            {t("home.settings.storage.app_usage", {
-              usedSpace: calculatePercentage(size.appSize, size.total),
-            })}
-            {" · "}
-            {t("home.settings.storage.device_usage", {
-              availableSpace: calculatePercentage(
-                size.total - size.remaining - size.appSize,
-                size.total,
-              ),
-            })}
-          </Text>
-        ) : null}
-      </View>
-      {!Platform.isTV && (
-        <ListGroup accent={accent} style={{ marginTop: 8 }}>
-          <ListItem
-            icon='trash-outline'
-            textColor='red'
-            onPress={onDeleteClicked}
-            title={t("home.settings.storage.delete_all_downloaded_files")}
-          />
-        </ListGroup>
-      )}
+      <SettingsCard>
+        <View
+          style={{ paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}
+        >
+          <View
+            style={{
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: NeonBoard.line2,
+            }}
+          >
+            <View
+              style={[
+                {
+                  height: 6,
+                  borderRadius: 3,
+                  width: `${Math.min(Math.max(usedShare, 0), 1) * 100}%`,
+                  backgroundColor: INK,
+                },
+                glowProgress(INK),
+              ]}
+            />
+          </View>
+          {size ? (
+            <Text variant='meta' muted style={{ marginTop: 12 }}>
+              {t("home.settings.storage.app_usage", {
+                usedSpace: calculatePercentage(size.appSize, size.total),
+              })}
+              {" · "}
+              {t("home.settings.storage.device_usage", {
+                availableSpace: calculatePercentage(
+                  size.total - size.remaining - size.appSize,
+                  size.total,
+                ),
+              })}
+            </Text>
+          ) : null}
+        </View>
+        {!Platform.isTV && (
+          <>
+            <SettingsDivider />
+            <ListItem
+              icon='trash-outline'
+              textColor='red'
+              onPress={onDeleteClicked}
+              title={t("home.settings.storage.delete_all_downloaded_files")}
+            />
+          </>
+        )}
+      </SettingsCard>
       {dialog}
     </View>
   );

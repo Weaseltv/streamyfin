@@ -9,6 +9,11 @@ import { useSettings } from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
+/**
+ * Settings → Appearance, laid out as the WeaselTV app's Settings: one rounded
+ * panel per section (Home page, Downloads on iPhone, Libraries), switch rows
+ * with grey subtitles and a navigation row to Hide libraries.
+ */
 export const AppearanceSettings: React.FC = () => {
   const router = useRouter();
   const { settings, updateSettings, pluginSettings } = useSettings();
@@ -25,7 +30,7 @@ export const AppearanceSettings: React.FC = () => {
 
   return (
     <DisabledSetting disabled={disabled}>
-      <ListGroup title={t("home.settings.appearance.title")}>
+      <ListGroup title={t("home.settings.appearance.home_page_section")}>
         <ListItem
           title={t("home.settings.appearance.merge_next_up_continue_watching")}
           subtitle={t(
@@ -65,7 +70,9 @@ export const AppearanceSettings: React.FC = () => {
             }
           />
         </ListItem>
-        {Platform.OS === "ios" && !Platform.isTV && (
+      </ListGroup>
+      {Platform.OS === "ios" && !Platform.isTV && (
+        <ListGroup title={t("home.settings.appearance.downloads_section")}>
           <ListItem
             title={t("home.settings.appearance.download_live_activity")}
             subtitle={t("home.settings.appearance.download_live_activity_hint")}
@@ -77,11 +84,14 @@ export const AppearanceSettings: React.FC = () => {
               }
             />
           </ListItem>
-        )}
+        </ListGroup>
+      )}
+      <ListGroup title={t("home.settings.appearance.libraries_section")}>
         <ListItem
           onPress={() =>
             router.push("/settings/appearance/hide-libraries/page")
           }
+          icon='eye-off-outline'
           title={t("home.settings.other.hide_libraries")}
           subtitle={t("home.settings.other.select_libraries_you_want_to_hide")}
           showArrow

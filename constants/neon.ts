@@ -206,6 +206,24 @@ export const Type = {
     textTransform: "uppercase",
   },
   body: { ...FontFace.body, fontSize: 15, lineHeight: 20 },
+  /** A Settings row's title, as in the WeaselTV app (Exo 2 500). */
+  settingsLabel: { ...FontFace.bodyMedium, fontSize: 18, lineHeight: 22 },
+  /** A Settings row's chosen value in its accent, as in the WeaselTV app (Exo 2 700). */
+  settingsValue: { ...FontFace.bodyBold, fontSize: 18, lineHeight: 22 },
+  /** A Settings row's read-only value at the right, in `mid`. */
+  settingsDetail: { ...FontFace.bodyMedium, fontSize: 16, lineHeight: 20 },
+  /** The Settings heading's back link ("< Settings"). */
+  settingsBack: { ...FontFace.bodyMedium, fontSize: 19, lineHeight: 24 },
+  /** The big yellow Settings button ("LOG IN ON TV"). */
+  settingsButton: {
+    ...FontFace.bodyBold,
+    fontSize: 18,
+    lineHeight: 22,
+    letterSpacing: 0.9,
+    textTransform: "uppercase",
+  },
+  /** The red stand-alone Settings action ("Log out"). */
+  settingsDanger: { ...FontFace.bodySemi, fontSize: 20, lineHeight: 24 },
   rowTitle: { ...FontFace.bodySemi, fontSize: 18, lineHeight: 22 },
   cardTitle: { ...FontFace.bodySemi, fontSize: 15, lineHeight: 19 },
   meta: { ...FontFace.body, fontSize: 14, lineHeight: 19 },

@@ -43,6 +43,7 @@
     "home.settings.logs.delete_all_logs",
     "home.suggested_episodes",
     "custom_headers.header_count_one",
-    "custom_headers.header_count_other"
+    "custom_headers.header_count_other",
+    "home.settings.media_controls.seconds_count_one"
   ]
 }

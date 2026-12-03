@@ -7,6 +7,8 @@ import { Button } from "@/components/Button";
 import { Input } from "@/components/common/Input";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { Text } from "@/components/common/Text";
+import { ListItem } from "@/components/list/ListItem";
+import { SettingsDivider } from "@/components/settings/SettingsLook";
 import { NeonBoard } from "@/constants/Colors";
 import { useCustomHeaderRows } from "@/hooks/useCustomHeaderRows";
 import {
@@ -28,6 +30,14 @@ interface CustomHeaderListProps {
    */
   onAddPreset?: () => void;
   disabled?: boolean;
+  /**
+   * Draw rows for a Settings panel the owner puts the list in (the WeaselTV
+   * look): header blocks, an Enabled switch row and a red Remove row per
+   * block, and yellow add rows, with yellow lines between them. Opt-in, so
+   * the login sheet keeps its editor even when the page accent is still the
+   * Settings yellow after a log-out.
+   */
+  settingsPanel?: boolean;
 }
 
 /** A preset's rows, or a single hand-written one, as drawn in the editor. */
@@ -73,8 +83,10 @@ export function CustomHeaderList({
   onCommit,
   onAddPreset,
   disabled,
+  settingsPanel = false,
 }: CustomHeaderListProps): React.ReactElement {
   const { t } = useTranslation();
+  const settingsLook = settingsPanel;
   const {
     rowIds,
     updateRow,
@@ -184,6 +196,121 @@ export function CustomHeaderList({
       </TouchableOpacity>
     </View>
   );
+
+  if (settingsLook) {
+    const addPresetRow = (
+      <ListItem
+        title={t("custom_headers.add_preset")}
+        icon='add-circle-outline'
+        textColor='blue'
+        disabled={disabled}
+        onPress={addPreset}
+      />
+    );
+    const addCustomRow = (
+      <ListItem
+        title={t("custom_headers.add_custom")}
+        icon='add-circle-outline'
+        textColor='blue'
+        disabled={disabled}
+        onPress={() => appendRows([{ key: "", value: "", enabled: true }])}
+      />
+    );
+
+    return (
+      <View>
+        {headers.length === 0 ? (
+          <View
+            style={{
+              minHeight: 64,
+              justifyContent: "center",
+              paddingVertical: 12,
+              paddingHorizontal: 16,
+            }}
+          >
+            <Text variant='meta' muted>
+              {t("custom_headers.no_headers")}
+            </Text>
+          </View>
+        ) : (
+          groups.map((group, groupIndex) => (
+            <View key={rowIds[group.indices[0]]}>
+              {groupIndex > 0 ? <SettingsDivider /> : null}
+              <View style={{ padding: 16, gap: 14 }}>
+                {group.preset ? (
+                  <>
+                    {/* A preset's header names are fixed, so they label the
+                        value they belong to instead of being editable fields. */}
+                    <Text variant='settingsLabel'>{group.preset.label}</Text>
+                    {group.indices.map((index) => (
+                      <View key={rowIds[index]} style={{ gap: 8 }}>
+                        <Text variant='meta' muted>
+                          {headers[index].key}
+                        </Text>
+                        {valueField(index)}
+                      </View>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    <View style={{ gap: 8 }}>
+                      <Text variant='meta' muted>
+                        {t("custom_headers.header_key")}
+                      </Text>
+                      <Input
+                        placeholder={t(
+                          "custom_headers.header_name_placeholder",
+                        )}
+                        value={headers[group.indices[0]].key}
+                        onChangeText={(key) =>
+                          updateRow(group.indices[0], { key })
+                        }
+                        onBlur={commitIfEdited}
+                        editable={!disabled}
+                        autoCapitalize='none'
+                        autoCorrect={false}
+                        autoComplete='off'
+                        importantForAutofill='no'
+                      />
+                    </View>
+                    <View style={{ gap: 8 }}>
+                      <Text variant='meta' muted>
+                        {t("custom_headers.header_value")}
+                      </Text>
+                      {valueField(group.indices[0])}
+                    </View>
+                  </>
+                )}
+              </View>
+              {/* The switch and the delete action address the whole group. */}
+              <SettingsDivider />
+              <ListItem title={t("custom_headers.enabled")}>
+                <SettingSwitch
+                  value={group.indices.every((index) => headers[index].enabled)}
+                  disabled={disabled}
+                  onValueChange={(enabled) =>
+                    updateRows(group.indices, { enabled }, true)
+                  }
+                />
+              </ListItem>
+              <SettingsDivider />
+              <ListItem
+                title={t("common.remove")}
+                icon='trash-outline'
+                textColor='red'
+                disabled={disabled}
+                onPress={() => removeRows(group.indices)}
+              />
+            </View>
+          ))
+        )}
+        <SettingsDivider />
+        {addPresetRow}
+        <SettingsDivider />
+        {addCustomRow}
+      </View>
+    );
+  }
 
   return (
     <View className='gap-y-2'>
