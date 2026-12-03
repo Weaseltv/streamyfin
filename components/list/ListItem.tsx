@@ -17,6 +17,7 @@ import {
   type ViewProps,
   type ViewStyle,
 } from "react-native";
+import { SettingsIconTile } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { glowFilledRow, glowRule, Sizes } from "@/constants/neon";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
@@ -65,6 +66,10 @@ interface Props extends ViewProps {
  * while it is pressed, or focused from a keyboard or D-pad: solid accent in
  * its glow, with dark text. A phone has no resting selection, so the fill
  * only shows under the finger.
+ *
+ * Settings rows are also laid out as in the WeaselTV app: 64pt high, the
+ * glyph in a 32pt tile, an Exo 2 500 title, a grey value and a yellow
+ * chevron, inside the rounded panel `ListGroup` draws.
  */
 export const ListItem: React.FC<PropsWithChildren<Props>> = ({
   title,
@@ -91,11 +96,12 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
   const isDisabled = disabled || disabledByAdmin;
   const pageAccent = usePageAccent();
   const accent = iconTint ?? pageAccent;
+  const settingsLook = isSettingsLook(accent);
   const rowStyle = [
     {
-      minHeight: Sizes.row,
-      paddingVertical: 10,
-      paddingLeft: Sizes.rowLead,
+      minHeight: settingsLook ? 64 : Sizes.row,
+      paddingVertical: settingsLook ? 12 : 10,
+      paddingLeft: settingsLook ? 16 : Sizes.rowLead,
       paddingRight: Sizes.gutter,
       flexDirection: "row" as const,
       alignItems: "center" as const,
@@ -122,7 +128,7 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
       {children}
     </ListItemContent>
   );
-  if (onPress && isSettingsLook(accent))
+  if (onPress && settingsLook)
     return (
       <FilledPressableRow
         {...viewProps}
@@ -209,11 +215,14 @@ const ListItemContent = ({
   filled = false,
 }: Props & { filled?: boolean }) => {
   const { width, fontScale } = useWindowDimensions();
+  const pageAccent = usePageAccent();
+  const settingsLook = isSettingsLook(iconTint ?? pageAccent);
+  // A Settings row keeps its control beside the title (the WeaselTV layout)
+  // unless the system text is enlarged.
   const stackControl =
     !Platform.isTV &&
     stackControlOnCompact &&
-    (width < 400 || fontScale > 1.15);
-  const pageAccent = usePageAccent();
+    ((!settingsLook && width < 400) || fontScale > 1.15);
   // Dark ink on the Settings row's solid accent fill.
   const ink = filled ? NeonBoard.onAccent : undefined;
   const titleColor =
@@ -250,7 +259,12 @@ const ListItemContent = ({
           gap: stackControl ? 8 : 0,
         }}
       >
-        {icon && (
+        {icon && settingsLook && (
+          <View style={{ marginRight: 14 }}>
+            <SettingsIconTile icon={icon} color={glyphColor} />
+          </View>
+        )}
+        {icon && !settingsLook && (
           <View
             style={{
               width: 24,
@@ -271,7 +285,10 @@ const ListItemContent = ({
             minWidth: 0,
           }}
         >
-          <Text variant='rowTitle' style={{ color: titleColor }}>
+          <Text
+            variant={settingsLook ? "settingsLabel" : "rowTitle"}
+            style={{ color: titleColor }}
+          >
             {title}
           </Text>
           {subtitle && (
@@ -299,9 +316,11 @@ const ListItemContent = ({
                 showed as "1.39 ·", parity round 2). */}
             <Text
               selectable={Platform.OS !== "android"}
-              variant='meta'
+              variant={settingsLook ? "settingsDetail" : "meta"}
               style={[
-                { fontSize: 13, textAlign: "right" },
+                settingsLook
+                  ? { textAlign: "right", color: NeonBoard.mid }
+                  : { fontSize: 13, textAlign: "right" },
                 ink ? { color: ink } : null,
               ]}
             >
@@ -325,9 +344,14 @@ const ListItemContent = ({
           <View className={children ? "ml-1" : "ml-auto"}>
             <Ionicons
               name='chevron-forward'
-              size={22}
+              size={settingsLook ? 20 : 22}
               color={
-                ink ?? (textColor === "red" ? NeonBoard.red : NeonBoard.low)
+                ink ??
+                (textColor === "red"
+                  ? NeonBoard.red
+                  : settingsLook
+                    ? (iconTint ?? pageAccent)
+                    : NeonBoard.low)
               }
             />
           </View>

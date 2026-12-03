@@ -18,6 +18,10 @@ const TRACK_W = 44;
 const TRACK_H = 26;
 const KNOB = 18;
 const PAD = 3;
+/** The WeaselTV app's Settings switch: a 52×32 rounded track, 26pt knob. */
+const SETTINGS_TRACK_W = 52;
+const SETTINGS_TRACK_H = 32;
+const SETTINGS_KNOB = 26;
 
 /**
  * The Neon Board switch: a 44×26 square track (`line2`, `text` knob); on =
@@ -27,7 +31,8 @@ const PAD = 3;
  * In Settings (`isSettingsLook`) it takes WeaselPlex TV's switch colours: on
  * is the accent track with a `switchThumbOn` knob, off a `switchTrackOff`
  * track with a white knob. On a row showing the solid accent fill, an on
- * switch turns dark with an accent knob so it stays visible.
+ * switch turns dark with an accent knob so it stays visible. The track is
+ * the WeaselTV app's rounded 52×32 one there.
  */
 export const SettingSwitch: React.FC<SwitchProps> = ({
   value,
@@ -60,12 +65,15 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
       />
     );
 
-  const translateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [PAD, TRACK_W - KNOB - PAD],
-  });
   const accent = (props.trackColor?.true ?? pageAccent) as string;
   const settingsLook = isSettingsLook(accent);
+  const trackW = settingsLook ? SETTINGS_TRACK_W : TRACK_W;
+  const trackH = settingsLook ? SETTINGS_TRACK_H : TRACK_H;
+  const knob = settingsLook ? SETTINGS_KNOB : KNOB;
+  const translateX = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [PAD, trackW - knob - PAD],
+  });
   const filled = settingsLook && onFilledRow;
   const trackOn = filled ? NeonBoard.switchThumbOn : accent;
   const trackOff = settingsLook ? NeonBoard.switchTrackOff : NeonBoard.line2;
@@ -88,8 +96,9 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
       <View
         style={[
           {
-            width: TRACK_W,
-            height: TRACK_H,
+            width: trackW,
+            height: trackH,
+            borderRadius: settingsLook ? trackH / 2 : 0,
             justifyContent: "center",
             backgroundColor: value ? trackOn : trackOff,
           },
@@ -98,9 +107,9 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
       >
         <Animated.View
           style={{
-            width: KNOB,
-            height: KNOB,
-            borderRadius: KNOB / 2,
+            width: knob,
+            height: knob,
+            borderRadius: knob / 2,
             backgroundColor: value ? knobOn : knobOff,
             transform: [{ translateX }],
           }}

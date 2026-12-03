@@ -17,7 +17,7 @@ import { NeonSheet, NeonSheetRow } from "@/components/common/NeonSheet";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { Text } from "@/components/common/Text";
-import { NeonBoard } from "@/constants/Colors";
+import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { useGlobalModal } from "@/providers/GlobalModalProvider";
 import { useAccent } from "@/utils/atoms/pageAccent";
@@ -125,6 +125,30 @@ export const DropdownTrigger: React.FC<{
   compact?: boolean;
 }> = ({ value, accent: accentProp, disabled = false, compact = true }) => {
   const accent = useAccent(accentProp);
+  // Settings (`isSettingsLook`): the WeaselTV app's picker value, bold in the
+  // accent with its chevron and no box around it.
+  if (isSettingsLook(accent))
+    return (
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          minHeight: 44,
+          opacity: disabled ? 0.5 : 1,
+        }}
+      >
+        <Text
+          variant='settingsValue'
+          accent={accent}
+          numberOfLines={1}
+          style={{ flexShrink: 1, maxWidth: 220 }}
+        >
+          {value}
+        </Text>
+        <Feather name='chevron-down' size={20} color={accent} />
+      </View>
+    );
   return (
     <View
       style={{

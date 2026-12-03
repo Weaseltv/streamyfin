@@ -48,6 +48,13 @@ export const NeonBoard = {
   switchThumbOn: "#090B0B",
   switchTrackOff: "#343A3E",
   switchThumbOff: "#FFFFFF",
+  // The Settings pages' surfaces, as in the WeaselTV app's Settings (owner,
+  // 2026-12-03: "match the WeaselTV mobile app's settings"): a near-black
+  // page, rounded panels with a 50 % yellow border and yellow dividers.
+  settingsStage: "#090B0B",
+  settingsPanel: "#141719",
+  settingsBorder: "rgba(255,234,0,0.5)",
+  settingsDivider: "rgba(255,234,0,0.18)",
 } as const;
 
 /**

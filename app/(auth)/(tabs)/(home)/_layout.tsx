@@ -5,7 +5,7 @@ import { NeonHeader } from "@/components/common/NeonHeader";
 import {
   neonRootScreenOptions,
   nestedTabPageScreenOptions,
-  settingsPageScreenOptions,
+  settingsScreenOptions,
   stackScreenOptions,
 } from "@/components/stacks/NestedTabPageStack";
 import { ItemNavigationProvider } from "@/providers/ItemNavigationProvider";
@@ -83,17 +83,8 @@ function TabStack() {
       <Stack.Screen
         name='settings'
         options={{
+          ...settingsScreenOptions(true),
           title: t("home.settings.settings_title"),
-          headerShown: !Platform.isTV,
-          // The brand row with a back chevron; the page head below carries
-          // the SETTINGS title.
-          header: ({ navigation }) => (
-            <NeonHeader
-              onBack={navigation.canGoBack() ? navigation.goBack : undefined}
-              downloads={false}
-              settings={false}
-            />
-          ),
         }}
       />
       <Stack.Screen
@@ -109,136 +100,92 @@ function TabStack() {
       <Stack.Screen
         name='quick-connect-scan'
         options={{
+          ...settingsScreenOptions(),
           title: t("home.settings.quick_connect.scan_qr"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/playback-controls/page'
         options={{
-          ...settingsPageScreenOptions,
+          ...settingsScreenOptions(),
           title: t("home.settings.playback_controls.title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/audio-subtitles/page'
         options={{
-          ...settingsPageScreenOptions,
+          ...settingsScreenOptions(),
           title: t("home.settings.audio_subtitles.title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/appearance/page'
         options={{
-          ...settingsPageScreenOptions,
+          ...settingsScreenOptions(),
           title: t("home.settings.appearance.title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/appearance/hide-libraries/page'
         options={{
-          ...settingsPageScreenOptions,
+          ...settingsScreenOptions(),
           title: t("home.settings.other.hide_libraries"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/plugins/page'
         options={{
+          ...settingsScreenOptions(),
           title: t("home.settings.plugins.plugins_title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/plugins/marlin-search/page'
         options={{
+          ...settingsScreenOptions(),
           title: "Marlin Search",
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/plugins/jellyseerr/page'
         options={{
+          ...settingsScreenOptions(),
           title: "Jellyseerr",
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/plugins/streamystats/page'
         options={{
+          ...settingsScreenOptions(),
           title: "Streamystats",
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/plugins/kefinTweaks/page'
         options={{
+          ...settingsScreenOptions(),
           title: "KefinTweaks",
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/intro/page'
         options={{
+          ...settingsScreenOptions(),
           title: t("home.settings.intro.title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/logs/page'
         options={{
-          ...settingsPageScreenOptions,
+          ...settingsScreenOptions(),
           title: t("home.settings.logs.logs_title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen
         name='settings/network/page'
         options={{
+          ...settingsScreenOptions(),
           title: t("home.settings.network.title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
         }}
       />
       <Stack.Screen

@@ -2,6 +2,7 @@ import { Stack } from "expo-router";
 import type { ComponentProps } from "react";
 import { Platform } from "react-native";
 import { NeonHeader } from "@/components/common/NeonHeader";
+import { SettingsHeading } from "@/components/settings/SettingsLook";
 import { PhoneStackHeader } from "@/components/stacks/PhoneStackHeader";
 import { NeonBoard } from "@/constants/Colors";
 import { FontFace } from "@/constants/neon";
@@ -57,6 +58,28 @@ export const stackScreenOptions: ICommonScreenOptions = {
 export const settingsPageScreenOptions: ICommonScreenOptions = {
   headerTitleStyle: { ...headerTitleStyle, color: NeonBoard.settings },
 };
+
+/**
+ * Every phone Settings screen, as in the WeaselTV app (owner, 2026-12-03):
+ * the SettingsHeading as the header, with a yellow back link that names the
+ * page Back returns to ("< Home" on Settings, "< Settings" on its pages), and
+ * the dark Settings stage under the page. `root` is the Settings page itself.
+ */
+export const settingsScreenOptions = (root = false): ICommonScreenOptions => ({
+  headerShown: !Platform.isTV,
+  headerTransparent: false,
+  contentStyle: { backgroundColor: NeonBoard.settingsStage },
+  header: ({ navigation, options, route, back }) => (
+    <SettingsHeading
+      title={typeof options.title === "string" ? options.title : route.name}
+      backLabel={
+        back || navigation.canGoBack() ? (back?.title ?? "Back") : undefined
+      }
+      onBack={navigation.goBack}
+      subpage={!root}
+    />
+  ),
+});
 
 /** Tab roots: the brand row instead of a native title. */
 export const neonRootScreenOptions: ICommonScreenOptions = {

@@ -7,7 +7,11 @@ import {
 } from "react";
 import { StyleSheet, View, type ViewProps, type ViewStyle } from "react-native";
 import { SectionHeader } from "@/components/common/SectionHeader";
-import { NeonBoard } from "@/constants/Colors";
+import {
+  SettingsCard,
+  SettingsSectionLabel,
+} from "@/components/settings/SettingsLook";
+import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { useAccent } from "@/utils/atoms/pageAccent";
 
 interface Props extends ViewProps {
@@ -20,6 +24,10 @@ interface Props extends ViewProps {
 /**
  * A run of hairline rows on the stage under a section head. No card, no
  * radius: the rows carry a 1pt `line` bottom rule each.
+ *
+ * In Settings (`isSettingsLook`) it is the WeaselTV app's section instead: a
+ * yellow capitals label over a rounded panel with yellow lines between the
+ * rows, and the description in grey under the panel.
  */
 export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
   title,
@@ -30,6 +38,34 @@ export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
 }) => {
   const accent = useAccent(accentProp);
   const childrenArray = Children.toArray(children);
+
+  if (isSettingsLook(accent))
+    return (
+      <View {...props}>
+        {title ? <SettingsSectionLabel title={title} /> : null}
+        <SettingsCard>
+          {childrenArray.map((child, index) => {
+            if (
+              isValidElement<{ style?: ViewStyle; iconTint?: string }>(child)
+            ) {
+              return cloneElement(child as any, {
+                iconTint: child.props.iconTint ?? accent,
+                style: StyleSheet.compose(
+                  child.props.style,
+                  index > 0 ? styles.settingsDivider : undefined,
+                ),
+              });
+            }
+            return child;
+          })}
+        </SettingsCard>
+        {description && (
+          <View style={{ paddingHorizontal: 5, paddingTop: 12 }}>
+            {description}
+          </View>
+        )}
+      </View>
+    );
 
   return (
     <View {...props}>
@@ -51,6 +87,10 @@ export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
 };
 
 const styles = StyleSheet.create({
+  settingsDivider: {
+    borderTopWidth: 1,
+    borderTopColor: NeonBoard.settingsDivider,
+  },
   borderBottom: {
     borderBottomWidth: 1,
     borderBottomColor: NeonBoard.line,
