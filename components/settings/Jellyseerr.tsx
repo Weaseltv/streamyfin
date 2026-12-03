@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { toast } from "sonner-native";
 import { NeonBoard } from "@/constants/Colors";
+import { glow } from "@/constants/neon";
 import { useIntegrationHeaders } from "@/hooks/useIntegrationHeaders";
 import { JellyseerrApi, useJellyseerr } from "@/hooks/useJellyseerr";
 import { userAtom } from "@/providers/JellyfinProvider";
@@ -16,14 +17,19 @@ import {
 } from "@/utils/requestStatus/native/signIn";
 import { jellyseerrProbe } from "@/utils/serverUrl/probes/jellyseerr";
 import { resolveServerUrl } from "@/utils/serverUrl/resolve";
-import { Button } from "../Button";
-import { Input } from "../common/Input";
-import { SectionHeader } from "../common/SectionHeader";
 import { ServerUrlField } from "../common/ServerUrlField";
 import { Text } from "../common/Text";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 import { CustomHeaderSelector } from "./CustomHeaderSelector";
+import { PluginField, PluginTextInput } from "./PluginSettings";
+import {
+  SettingsCard,
+  SettingsDangerButton,
+  SettingsDivider,
+  SettingsPrimaryButton,
+  SettingsSectionLabel,
+} from "./SettingsLook";
 
 export const JellyseerrSettings = () => {
   const { jellyseerrUser, setJellyseerrUser, clearAllJellyseerData } =
@@ -129,132 +135,168 @@ export const JellyseerrSettings = () => {
     });
   };
 
-  return (
-    <View>
-      <View>
-        {jellyseerrUser ? (
-          <>
-            <ListGroup title={"Jellyseerr"}>
-              <ListItem
-                title={t(
-                  "home.settings.plugins.jellyseerr.total_media_requests",
-                )}
-                value={jellyseerrUser?.requestCount?.toString()}
-              />
-              <ListItem
-                title={t("home.settings.plugins.jellyseerr.movie_quota_limit")}
-                value={
-                  jellyseerrUser?.movieQuotaLimit?.toString() ??
-                  t("home.settings.plugins.jellyseerr.unlimited")
-                }
-              />
-              <ListItem
-                title={t("home.settings.plugins.jellyseerr.movie_quota_days")}
-                value={
-                  jellyseerrUser?.movieQuotaDays?.toString() ??
-                  t("home.settings.plugins.jellyseerr.unlimited")
-                }
-              />
-              <ListItem
-                title={t("home.settings.plugins.jellyseerr.tv_quota_limit")}
-                value={
-                  jellyseerrUser?.tvQuotaLimit?.toString() ??
-                  t("home.settings.plugins.jellyseerr.unlimited")
-                }
-              />
-              <ListItem
-                title={t("home.settings.plugins.jellyseerr.tv_quota_days")}
-                value={
-                  jellyseerrUser?.tvQuotaDays?.toString() ??
-                  t("home.settings.plugins.jellyseerr.unlimited")
-                }
-              />
-            </ListGroup>
+  const unlimited = t("home.settings.plugins.jellyseerr.unlimited");
 
-            <View className='py-4'>
-              <Button color='red' variant='border' onPress={clearData}>
-                {t(
-                  "home.settings.plugins.jellyseerr.reset_jellyseerr_config_button",
-                )}
-              </Button>
-            </View>
-          </>
-        ) : (
-          <View className='flex flex-col'>
-            <SectionHeader title='Jellyseerr' />
-            <View style={{ opacity: urlLocked ? 0.5 : 1 }}>
-              <View className='mb-2'>
-                <ServerUrlField
-                  value={
-                    urlLocked
-                      ? (settings?.jellyseerrServerUrl ?? "")
-                      : jellyseerrServerUrl
-                  }
-                  onChangeText={(url) => {
-                    setjellyseerrServerUrl(url);
-                    // Editing invalidates the previous resolution.
-                    setResolvedUrl(undefined);
-                  }}
-                  onResolved={(url) => setResolvedUrl(url)}
-                  probe={jellyseerrProbe}
-                  label={t("home.settings.plugins.jellyseerr.server_url")}
-                  hint={t("home.settings.plugins.jellyseerr.server_url_hint")}
-                  placeholder={t(
-                    "home.settings.plugins.jellyseerr.server_url_placeholder",
-                  )}
-                  editable={!urlLocked && !loginToJellyseerrMutation.isPending}
-                  resolveOptions={resolveOptions}
-                />
-                {urlLocked && (
-                  <Text
-                    variant='caption'
-                    className='mb-2'
-                    style={{ color: NeonBoard.red }}
-                  >
-                    {t("home.settings.disabled_by_admin")}
-                  </Text>
-                )}
-              </View>
-            </View>
-
-            <CustomHeaderSelector
-              integrationKey='jellyseerr'
-              title={t("custom_headers.title")}
-              description={t("custom_headers.integration_description")}
-            />
-            <View className='mt-4'>
-              <Text variant='meta' muted className='mb-2'>
-                {t("home.settings.plugins.jellyseerr.password")}
+  if (jellyseerrUser)
+    return (
+      <>
+        <SettingsSectionLabel
+          title={t("home.settings.plugins.jellyseerr.status_title")}
+        />
+        <SettingsCard style={{ paddingHorizontal: 18, paddingVertical: 18 }}>
+          <StatusPill label={t("home.settings.plugins.status_connected")} />
+          {settings?.jellyseerrServerUrl ? (
+            <>
+              <Text variant='meta' muted style={{ marginTop: 16 }}>
+                {t("home.settings.plugins.jellyseerr.server")}
               </Text>
-              <Input
-                autoFocus={true}
-                focusable={true}
-                placeholder={t(
-                  "home.settings.plugins.jellyseerr.password_placeholder",
-                  { username: user?.Name },
-                )}
-                value={jellyseerrPassword}
-                keyboardType='default'
-                secureTextEntry={true}
-                returnKeyType='done'
-                autoCapitalize='none'
-                textContentType='password'
-                onChangeText={setJellyseerrPassword}
-                editable={!loginToJellyseerrMutation.isPending}
-              />
-              <Button
-                loading={loginToJellyseerrMutation.isPending}
-                disabled={loginToJellyseerrMutation.isPending}
-                color='primary'
-                className='mt-3'
-                onPress={() => loginToJellyseerrMutation.mutate()}
-              >
-                {t("home.settings.plugins.jellyseerr.login_button")}
-              </Button>
-            </View>
-          </View>
-        )}
-      </View>
-    </View>
+              <Text variant='settingsLabel' style={{ marginTop: 2 }}>
+                {settings.jellyseerrServerUrl}
+              </Text>
+            </>
+          ) : null}
+        </SettingsCard>
+
+        <ListGroup title={t("home.settings.plugins.jellyseerr.requests_title")}>
+          <ListItem
+            title={t("home.settings.plugins.jellyseerr.total_media_requests")}
+            value={jellyseerrUser?.requestCount?.toString()}
+          />
+          <ListItem
+            title={t("home.settings.plugins.jellyseerr.movie_quota_limit")}
+            value={jellyseerrUser?.movieQuotaLimit?.toString() ?? unlimited}
+          />
+          <ListItem
+            title={t("home.settings.plugins.jellyseerr.movie_quota_days")}
+            value={jellyseerrUser?.movieQuotaDays?.toString() ?? unlimited}
+          />
+          <ListItem
+            title={t("home.settings.plugins.jellyseerr.tv_quota_limit")}
+            value={jellyseerrUser?.tvQuotaLimit?.toString() ?? unlimited}
+          />
+          <ListItem
+            title={t("home.settings.plugins.jellyseerr.tv_quota_days")}
+            value={jellyseerrUser?.tvQuotaDays?.toString() ?? unlimited}
+          />
+        </ListGroup>
+
+        <View style={{ paddingTop: 32 }}>
+          <SettingsDangerButton
+            label={t(
+              "home.settings.plugins.jellyseerr.reset_jellyseerr_config_button",
+            )}
+            onPress={clearData}
+          />
+        </View>
+      </>
+    );
+
+  return (
+    <>
+      <SettingsSectionLabel
+        title={t("home.settings.plugins.jellyseerr.server_title")}
+      />
+      <SettingsCard>
+        <PluginField
+          label={t("home.settings.plugins.jellyseerr.server_url")}
+          locked={urlLocked}
+        >
+          <Text variant='meta' muted>
+            {t("home.settings.plugins.jellyseerr.server_url_hint")}
+          </Text>
+          <ServerUrlField
+            value={
+              urlLocked
+                ? (settings?.jellyseerrServerUrl ?? "")
+                : jellyseerrServerUrl
+            }
+            onChangeText={(url) => {
+              setjellyseerrServerUrl(url);
+              // Editing invalidates the previous resolution.
+              setResolvedUrl(undefined);
+            }}
+            onResolved={(url) => setResolvedUrl(url)}
+            placeholder={t(
+              "home.settings.plugins.jellyseerr.server_url_placeholder",
+            )}
+            editable={!urlLocked && !loginToJellyseerrMutation.isPending}
+            probe={jellyseerrProbe}
+            resolveOptions={resolveOptions}
+          />
+        </PluginField>
+      </SettingsCard>
+
+      <CustomHeaderSelector
+        integrationKey='jellyseerr'
+        title={t("custom_headers.title")}
+        description={t("custom_headers.integration_description")}
+      />
+
+      <SettingsSectionLabel
+        title={t("home.settings.plugins.jellyseerr.sign_in_title")}
+      />
+      <SettingsCard>
+        <PluginField label={t("home.settings.plugins.jellyseerr.password")}>
+          <PluginTextInput
+            autoFocus={true}
+            focusable={true}
+            placeholder={t(
+              "home.settings.plugins.jellyseerr.password_placeholder",
+              { username: user?.Name },
+            )}
+            value={jellyseerrPassword}
+            keyboardType='default'
+            secureTextEntry={true}
+            returnKeyType='done'
+            autoCapitalize='none'
+            textContentType='password'
+            clearButtonMode='while-editing'
+            onChangeText={setJellyseerrPassword}
+            editable={!loginToJellyseerrMutation.isPending}
+          />
+        </PluginField>
+        <SettingsDivider />
+        <View style={{ padding: 14 }}>
+          <SettingsPrimaryButton
+            icon='log-in-outline'
+            label={t("home.settings.plugins.jellyseerr.login_button")}
+            chevron={false}
+            loading={loginToJellyseerrMutation.isPending}
+            onPress={() => loginToJellyseerrMutation.mutate()}
+          />
+        </View>
+      </SettingsCard>
+    </>
   );
 };
+
+/** "CONNECTED": the small yellow status pill of the WeaselTV Settings. */
+const StatusPill: React.FC<{ label: string }> = ({ label }) => (
+  <View
+    style={[
+      {
+        alignSelf: "flex-start",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 9,
+        minHeight: 32,
+        paddingHorizontal: 14,
+        borderRadius: 16,
+        backgroundColor: NeonBoard.settings,
+      },
+      glow(NeonBoard.settings, 14, 0.45),
+    ]}
+  >
+    <View
+      style={{
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: NeonBoard.onAccent,
+      }}
+    />
+    <Text variant='settingsHeading' accent={NeonBoard.onAccent}>
+      {label}
+    </Text>
+  </View>
+);

@@ -1,11 +1,15 @@
-import { Feather } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { TouchableOpacity, View } from "react-native";
 import { toast } from "sonner-native";
-import { SectionHeader } from "@/components/common/SectionHeader";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
+import {
+  SettingsCard,
+  SettingsNote,
+  SettingsSectionLabel,
+} from "@/components/settings/SettingsLook";
 import { NeonBoard } from "@/constants/Colors";
 import { useWifiSSID } from "@/hooks/useWifiSSID";
 import { openLocationSettings } from "@/modules/wifi-ssid";
@@ -17,7 +21,6 @@ import {
   updateServerLocalConfig,
 } from "@/utils/secureCredentials";
 import { jellyfinProbe } from "@/utils/serverUrl/probes/jellyfin";
-import { Button } from "../Button";
 import { ServerUrlField } from "../common/ServerUrlField";
 import { Text } from "../common/Text";
 import { ListGroup } from "../list/ListGroup";
@@ -38,6 +41,10 @@ interface StatusDisplayProps {
   t: (key: string) => string;
 }
 
+/**
+ * The Status section: the Wi-Fi the phone is on and which address is in use,
+ * with a way into the Location settings when the network name is hidden.
+ */
 function StatusDisplay({
   currentSSID,
   connectedToWifi,
@@ -57,45 +64,38 @@ function StatusDisplay({
   const urlTypeColor = isUsingLocalUrl ? NeonBoard.green : NeonBoard.volt;
 
   return (
-    <View className='mt-4'>
-      <SectionHeader title={t("jellyseerr.status")} />
-      <View
-        className='flex-row justify-between items-center py-2 px-4'
-        style={{ borderBottomWidth: 1, borderBottomColor: NeonBoard.line }}
-      >
-        <Text variant='rowTitle'>
-          {t("home.settings.network.current_wifi")}
-        </Text>
-        <Text variant='meta' muted>
-          {wifiStatus}
-        </Text>
-      </View>
-      <View
-        className='flex-row justify-between items-center py-2 px-4'
-        style={{ borderBottomWidth: 1, borderBottomColor: NeonBoard.line }}
-      >
-        <Text variant='rowTitle'>{t("home.settings.network.using_url")}</Text>
-        <Text variant='chip' style={{ color: urlTypeColor }}>
-          {urlType}
-        </Text>
-      </View>
-
-      {locationBlocked && (
-        <View className='mt-2 px-4'>
-          <Text variant='caption' style={{ color: NeonBoard.warn }}>
-            {t("home.settings.network.location_off_description")}
+    <View>
+      <ListGroup title={t("jellyseerr.status")}>
+        <ListItem
+          title={t("home.settings.network.current_wifi")}
+          value={wifiStatus}
+        />
+        <ListItem title={t("home.settings.network.using_url")}>
+          <Text variant='settingsValue' style={{ color: urlTypeColor }}>
+            {urlType}
           </Text>
-          <TouchableOpacity
+        </ListItem>
+        {locationBlocked ? (
+          <ListItem
+            title={t("home.settings.network.open_location_settings")}
+            icon='location-outline'
             onPress={onOpenLocationSettings}
-            className='mt-2 self-start'
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <Text variant='chip' accent={NeonBoard.volt}>
-              {t("home.settings.network.open_location_settings")}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
+            showArrow
+          />
+        ) : null}
+      </ListGroup>
+      {locationBlocked ? (
+        <Text
+          variant='meta'
+          style={{
+            color: NeonBoard.warn,
+            paddingHorizontal: 5,
+            paddingTop: 12,
+          }}
+        >
+          {t("home.settings.network.location_off_description")}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -217,37 +217,40 @@ export function LocalNetworkSettings(): React.ReactElement | null {
       </ListGroup>
 
       {config.enabled && (
-        <View className='pt-4'>
-          <ListGroup
-            title={t("home.settings.network.local_url")}
-            description={
-              <Text variant='meta' muted>
-                {t("home.settings.network.local_url_hint")}
-              </Text>
-            }
-          >
-            <View className='px-4 pb-2'>
-              <ServerUrlField
-                value={localUrlDraft}
-                onChangeText={setLocalUrlDraft}
-                onCommit={handleLocalUrlCommit}
-                probe={jellyfinProbe}
-                placeholder={t("home.settings.network.local_url_placeholder")}
-              />
-            </View>
-          </ListGroup>
+        <View>
+          <SettingsSectionLabel title={t("home.settings.network.local_url")} />
+          <SettingsCard style={{ padding: 16 }}>
+            <ServerUrlField
+              value={localUrlDraft}
+              onChangeText={setLocalUrlDraft}
+              onCommit={handleLocalUrlCommit}
+              probe={jellyfinProbe}
+              placeholder={t("home.settings.network.local_url_placeholder")}
+            />
+          </SettingsCard>
+          <SettingsNote>
+            {t("home.settings.network.local_url_hint")}
+          </SettingsNote>
 
-          <ListGroup
-            title={t("home.settings.network.home_wifi_networks")}
-            className='mt-4'
-          >
+          <ListGroup title={t("home.settings.network.home_wifi_networks")}>
             {config.homeWifiSSIDs.map((wifiSSID) => (
-              <ListItem key={wifiSSID} title={wifiSSID}>
+              <ListItem key={wifiSSID} title={wifiSSID} icon='wifi-outline'>
                 <TouchableOpacity
                   onPress={() => handleRemoveNetwork(wifiSSID)}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole='button'
+                  accessibilityLabel={t(
+                    "home.settings.network.remove_network",
+                    {
+                      ssid: wifiSSID,
+                    },
+                  )}
                 >
-                  <Feather name='x' size={20} color={NeonBoard.red} />
+                  <Ionicons
+                    name='trash-outline'
+                    size={22}
+                    color={NeonBoard.red}
+                  />
                 </TouchableOpacity>
               </ListItem>
             ))}
@@ -257,19 +260,16 @@ export function LocalNetworkSettings(): React.ReactElement | null {
                 subtitle={t("home.settings.network.add_network_hint")}
               />
             )}
-          </ListGroup>
-
-          {!locationBlocked && (
-            <View className='py-3'>
-              <Button
-                variant='border'
+            {!locationBlocked && (
+              <ListItem
+                title={addNetworkButtonText}
+                icon='add-circle-outline'
+                textColor='blue'
                 onPress={handleAddCurrentNetwork}
                 disabled={!currentSSID || permissionStatus !== "granted"}
-              >
-                {addNetworkButtonText}
-              </Button>
-            </View>
-          )}
+              />
+            )}
+          </ListGroup>
 
           <StatusDisplay
             currentSSID={currentSSID}
@@ -283,11 +283,12 @@ export function LocalNetworkSettings(): React.ReactElement | null {
       )}
 
       {permissionStatus === "denied" && (
-        <View className='py-2'>
-          <Text variant='meta' style={{ color: NeonBoard.red }}>
-            {t("home.settings.network.permission_denied_explanation")}
-          </Text>
-        </View>
+        <Text
+          variant='meta'
+          style={{ color: NeonBoard.red, paddingHorizontal: 5, paddingTop: 12 }}
+        >
+          {t("home.settings.network.permission_denied_explanation")}
+        </Text>
       )}
     </View>
   );

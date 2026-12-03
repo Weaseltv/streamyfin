@@ -10,6 +10,10 @@ import {
   type TextInputProps,
   View,
 } from "react-native";
+import {
+  settingsFieldStyle,
+  useInSettingsPage,
+} from "@/components/settings/SettingsLook";
 import { NeonBoard } from "@/constants/Colors";
 import { FontFace, MAX_FONT_SCALE, Sizes } from "@/constants/neon";
 import { useScaledTVTypography } from "@/constants/TVTypography";
@@ -38,6 +42,7 @@ export function Input(props: InputProps) {
   };
 
   const pageAccent = usePageAccent();
+  const inSettingsPage = useInSettingsPage();
 
   const handleFocus = () => {
     setIsFocused(true);
@@ -143,6 +148,7 @@ export function Input(props: InputProps) {
 
   // Phone: a `card2` field with a 1pt `line2` border, the page accent when
   // focused, Barlow 18/600, radius 0. Text scaling on, capped by the app.
+  // On a Settings page: the WeaselTV field (`settingsFieldStyle`).
   return (
     <TextInput
       ref={inputRef}
@@ -150,21 +156,23 @@ export function Input(props: InputProps) {
       allowFontScaling
       maxFontSizeMultiplier={MAX_FONT_SCALE}
       style={[
-        {
-          minHeight: Sizes.button,
-          paddingHorizontal: 16,
-          paddingVertical: 14,
-          backgroundColor: NeonBoard.card2,
-          borderWidth: 1,
-          borderColor: isFocused ? pageAccent : NeonBoard.line2,
-          borderRadius: 0,
-          color: NeonBoard.text,
-          ...FontFace.bodySemi,
-          fontSize: 18,
-        },
+        inSettingsPage
+          ? settingsFieldStyle(isFocused)
+          : {
+              minHeight: Sizes.button,
+              paddingHorizontal: 16,
+              paddingVertical: 14,
+              backgroundColor: NeonBoard.card2,
+              borderWidth: 1,
+              borderColor: isFocused ? pageAccent : NeonBoard.line2,
+              borderRadius: 0,
+              color: NeonBoard.text,
+              ...FontFace.bodySemi,
+              fontSize: 18,
+            },
         style,
       ]}
-      placeholderTextColor={NeonBoard.low}
+      placeholderTextColor={inSettingsPage ? NeonBoard.mid : NeonBoard.low}
       selectionColor={pageAccent}
       clearButtonMode='while-editing'
       {...otherProps}

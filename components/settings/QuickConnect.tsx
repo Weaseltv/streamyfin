@@ -33,8 +33,11 @@ import {
   neonSheetModalProps,
 } from "../common/NeonSheet";
 import { Text } from "../common/Text";
-import { ListGroup } from "../list/ListGroup";
-import { ListItem } from "../list/ListItem";
+import {
+  SettingsCard,
+  SettingsPrimaryButton,
+  SettingsSectionLabel,
+} from "./SettingsLook";
 
 const CELL_W = 46;
 const CELL_H = 60;
@@ -198,11 +201,13 @@ export const QuickConnect: React.FC<Props> = ({
 
   return (
     <View {...props}>
-      <ListGroup
+      {/* The WeaselTV app's big yellow action in its own panel, with the
+          grey hint under it inside the panel (owner mockup, 2026-12-03). */}
+      <SettingsSectionLabel
         title={t("home.settings.quick_connect.quick_connect_title")}
-        accent={accent}
-      >
-        <ListItem
+      />
+      <SettingsCard style={{ padding: 14 }}>
+        <SettingsPrimaryButton
           onPress={() => {
             // Reset to the scan step with an empty code when opening the sheet
             setQuickConnectCode("");
@@ -210,11 +215,16 @@ export const QuickConnect: React.FC<Props> = ({
             bottomSheetModalRef?.current?.present();
           }}
           icon='qr-code-outline'
-          title={t("pairing.pair_with_phone_title")}
-          value={t("home.settings.quick_connect.scan_qr")}
-          showArrow
+          label={t("pairing.pair_with_phone_title")}
         />
-      </ListGroup>
+        <Text
+          variant='meta'
+          muted
+          style={{ paddingTop: 12, paddingHorizontal: 4 }}
+        >
+          {t("home.settings.quick_connect.log_in_on_tv_hint")}
+        </Text>
+      </SettingsCard>
 
       <BottomSheetModal
         ref={bottomSheetModalRef}

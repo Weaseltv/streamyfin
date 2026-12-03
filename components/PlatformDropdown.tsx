@@ -17,6 +17,8 @@ import { NeonSheet, NeonSheetRow } from "@/components/common/NeonSheet";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { Text } from "@/components/common/Text";
+import { useRowFilled } from "@/components/list/ListItem";
+import { useInSettingsPage } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { useGlobalModal } from "@/providers/GlobalModalProvider";
@@ -125,9 +127,13 @@ export const DropdownTrigger: React.FC<{
   compact?: boolean;
 }> = ({ value, accent: accentProp, disabled = false, compact = true }) => {
   const accent = useAccent(accentProp);
-  // Settings (`isSettingsLook`): the WeaselTV app's picker value, bold in the
-  // accent with its chevron and no box around it.
-  if (isSettingsLook(accent))
+  const inSettingsPage = useInSettingsPage();
+  const onFilledRow = useRowFilled();
+  // A Settings page (`SettingsScrollPage`): the WeaselTV app's picker value,
+  // bold in the accent with its chevron and no box around it; dark on a row
+  // showing the solid accent fill.
+  if (inSettingsPage && isSettingsLook(accent)) {
+    const ink = onFilledRow ? NeonBoard.onAccent : accent;
     return (
       <View
         style={{
@@ -140,15 +146,16 @@ export const DropdownTrigger: React.FC<{
       >
         <Text
           variant='settingsValue'
-          accent={accent}
+          accent={ink}
           numberOfLines={1}
           style={{ flexShrink: 1, maxWidth: 220 }}
         >
           {value}
         </Text>
-        <Feather name='chevron-down' size={20} color={accent} />
+        <Feather name='chevron-down' size={20} color={ink} />
       </View>
     );
+  }
   return (
     <View
       style={{

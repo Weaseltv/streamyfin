@@ -17,7 +17,10 @@ import {
   type ViewProps,
   type ViewStyle,
 } from "react-native";
-import { SettingsIconTile } from "@/components/settings/SettingsLook";
+import {
+  SettingsIconTile,
+  useInSettingsPage,
+} from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { glowFilledRow, glowRule, Sizes } from "@/constants/neon";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
@@ -67,7 +70,7 @@ interface Props extends ViewProps {
  * its glow, with dark text. A phone has no resting selection, so the fill
  * only shows under the finger.
  *
- * Settings rows are also laid out as in the WeaselTV app: 64pt high, the
+ * On a Settings page (`SettingsScrollPage`) rows are also laid out as in the WeaselTV app: 64pt high, the
  * glyph in a 32pt tile, an Exo 2 500 title, a grey value and a yellow
  * chevron, inside the rounded panel `ListGroup` draws.
  */
@@ -96,7 +99,8 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
   const isDisabled = disabled || disabledByAdmin;
   const pageAccent = usePageAccent();
   const accent = iconTint ?? pageAccent;
-  const settingsLook = isSettingsLook(accent);
+  const inSettingsPage = useInSettingsPage();
+  const settingsLook = inSettingsPage && isSettingsLook(accent);
   const rowStyle = [
     {
       minHeight: settingsLook ? 64 : Sizes.row,
@@ -128,7 +132,7 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
       {children}
     </ListItemContent>
   );
-  if (onPress && settingsLook)
+  if (onPress && isSettingsLook(accent))
     return (
       <FilledPressableRow
         {...viewProps}
@@ -216,7 +220,8 @@ const ListItemContent = ({
 }: Props & { filled?: boolean }) => {
   const { width, fontScale } = useWindowDimensions();
   const pageAccent = usePageAccent();
-  const settingsLook = isSettingsLook(iconTint ?? pageAccent);
+  const settingsLook =
+    useInSettingsPage() && isSettingsLook(iconTint ?? pageAccent);
   // A Settings row keeps its control beside the title (the WeaselTV layout)
   // unless the system text is enlarged.
   const stackControl =

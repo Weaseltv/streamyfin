@@ -1,11 +1,11 @@
 import type React from "react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Stepper } from "@/components/inputs/Stepper";
 import {
   DropdownTrigger,
   PlatformDropdown,
 } from "@/components/PlatformDropdown";
+import { stepPickerValues } from "@/components/settings/MediaToggles";
 import { type MpvCacheMode, useSettings } from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
@@ -42,10 +42,62 @@ export const MpvBufferSettings: React.FC = () => {
     return option ? t(option.key) : t("home.settings.buffer.cache_auto");
   }, [settings?.mpvCacheEnabled, t]);
 
+  const bufferSeconds = settings?.mpvCacheSeconds ?? 10;
+  const maxBytes = settings?.mpvDemuxerMaxBytes ?? 150;
+  const maxBackBytes = settings?.mpvDemuxerMaxBackBytes ?? 50;
+
+  // Pickers in place of the −/+ steppers, over the same ranges and steps.
+  const bufferSecondsOptions = useMemo(
+    () => [
+      {
+        options: stepPickerValues(5, 120, 5, bufferSeconds).map((seconds) => ({
+          type: "radio" as const,
+          label: t("home.settings.media_controls.seconds_count", {
+            count: seconds,
+          }),
+          value: seconds,
+          selected: seconds === bufferSeconds,
+          onPress: () => updateSettings({ mpvCacheSeconds: seconds }),
+        })),
+      },
+    ],
+    [bufferSeconds, t, updateSettings],
+  );
+
+  const maxBytesOptions = useMemo(
+    () => [
+      {
+        options: stepPickerValues(50, 500, 25, maxBytes).map((mb) => ({
+          type: "radio" as const,
+          label: `${mb} MB`,
+          value: mb,
+          selected: mb === maxBytes,
+          onPress: () => updateSettings({ mpvDemuxerMaxBytes: mb }),
+        })),
+      },
+    ],
+    [maxBytes, updateSettings],
+  );
+
+  const maxBackBytesOptions = useMemo(
+    () => [
+      {
+        options: stepPickerValues(25, 200, 25, maxBackBytes).map((mb) => ({
+          type: "radio" as const,
+          label: `${mb} MB`,
+          value: mb,
+          selected: mb === maxBackBytes,
+          onPress: () => updateSettings({ mpvDemuxerMaxBackBytes: mb }),
+        })),
+      },
+    ],
+    [maxBackBytes, updateSettings],
+  );
+
   if (!settings) return null;
 
   return (
-    <ListGroup title={t("home.settings.buffer.title")} className='mb-4'>
+    <ListGroup title={t("home.settings.buffer.title")}>
       <ListItem
         stackControlOnCompact
         title={t("home.settings.buffer.cache_mode")}
@@ -57,38 +109,42 @@ export const MpvBufferSettings: React.FC = () => {
         />
       </ListItem>
 
-      <ListItem title={t("home.settings.buffer.buffer_duration")}>
-        <Stepper
-          value={settings.mpvCacheSeconds ?? 10}
-          step={5}
-          min={5}
-          max={120}
-          onUpdate={(value) => updateSettings({ mpvCacheSeconds: value })}
-          appendValue='s'
-        />
-      </ListItem>
-
-      <ListItem title={t("home.settings.buffer.max_cache_size")}>
-        <Stepper
-          value={settings.mpvDemuxerMaxBytes ?? 150}
-          step={25}
-          min={50}
-          max={500}
-          onUpdate={(value) => updateSettings({ mpvDemuxerMaxBytes: value })}
-          appendValue=' MB'
-        />
-      </ListItem>
-
-      <ListItem title={t("home.settings.buffer.max_backward_cache")}>
-        <Stepper
-          value={settings.mpvDemuxerMaxBackBytes ?? 50}
-          step={25}
-          min={25}
-          max={200}
-          onUpdate={(value) =>
-            updateSettings({ mpvDemuxerMaxBackBytes: value })
+      <ListItem
+        stackControlOnCompact
+        title={t("home.settings.buffer.buffer_duration")}
+      >
+        <PlatformDropdown
+          groups={bufferSecondsOptions}
+          trigger={
+            <DropdownTrigger
+              value={t("home.settings.media_controls.seconds_count", {
+                count: bufferSeconds,
+              })}
+            />
           }
-          appendValue=' MB'
+          title={t("home.settings.buffer.buffer_duration")}
+        />
+      </ListItem>
+
+      <ListItem
+        stackControlOnCompact
+        title={t("home.settings.buffer.max_cache_size")}
+      >
+        <PlatformDropdown
+          groups={maxBytesOptions}
+          trigger={<DropdownTrigger value={`${maxBytes} MB`} />}
+          title={t("home.settings.buffer.max_cache_size")}
+        />
+      </ListItem>
+
+      <ListItem
+        stackControlOnCompact
+        title={t("home.settings.buffer.max_backward_cache")}
+      >
+        <PlatformDropdown
+          groups={maxBackBytesOptions}
+          trigger={<DropdownTrigger value={`${maxBackBytes} MB`} />}
+          title={t("home.settings.buffer.max_backward_cache")}
         />
       </ListItem>
     </ListGroup>

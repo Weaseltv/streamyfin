@@ -1,12 +1,19 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
-import type { PropsWithChildren, ReactNode } from "react";
 import {
+  createContext,
+  type PropsWithChildren,
+  type ReactNode,
+  useContext,
+} from "react";
+import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   type ScrollViewProps,
   type StyleProp,
+  type TextStyle,
   View,
   type ViewProps,
   type ViewStyle,
@@ -14,7 +21,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
-import { glow, rgba, textGlow } from "@/constants/neon";
+import { FontFace, glow, rgba, textGlow } from "@/constants/neon";
 
 /*
  * The WeaselTV app's Settings look on WeaselPlex phones (owner, 2026-12-03:
@@ -26,6 +33,29 @@ import { glow, rgba, textGlow } from "@/constants/neon";
  */
 
 const INK = NeonBoard.settings;
+
+/**
+ * True inside a Settings page body (`SettingsScrollPage`). `ListGroup`,
+ * `ListItem`, `DropdownTrigger`, `SettingSwitch` and `Input` take the WeaselTV
+ * layout only there, so a screen that merely inherits the yellow page accent
+ * (the login screen after logging out from Settings) keeps its own look.
+ */
+const SettingsPageContext = createContext(false);
+export const useInSettingsPage = () => useContext(SettingsPageContext);
+
+/** A text field in a Settings panel: stage fill, yellow border (full while typing), radius 10. */
+export const settingsFieldStyle = (focused: boolean): TextStyle => ({
+  minHeight: 48,
+  paddingHorizontal: 14,
+  paddingVertical: 12,
+  backgroundColor: NeonBoard.settingsStage,
+  borderWidth: 1,
+  borderColor: focused ? INK : NeonBoard.settingsBorder,
+  borderRadius: 10,
+  color: NeonBoard.text,
+  ...FontFace.bodyMedium,
+  fontSize: 17,
+});
 
 /** Side padding of a Settings page: the panels sit this far from the screen edge. */
 export const SETTINGS_PAGE_PADDING = 20;
@@ -250,6 +280,8 @@ export const SettingsPrimaryButton: React.FC<{
   onPress?: () => void;
   disabled?: boolean;
   chevron?: boolean;
+  /** Working (signing in…): a spinner in place of the chevron, and no taps. */
+  loading?: boolean;
   accessibilityHint?: string;
 }> = ({
   label,
@@ -257,14 +289,16 @@ export const SettingsPrimaryButton: React.FC<{
   onPress,
   disabled,
   chevron = true,
+  loading = false,
   accessibilityHint,
 }) => (
   <Pressable
     onPress={onPress}
-    disabled={disabled}
+    disabled={disabled || loading}
     accessibilityRole='button'
     accessibilityLabel={label}
     accessibilityHint={accessibilityHint}
+    accessibilityState={{ disabled: !!disabled, busy: loading }}
     style={({ pressed }) => [
       {
         flexDirection: "row",
@@ -289,7 +323,9 @@ export const SettingsPrimaryButton: React.FC<{
     >
       {label}
     </Text>
-    {chevron ? (
+    {loading ? (
+      <ActivityIndicator color={NeonBoard.onAccent} />
+    ) : chevron ? (
       <Ionicons name='chevron-forward' size={22} color={NeonBoard.onAccent} />
     ) : null}
   </Pressable>
@@ -350,7 +386,9 @@ export const SettingsScrollPage: React.FC<
         contentContainerStyle,
       ]}
     >
-      {children}
+      <SettingsPageContext.Provider value={true}>
+        {children}
+      </SettingsPageContext.Provider>
     </ScrollView>
   );
 };

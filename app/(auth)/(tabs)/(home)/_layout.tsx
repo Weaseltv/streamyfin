@@ -133,6 +133,13 @@ function TabStack() {
         }}
       />
       <Stack.Screen
+        name='settings/hide-libraries/page'
+        options={{
+          ...settingsScreenOptions(),
+          title: t("home.settings.other.hide_libraries"),
+        }}
+      />
+      <Stack.Screen
         name='settings/plugins/page'
         options={{
           ...settingsScreenOptions(),

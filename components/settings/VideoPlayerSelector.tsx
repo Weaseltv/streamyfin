@@ -1,18 +1,18 @@
 import type React from "react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { type ViewProps } from "react-native";
+import { View, type ViewProps } from "react-native";
 import {
   DropdownTrigger,
   PlatformDropdown,
 } from "@/components/PlatformDropdown";
+import { SettingsNote } from "@/components/settings/SettingsLook";
 import {
   getActiveVideoPlayer,
   isNativePlayerSupported,
   useSettings,
   VideoPlayer,
 } from "@/utils/atoms/settings";
-import { Text } from "../common/Text";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
@@ -28,7 +28,9 @@ const PLAYER_OPTIONS: { key: string; value: VideoPlayer }[] = [
 /**
  * Lets iPhone users choose between the fully-native iOS player (the
  * default) and the MPV-based player. Renders nothing on platforms where
- * the native player doesn't ship.
+ * the native player doesn't ship: Android phones always use the Classic
+ * (MPV) player, so "Native (Default)" and the iOS note only ever show on
+ * iPhone and iPad, where Native really is the default.
  */
 export const VideoPlayerSelector: React.FC<ViewProps> = ({ ...props }) => {
   const { settings, updateSettings } = useSettings();
@@ -63,26 +65,24 @@ export const VideoPlayerSelector: React.FC<ViewProps> = ({ ...props }) => {
 
   if (!settings) return null;
 
+  // The row keeps its picker beside the label ("Video player … Native
+  // (Default) ⌄" on one line); it only stacks for enlarged system text.
+  // The explanation sits in grey under the panel.
   return (
-    <ListGroup
-      title={t("home.settings.video_player.title")}
-      description={
-        <Text variant='meta' muted>
-          {t("home.settings.video_player.native_note")}
-        </Text>
-      }
-      {...props}
-    >
-      <ListItem
-        stackControlOnCompact
-        title={t("home.settings.video_player.title")}
-      >
-        <PlatformDropdown
-          groups={playerOptionGroups}
-          trigger={<DropdownTrigger value={currentPlayerLabel} />}
+    <View {...props}>
+      <ListGroup title={t("home.settings.video_player.title")}>
+        <ListItem
+          stackControlOnCompact
           title={t("home.settings.video_player.title")}
-        />
-      </ListItem>
-    </ListGroup>
+        >
+          <PlatformDropdown
+            groups={playerOptionGroups}
+            trigger={<DropdownTrigger value={currentPlayerLabel} />}
+            title={t("home.settings.video_player.title")}
+          />
+        </ListItem>
+      </ListGroup>
+      <SettingsNote>{t("home.settings.video_player.native_note")}</SettingsNote>
+    </View>
   );
 };

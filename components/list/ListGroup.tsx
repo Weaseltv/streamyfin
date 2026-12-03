@@ -10,6 +10,7 @@ import { SectionHeader } from "@/components/common/SectionHeader";
 import {
   SettingsCard,
   SettingsSectionLabel,
+  useInSettingsPage,
 } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { useAccent } from "@/utils/atoms/pageAccent";
@@ -25,7 +26,8 @@ interface Props extends ViewProps {
  * A run of hairline rows on the stage under a section head. No card, no
  * radius: the rows carry a 1pt `line` bottom rule each.
  *
- * In Settings (`isSettingsLook`) it is the WeaselTV app's section instead: a
+ * On a Settings page (`SettingsScrollPage`, Settings accent) it is the
+ * WeaselTV app's section instead: a
  * yellow capitals label over a rounded panel with yellow lines between the
  * rows, and the description in grey under the panel.
  */
@@ -38,8 +40,9 @@ export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
 }) => {
   const accent = useAccent(accentProp);
   const childrenArray = Children.toArray(children);
+  const inSettingsPage = useInSettingsPage();
 
-  if (isSettingsLook(accent))
+  if (inSettingsPage && isSettingsLook(accent))
     return (
       <View {...props}>
         {title ? <SettingsSectionLabel title={title} /> : null}

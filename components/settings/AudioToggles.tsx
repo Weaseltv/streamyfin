@@ -4,11 +4,11 @@ import { Platform, View, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { AudioTranscodeMode, useSettings } from "@/utils/atoms/settings";
 import { ORIGINAL_LANGUAGE } from "@/utils/jellyfin/serverVersion";
-import { Text } from "../common/Text";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 import { DropdownTrigger, PlatformDropdown } from "../PlatformDropdown";
 import { useMedia } from "./MediaContext";
+import { SettingsNote } from "./SettingsLook";
 
 interface Props extends ViewProps {}
 
@@ -176,26 +176,7 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
 
   return (
     <View {...props}>
-      <ListGroup
-        title={t("home.settings.audio.audio_title")}
-        description={
-          <Text variant='meta' muted>
-            {t("home.settings.audio.audio_hint")}
-          </Text>
-        }
-      >
-        <ListItem
-          title={t("home.settings.audio.set_audio_track")}
-          disabled={pluginSettings?.rememberAudioSelections?.locked}
-        >
-          <SettingSwitch
-            value={settings.rememberAudioSelections}
-            disabled={pluginSettings?.rememberAudioSelections?.locked}
-            onValueChange={(value) =>
-              updateSettings({ rememberAudioSelections: value })
-            }
-          />
-        </ListItem>
+      <ListGroup title={t("home.settings.audio.audio_title")}>
         <ListItem
           stackControlOnCompact
           title={t("home.settings.audio.audio_language")}
@@ -220,7 +201,6 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
         <ListItem
           stackControlOnCompact
           title={t("home.settings.audio.transcode_mode.title")}
-          subtitle={t("home.settings.audio.transcode_mode.description")}
         >
           <PlatformDropdown
             groups={audioTranscodeModeOptions}
@@ -236,7 +216,24 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
             title={t("home.settings.audio.transcode_mode.title")}
           />
         </ListItem>
+        <ListItem
+          title={t("home.settings.audio.remember_track")}
+          subtitle={t("home.settings.audio.remember_track_hint")}
+          disabled={pluginSettings?.rememberAudioSelections?.locked}
+        >
+          <SettingSwitch
+            value={settings.rememberAudioSelections}
+            disabled={pluginSettings?.rememberAudioSelections?.locked}
+            onValueChange={(value) =>
+              updateSettings({ rememberAudioSelections: value })
+            }
+          />
+        </ListItem>
       </ListGroup>
+      <SettingsNote>
+        {t("home.settings.audio.audio_hint")}{" "}
+        {t("home.settings.audio.transcode_mode.note")}
+      </SettingsNote>
     </View>
   );
 };

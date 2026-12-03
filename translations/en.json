@@ -161,6 +161,14 @@
         "title": "Help",
         "user_guide": "Official user guide"
       },
+      "status": {
+        "title": "Status",
+        "connected": "Connected",
+        "signed_in_as": "Signed in as"
+      },
+      "about": {
+        "title": "About"
+      },
       "disabled_by_admin": "Disabled by admin",
       "log_out_button": "Log out",
       "log_out_confirm_title": "Log out?",
@@ -190,6 +198,9 @@
         "use_episode_images_next_up_hint": "Show each episode's own thumbnail in the Next Up and Continue Watching rows instead of the series image.",
         "hide_remote_session_button": "Hide remote session button",
         "hide_remote_session_button_hint": "Hide the remote-sessions button from the home header.",
+        "home_page_section": "Home page",
+        "downloads_section": "Downloads",
+        "libraries_section": "Libraries",
         "show_home_backdrop": "Dynamic home backdrop",
         "show_hero_carousel": "Hero carousel",
         "show_series_poster_on_episode": "Show series poster on episodes",
@@ -229,7 +240,9 @@
         "permission_denied_explanation": "Location permission is required to detect the Wi-Fi network for auto-switching. Please enable it in Settings.",
         "ssid_hidden": "SSID hidden",
         "location_off_description": "Connected to Wi-Fi, but the network name is hidden. Enable device Location services and grant the app location permission to detect it.",
-        "open_location_settings": "Open Location settings"
+        "open_location_settings": "Open Location settings",
+        "remove_network": "Remove {{ssid}}",
+        "header_source": "Headers to send"
       },
       "user_info": {
         "user_info_title": "User info",
@@ -245,6 +258,7 @@
       },
       "quick_connect": {
         "quick_connect_title": "Quick Connect",
+        "log_in_on_tv_hint": "Scan the QR code on your TV to sign it in.",
         "enter_a_code": "Enter a code",
         "enter_the_code": "Enter the code",
         "enter_the_quick_connect_code": "Type the code shown on the TV. It signs the TV in with this account.",
@@ -269,13 +283,14 @@
         "media_controls_title": "Media controls",
         "forward_skip_length": "Forward skip length",
         "rewind_length": "Rewind length",
-        "seconds_unit": "s"
+        "seconds_count": "{{count}} seconds",
+        "seconds_count_one": "{{count}} second"
       },
       "video_player": {
         "title": "Video player",
         "exoplayer": "ExoPlayer",
         "mpv": "MPV",
-        "native": "Native (recommended)",
+        "native": "Native (Default)",
         "classic": "Classic",
         "native_note": "Both options use the same MPV engine, this only changes the player controls. The native player uses iOS system controls and opens instantly. Switch back if you run into playback issues.",
         "exoplayer_note": "ExoPlayer does not support advanced ASS/SSA subtitle styling or horizontal subtitle alignment. Switch to MPV if you need those.",
@@ -322,6 +337,8 @@
       "audio": {
         "audio_title": "Audio",
         "set_audio_track": "Set audio track from previous item",
+        "remember_track": "Remember audio track",
+        "remember_track_hint": "Play the next video with the audio track you picked, and remember it for each series",
         "audio_language": "Audio language",
         "audio_hint": "Choose a default audio language.",
         "none": "None",
@@ -329,7 +346,7 @@
         "language": "Language",
         "transcode_mode": {
           "title": "Audio transcoding",
-          "description": "Controls how surround audio (7.1, TrueHD, DTS-HD) is handled",
+          "note": "Audio transcoding sets how surround audio (7.1, TrueHD, DTS-HD) is handled.",
           "auto": "Auto",
           "stereo": "Force stereo",
           "5_1": "Allow 5.1",
@@ -342,7 +359,10 @@
         "subtitle_language": "Subtitle language",
         "subtitle_mode": "Subtitle mode",
         "set_subtitle_track": "Set subtitle track from previous item",
+        "remember_track": "Remember subtitle track",
+        "remember_track_hint": "Play the next video with the subtitles you picked, and remember them for each series",
         "subtitles_on_mute": "Turn on subtitles when muted",
+        "subtitles_on_mute_hint": "Show subtitles while the sound is muted, and turn them off again when you unmute",
         "subtitle_size": "Subtitle size",
         "none": "None",
         "language": "Language",
@@ -366,6 +386,7 @@
         "mpv_settings_title": "MPV subtitle settings",
         "mpv_settings_description": "Advanced subtitle customization for MPV player",
         "opaque_background": "Opaque background",
+        "opaque_background_hint": "Show subtitles on a dark box instead of an outline",
         "background_opacity": "Background opacity",
         "align": {
           "left": "Left",
@@ -407,6 +428,14 @@
       },
       "plugins": {
         "plugins_title": "Plugins",
+        "lookups_title": "Online lookups",
+        "server_settings_title": "Server settings",
+        "refresh_button": "Refresh from server",
+        "refresh_from_server_hint": "Reloads the plugin settings from your Jellyfin server.",
+        "status_on": "On",
+        "status_off": "Off",
+        "status_connected": "Connected",
+        "status_not_connected": "Not connected",
         "wikidata_awards": "Awards from Wikidata",
         "wikidata_awards_hint": "Show Oscar and award status on movie and series pages. This device asks Wikidata directly, not your Jellyfin server.",
         "opensubtitles_enabled": "Search OpenSubtitles",
@@ -417,7 +446,12 @@
           "server_url_placeholder": "Seerr URL",
           "password": "Password",
           "password_placeholder": "Enter password for Jellyfin user {{username}}",
-          "login_button": "Login",
+          "login_button": "Log in",
+          "status_title": "Status",
+          "server": "Server",
+          "server_title": "Server",
+          "sign_in_title": "Sign in",
+          "requests_title": "Your requests",
           "total_media_requests": "Total media requests",
           "movie_quota_limit": "Movie quota limit",
           "movie_quota_days": "Movie quota days",
@@ -434,6 +468,8 @@
         },
         "marlin_search": {
           "enable_marlin_search": "Enable Marlin search",
+          "search_title": "Search",
+          "server_title": "Server",
           "url": "URL",
           "server_url_placeholder": "http(s)://domain.org:port",
           "marlin_search_hint": "Enter the URL for the Marlin server. The URL should include http or https and optionally the port.",
@@ -445,6 +481,7 @@
         },
         "streamystats": {
           "disable_streamystats": "Disable Streamystats",
+          "server_title": "Server",
           "enable_search": "Use for search",
           "url": "URL",
           "server_url_placeholder": "http(s)://streamystats.example.com",
@@ -464,11 +501,11 @@
             "refreshed": "Settings refreshed from server",
             "refresh_failed": "Couldn't refresh settings from server",
             "disabled": "Streamystats disabled"
-          },
-          "refresh_from_server": "Refresh settings from server"
+          }
         },
         "kefinTweaks": {
-          "watchlist_enabler": "Enable watchlist integration"
+          "watchlist_enabler": "Enable watchlist integration",
+          "watchlist_title": "Watchlist"
         }
       },
       "storage": {
@@ -492,12 +529,15 @@
       "logs": {
         "logs_title": "Logs",
         "export_logs": "Export logs",
-        "click_for_more_info": "Click for more info",
+        "click_for_more_info": "Tap for more info",
         "level": "Level",
         "no_logs_available": "No logs available",
         "delete_all_logs": "Delete all logs",
         "copy": "Copy",
-        "copied": "Copied to clipboard"
+        "copied": "Copied to clipboard",
+        "filters": "Filters",
+        "all_levels": "All",
+        "no_levels": "None"
       },
       "languages": {
         "title": "Languages",

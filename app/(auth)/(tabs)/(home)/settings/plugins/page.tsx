@@ -1,15 +1,18 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { View } from "react-native";
 import { toast } from "sonner-native";
-import { Button } from "@/components/Button";
 import { PluginSettings } from "@/components/settings/PluginSettings";
-import { Sizes } from "@/constants/neon";
+import {
+  SettingsCard,
+  SettingsNote,
+  SettingsPrimaryButton,
+  SettingsScrollPage,
+  SettingsSectionLabel,
+} from "@/components/settings/SettingsLook";
 import { useSettings } from "@/utils/atoms/settings";
 
 export default function PluginsPage() {
-  const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const { refreshStreamyfinPluginSettings } = useSettings();
 
@@ -26,28 +29,27 @@ export default function PluginsPage() {
   }, [refreshStreamyfinPluginSettings, t]);
 
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior='automatic'
-      contentContainerStyle={{
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
-        paddingBottom: insets.bottom + 16,
-      }}
-    >
-      <View
-        style={{
-          paddingHorizontal: Sizes.gutter,
-          paddingTop: Platform.OS === "android" ? 10 : 0,
-        }}
-      >
-        <PluginSettings />
+    <SettingsScrollPage>
+      <PluginSettings />
 
-        {/* Pulls the centralised Streamyfin plugin settings for every plugin,
-            so it lives on the plugins index rather than inside Streamystats. */}
-        <Button variant='border' onPress={handleRefreshFromServer}>
-          {t("home.settings.plugins.streamystats.refresh_from_server")}
-        </Button>
-      </View>
-    </ScrollView>
+      {/* Pulls the centralised Streamyfin plugin settings for every plugin,
+          so it lives on the plugins index rather than inside Streamystats. */}
+      <SettingsSectionLabel
+        title={t("home.settings.plugins.server_settings_title")}
+      />
+      <SettingsCard>
+        <View style={{ padding: 14 }}>
+          <SettingsPrimaryButton
+            icon='refresh'
+            label={t("home.settings.plugins.refresh_button")}
+            chevron={false}
+            onPress={handleRefreshFromServer}
+          />
+        </View>
+      </SettingsCard>
+      <SettingsNote>
+        {t("home.settings.plugins.refresh_from_server_hint")}
+      </SettingsNote>
+    </SettingsScrollPage>
   );
 }

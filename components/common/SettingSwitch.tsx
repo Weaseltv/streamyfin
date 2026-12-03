@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { useRowFilled } from "@/components/list/ListItem";
+import { useInSettingsPage } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { glowChip } from "@/constants/neon";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
@@ -43,6 +44,7 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
 }) => {
   const pageAccent = usePageAccent();
   const onFilledRow = useRowFilled();
+  const inSettingsPage = useInSettingsPage();
   const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
 
   useEffect(() => {
@@ -67,9 +69,12 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
 
   const accent = (props.trackColor?.true ?? pageAccent) as string;
   const settingsLook = isSettingsLook(accent);
-  const trackW = settingsLook ? SETTINGS_TRACK_W : TRACK_W;
-  const trackH = settingsLook ? SETTINGS_TRACK_H : TRACK_H;
-  const knob = settingsLook ? SETTINGS_KNOB : KNOB;
+  // The rounded WeaselTV switch on a Settings page; #227's colours anywhere
+  // the Settings accent shows (its sheets).
+  const roundTrack = settingsLook && inSettingsPage;
+  const trackW = roundTrack ? SETTINGS_TRACK_W : TRACK_W;
+  const trackH = roundTrack ? SETTINGS_TRACK_H : TRACK_H;
+  const knob = roundTrack ? SETTINGS_KNOB : KNOB;
   const translateX = anim.interpolate({
     inputRange: [0, 1],
     outputRange: [PAD, trackW - knob - PAD],
@@ -98,7 +103,7 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
           {
             width: trackW,
             height: trackH,
-            borderRadius: settingsLook ? trackH / 2 : 0,
+            borderRadius: roundTrack ? trackH / 2 : 0,
             justifyContent: "center",
             backgroundColor: value ? trackOn : trackOff,
           },

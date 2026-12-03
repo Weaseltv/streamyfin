@@ -1,19 +1,27 @@
 import { useNavigation } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Linking, Platform, ScrollView, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Linking, View } from "react-native";
 import { toast } from "sonner-native";
-import { Button } from "@/components/Button";
-import { HeaderButton } from "@/components/common/HeaderButton";
 import { ServerUrlStatusText } from "@/components/common/ServerUrlStatusText";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { Text } from "@/components/common/Text";
 import { ListGroup } from "@/components/list/ListGroup";
 import { ListItem } from "@/components/list/ListItem";
 import { CustomHeaderSelector } from "@/components/settings/CustomHeaderSelector";
+import {
+  PluginField,
+  PluginHeaderSaveButton,
+  PluginTextInput,
+} from "@/components/settings/PluginSettings";
+import {
+  SettingsCard,
+  SettingsDangerButton,
+  SettingsNote,
+  SettingsScrollPage,
+  SettingsSectionLabel,
+} from "@/components/settings/SettingsLook";
 import { NeonBoard } from "@/constants/Colors";
-import { FontFace, Sizes } from "@/constants/neon";
 import { useDismissKeyboardOnLeave } from "@/hooks/useDismissKeyboardOnLeave";
 import { useIntegrationHeaders } from "@/hooks/useIntegrationHeaders";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
@@ -21,20 +29,10 @@ import { useServerUrlResolver } from "@/hooks/useServerUrlResolver";
 import { useSettings } from "@/utils/atoms/settings";
 import { reachabilityProbe } from "@/utils/serverUrl/probes/reachability";
 
-// The URL is typed straight into the row, right-aligned like a value.
-const urlInputStyle = {
-  flex: 1,
-  textAlign: "right" as const,
-  color: NeonBoard.text,
-  fontSize: 16,
-  ...FontFace.body,
-};
-
 export default function StreamystatsPage() {
   useDismissKeyboardOnLeave();
   const { t } = useTranslation();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
 
   const { settings, updateSettings, pluginSettings } = useSettings();
   const queryClient = useNetworkAwareQueryClient();
@@ -113,15 +111,14 @@ export default function StreamystatsPage() {
     t,
   ]);
 
-  // Set up header save button
+  // Save, at the right of the Settings heading's back link.
   useEffect(() => {
     navigation.setOptions({
       headerRight: () => (
-        <HeaderButton variant='text' onPress={onSave}>
-          <Text variant='button' accent={NeonBoard.volt}>
-            {t("home.settings.plugins.streamystats.save")}
-          </Text>
-        </HeaderButton>
+        <PluginHeaderSaveButton
+          label={t("home.settings.plugins.streamystats.save")}
+          onPress={onSave}
+        />
       ),
     });
   }, [navigation, onSave, t]);
@@ -153,174 +150,153 @@ export default function StreamystatsPage() {
   if (!settings) return null;
 
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior='automatic'
-      contentContainerStyle={{
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
-      }}
-    >
-      <View
-        style={{
-          paddingHorizontal: Sizes.gutter,
-          paddingTop: Platform.OS === "android" ? 10 : 0,
-          paddingBottom: 16,
-        }}
-      >
-        <ListGroup className='flex-1'>
-          <ListItem
-            title={t("home.settings.plugins.streamystats.url")}
-            disabledByAdmin={isUrlLocked}
-          >
-            <TextInput
-              editable={!isUrlLocked}
-              style={urlInputStyle}
-              placeholderTextColor={NeonBoard.low}
-              selectionColor={NeonBoard.volt}
-              placeholder={t(
-                "home.settings.plugins.streamystats.server_url_placeholder",
-              )}
-              value={effectiveUrl}
-              keyboardType='url'
-              returnKeyType='done'
-              autoCapitalize='none'
-              textContentType='URL'
-              onChangeText={(text) => {
-                setUrl(text);
-                // Editing invalidates the previous resolution status.
-                urlResolver.reset();
-              }}
-              onBlur={() => {
-                const candidate = url.trim();
-                if (candidate) {
-                  urlResolver.resolve(candidate).then((r) => {
-                    if (r.ok) setUrl(r.url);
-                  });
-                }
-              }}
-            />
-          </ListItem>
-        </ListGroup>
-        <View className='px-4 mt-2'>
-          <ServerUrlStatusText state={urlResolver} />
-        </View>
-
-        <Text variant='meta' muted className='px-4 mt-2'>
-          {t("home.settings.plugins.streamystats.streamystats_search_hint")}{" "}
-          <Text variant='meta' accent={NeonBoard.volt} onPress={handleOpenLink}>
-            {t(
-              "home.settings.plugins.streamystats.read_more_about_streamystats",
-            )}
-          </Text>
-        </Text>
-
-        <CustomHeaderSelector
-          integrationKey='streamystats'
-          title={t("custom_headers.title")}
-          description={t("custom_headers.integration_description")}
-        />
-
-        <ListGroup
-          title={t("home.settings.plugins.streamystats.features_title")}
-          className='mt-4'
+    <SettingsScrollPage>
+      <SettingsSectionLabel
+        title={t("home.settings.plugins.streamystats.server_title")}
+      />
+      <SettingsCard>
+        <PluginField
+          label={t("home.settings.plugins.streamystats.url")}
+          locked={isUrlLocked}
         >
-          <ListItem
-            title={t("home.settings.plugins.streamystats.enable_search")}
-            disabledByAdmin={searchLocked}
-          >
-            {/* Locked controls show the live admin value and can't be toggled —
-                local form state would let the switch flip while the write guard
-                drops the change. */}
-            <SettingSwitch
-              value={
-                searchLocked
-                  ? settings?.searchEngine === "Streamystats"
-                  : useForSearch
-              }
-              disabled={!isStreamystatsEnabled || searchLocked}
-              onValueChange={setUseForSearch}
-            />
-          </ListItem>
-          <ListItem
-            title={t(
-              "home.settings.plugins.streamystats.enable_movie_recommendations",
+          <PluginTextInput
+            editable={!isUrlLocked}
+            placeholder={t(
+              "home.settings.plugins.streamystats.server_url_placeholder",
             )}
-            disabledByAdmin={movieRecsLocked}
-          >
-            <SettingSwitch
-              value={
-                movieRecsLocked
-                  ? (settings?.streamyStatsMovieRecommendations ?? false)
-                  : movieRecs
+            value={effectiveUrl}
+            keyboardType='url'
+            returnKeyType='done'
+            autoCapitalize='none'
+            textContentType='URL'
+            onChangeText={(text) => {
+              setUrl(text);
+              // Editing invalidates the previous resolution status.
+              urlResolver.reset();
+            }}
+            onBlur={() => {
+              const candidate = url.trim();
+              if (candidate) {
+                urlResolver.resolve(candidate).then((r) => {
+                  if (r.ok) setUrl(r.url);
+                });
               }
-              onValueChange={setMovieRecs}
-              disabled={!isStreamystatsEnabled || movieRecsLocked}
-            />
-          </ListItem>
-          <ListItem
-            title={t(
-              "home.settings.plugins.streamystats.enable_series_recommendations",
-            )}
-            disabledByAdmin={seriesRecsLocked}
-          >
-            <SettingSwitch
-              value={
-                seriesRecsLocked
-                  ? (settings?.streamyStatsSeriesRecommendations ?? false)
-                  : seriesRecs
-              }
-              onValueChange={setSeriesRecs}
-              disabled={!isStreamystatsEnabled || seriesRecsLocked}
-            />
-          </ListItem>
-          <ListItem
-            title={t(
-              "home.settings.plugins.streamystats.enable_promoted_watchlists",
-            )}
-            disabledByAdmin={promotedWatchlistsLocked}
-          >
-            <SettingSwitch
-              value={
-                promotedWatchlistsLocked
-                  ? (settings?.streamyStatsPromotedWatchlists ?? false)
-                  : promotedWatchlists
-              }
-              onValueChange={setPromotedWatchlists}
-              disabled={!isStreamystatsEnabled || promotedWatchlistsLocked}
-            />
-          </ListItem>
-          <ListItem
-            title={t("home.settings.plugins.streamystats.hide_watchlists_tab")}
-            disabledByAdmin={hideWatchlistsTabLocked}
-          >
-            <SettingSwitch
-              value={
-                hideWatchlistsTabLocked
-                  ? (settings?.hideWatchlistsTab ?? false)
-                  : hideWatchlistsTab
-              }
-              onValueChange={setHideWatchlistsTab}
-              disabled={!isStreamystatsEnabled || hideWatchlistsTabLocked}
-            />
-          </ListItem>
-        </ListGroup>
-        <Text variant='meta' muted className='px-4 mt-2'>
-          {t("home.settings.plugins.streamystats.home_sections_hint")}
+            }}
+          />
+          <ServerUrlStatusText state={urlResolver} />
+        </PluginField>
+      </SettingsCard>
+      <SettingsNote>
+        {t("home.settings.plugins.streamystats.streamystats_search_hint")}{" "}
+        <Text
+          variant='meta'
+          accent={NeonBoard.settings}
+          onPress={handleOpenLink}
+        >
+          {t("home.settings.plugins.streamystats.read_more_about_streamystats")}
         </Text>
+      </SettingsNote>
 
-        {/* Disable button - only show if URL is not locked and Streamystats is enabled */}
-        {!isUrlLocked && isStreamystatsEnabled && (
-          <View className='mt-4'>
-            <Button
-              color='red'
-              variant='border'
-              onPress={handleClearStreamystats}
-            >
-              {t("home.settings.plugins.streamystats.disable_streamystats")}
-            </Button>
-          </View>
-        )}
-      </View>
-    </ScrollView>
+      <CustomHeaderSelector
+        integrationKey='streamystats'
+        title={t("custom_headers.title")}
+        description={t("custom_headers.integration_description")}
+      />
+
+      <ListGroup title={t("home.settings.plugins.streamystats.features_title")}>
+        <ListItem
+          title={t("home.settings.plugins.streamystats.enable_search")}
+          disabledByAdmin={searchLocked}
+        >
+          {/* Locked controls show the live admin value and can't be toggled —
+              local form state would let the switch flip while the write guard
+              drops the change. */}
+          <SettingSwitch
+            value={
+              searchLocked
+                ? settings?.searchEngine === "Streamystats"
+                : useForSearch
+            }
+            disabled={!isStreamystatsEnabled || searchLocked}
+            onValueChange={setUseForSearch}
+          />
+        </ListItem>
+        <ListItem
+          title={t(
+            "home.settings.plugins.streamystats.enable_movie_recommendations",
+          )}
+          disabledByAdmin={movieRecsLocked}
+        >
+          <SettingSwitch
+            value={
+              movieRecsLocked
+                ? (settings?.streamyStatsMovieRecommendations ?? false)
+                : movieRecs
+            }
+            onValueChange={setMovieRecs}
+            disabled={!isStreamystatsEnabled || movieRecsLocked}
+          />
+        </ListItem>
+        <ListItem
+          title={t(
+            "home.settings.plugins.streamystats.enable_series_recommendations",
+          )}
+          disabledByAdmin={seriesRecsLocked}
+        >
+          <SettingSwitch
+            value={
+              seriesRecsLocked
+                ? (settings?.streamyStatsSeriesRecommendations ?? false)
+                : seriesRecs
+            }
+            onValueChange={setSeriesRecs}
+            disabled={!isStreamystatsEnabled || seriesRecsLocked}
+          />
+        </ListItem>
+        <ListItem
+          title={t(
+            "home.settings.plugins.streamystats.enable_promoted_watchlists",
+          )}
+          disabledByAdmin={promotedWatchlistsLocked}
+        >
+          <SettingSwitch
+            value={
+              promotedWatchlistsLocked
+                ? (settings?.streamyStatsPromotedWatchlists ?? false)
+                : promotedWatchlists
+            }
+            onValueChange={setPromotedWatchlists}
+            disabled={!isStreamystatsEnabled || promotedWatchlistsLocked}
+          />
+        </ListItem>
+        <ListItem
+          title={t("home.settings.plugins.streamystats.hide_watchlists_tab")}
+          disabledByAdmin={hideWatchlistsTabLocked}
+        >
+          <SettingSwitch
+            value={
+              hideWatchlistsTabLocked
+                ? (settings?.hideWatchlistsTab ?? false)
+                : hideWatchlistsTab
+            }
+            onValueChange={setHideWatchlistsTab}
+            disabled={!isStreamystatsEnabled || hideWatchlistsTabLocked}
+          />
+        </ListItem>
+      </ListGroup>
+      <SettingsNote>
+        {t("home.settings.plugins.streamystats.home_sections_hint")}
+      </SettingsNote>
+
+      {/* Disable - only shown if the URL is not locked and Streamystats is enabled */}
+      {!isUrlLocked && isStreamystatsEnabled && (
+        <View style={{ paddingTop: 32 }}>
+          <SettingsDangerButton
+            label={t("home.settings.plugins.streamystats.disable_streamystats")}
+            onPress={handleClearStreamystats}
+          />
+        </View>
+      )}
+    </SettingsScrollPage>
   );
 }
