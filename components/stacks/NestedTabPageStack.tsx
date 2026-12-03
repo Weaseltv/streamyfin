@@ -77,6 +77,10 @@ export const settingsScreenOptions = (root = false): ICommonScreenOptions => ({
       }
       onBack={navigation.goBack}
       subpage={!root}
+      actions={options.headerRight?.({
+        tintColor: NeonBoard.settings,
+        canGoBack: navigation.canGoBack(),
+      })}
     />
   ),
 });

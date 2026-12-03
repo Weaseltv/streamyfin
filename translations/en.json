@@ -157,6 +157,10 @@
     },
     "settings": {
       "settings_title": "Settings",
+      "help": {
+        "title": "Help",
+        "user_guide": "Official user guide"
+      },
       "disabled_by_admin": "Disabled by admin",
       "log_out_button": "Log out",
       "log_out_confirm_title": "Log out?",

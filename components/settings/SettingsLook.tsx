@@ -40,6 +40,8 @@ interface HeadingProps {
   onBack?: () => void;
   /** Sub-pages set the title a step smaller. */
   subpage?: boolean;
+  /** Header actions (a screen's `headerRight`), at the right of the back link's row. */
+  actions?: ReactNode;
 }
 
 /**
@@ -55,6 +57,7 @@ export const SettingsHeading: React.FC<HeadingProps> = ({
   backLabel,
   onBack,
   subpage = false,
+  actions,
 }) => {
   const insets = useSafeAreaInsets();
   return (
@@ -72,26 +75,47 @@ export const SettingsHeading: React.FC<HeadingProps> = ({
           gap: 14,
         }}
       >
-        {backLabel ? (
-          <Pressable
-            onPress={onBack}
-            accessibilityRole='button'
-            accessibilityLabel={backLabel}
-            hitSlop={8}
+        {backLabel || actions ? (
+          <View
             style={{
               flexDirection: "row",
               alignItems: "center",
-              alignSelf: "flex-start",
+              justifyContent: "space-between",
               minHeight: 44,
-              gap: 4,
-              marginLeft: -4,
+              gap: 12,
             }}
           >
-            <Ionicons name='chevron-back' size={24} color={INK} />
-            <Text variant='settingsBack' accent={INK} numberOfLines={1}>
-              {backLabel}
-            </Text>
-          </Pressable>
+            {backLabel ? (
+              <Pressable
+                onPress={onBack}
+                accessibilityRole='button'
+                accessibilityLabel={backLabel}
+                hitSlop={8}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  alignSelf: "flex-start",
+                  minHeight: 44,
+                  gap: 4,
+                  marginLeft: -4,
+                }}
+              >
+                <Ionicons name='chevron-back' size={24} color={INK} />
+                <Text variant='settingsBack' accent={INK} numberOfLines={1}>
+                  {backLabel}
+                </Text>
+              </Pressable>
+            ) : (
+              <View />
+            )}
+            {actions ? (
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+              >
+                {actions}
+              </View>
+            ) : null}
+          </View>
         ) : null}
         <View
           style={{ flexDirection: "row", alignItems: "center", minHeight: 36 }}
