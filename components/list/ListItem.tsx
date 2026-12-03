@@ -1,17 +1,39 @@
 import { Ionicons } from "@expo/vector-icons";
-import type { PropsWithChildren, ReactNode } from "react";
+import {
+  createContext,
+  type PropsWithChildren,
+  type ReactNode,
+  useContext,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   Platform,
+  Pressable,
+  type StyleProp,
   TouchableOpacity,
   useWindowDimensions,
   View,
   type ViewProps,
+  type ViewStyle,
 } from "react-native";
-import { NeonBoard } from "@/constants/Colors";
-import { glowRule, Sizes } from "@/constants/neon";
+import { isSettingsLook, NeonBoard } from "@/constants/Colors";
+import { glowFilledRow, glowRule, Sizes } from "@/constants/neon";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
 import { Text } from "../common/Text";
+
+/**
+ * True inside a Settings row while it shows the solid accent fill, so a
+ * control in it (the switch) can turn dark and stay visible on the yellow.
+ */
+const RowFilledContext = createContext(false);
+export const useRowFilled = () => useContext(RowFilledContext);
+
+/**
+ * Starting a scroll on a row shouldn't flash it yellow: the fill waits this
+ * long, and a quick tap still shows it for the press's minimum duration.
+ */
+const FILL_PRESS_DELAY_MS = 100;
 
 interface Props extends ViewProps {
   title?: string | null | undefined;
@@ -38,6 +60,11 @@ interface Props extends ViewProps {
  * A 56 hairline row on the stage: optional 20 glyph in the section accent,
  * title 15/600, value 13 `mid` right, chevron `low`. Rows grow with the
  * font size; the 1pt bottom rule comes from `ListGroup`.
+ *
+ * In Settings (`isSettingsLook`) a tappable row takes the TV's focused row
+ * while it is pressed, or focused from a keyboard or D-pad: solid accent in
+ * its glow, with dark text. A phone has no resting selection, so the fill
+ * only shows under the finger.
  */
 export const ListItem: React.FC<PropsWithChildren<Props>> = ({
   title,
@@ -62,6 +89,8 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
     ? t("home.settings.disabled_by_admin")
     : subtitle;
   const isDisabled = disabled || disabledByAdmin;
+  const pageAccent = usePageAccent();
+  const accent = iconTint ?? pageAccent;
   const rowStyle = [
     {
       minHeight: Sizes.row,
@@ -75,7 +104,7 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
     },
     style,
   ];
-  const content = (
+  const content = (filled = false) => (
     <ListItemContent
       title={title}
       subtitle={effectiveSubtitle}
@@ -88,10 +117,22 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
       iconAfter={iconAfter}
       tally={tally}
       stackControlOnCompact={stackControlOnCompact}
+      filled={filled}
     >
       {children}
     </ListItemContent>
   );
+  if (onPress && isSettingsLook(accent))
+    return (
+      <FilledPressableRow
+        {...viewProps}
+        accent={accent}
+        disabled={isDisabled}
+        onPress={onPress}
+        style={rowStyle}
+        renderContent={content}
+      />
+    );
   if (onPress)
     return (
       <TouchableOpacity
@@ -101,13 +142,54 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
         style={rowStyle}
         {...(viewProps as any)}
       >
-        {content}
+        {content()}
       </TouchableOpacity>
     );
   return (
     <View style={rowStyle} {...viewProps}>
-      {content}
+      {content()}
     </View>
+  );
+};
+
+const FilledPressableRow = ({
+  accent,
+  disabled,
+  onPress,
+  style,
+  renderContent,
+  ...viewProps
+}: ViewProps & {
+  accent: string;
+  disabled: boolean;
+  onPress: () => void;
+  style: StyleProp<ViewStyle>;
+  renderContent: (filled: boolean) => ReactNode;
+}) => {
+  const [focused, setFocused] = useState(false);
+  const filledStyle: ViewStyle = {
+    backgroundColor: accent,
+    borderBottomColor: accent,
+    ...glowFilledRow(accent),
+  };
+  return (
+    <Pressable
+      // As for the TouchableOpacity row: View's onPressIn/onPressOut event
+      // types differ from Pressable's.
+      {...(viewProps as any)}
+      disabled={disabled}
+      onPress={onPress}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      unstable_pressDelay={FILL_PRESS_DELAY_MS}
+      style={({ pressed }) => [style, (pressed || focused) && filledStyle]}
+    >
+      {({ pressed }) => (
+        <RowFilledContext.Provider value={pressed || focused}>
+          {renderContent(pressed || focused)}
+        </RowFilledContext.Provider>
+      )}
+    </Pressable>
   );
 };
 
@@ -124,21 +206,25 @@ const ListItemContent = ({
   tally,
   children,
   stackControlOnCompact,
-}: Props) => {
+  filled = false,
+}: Props & { filled?: boolean }) => {
   const { width, fontScale } = useWindowDimensions();
   const stackControl =
     !Platform.isTV &&
     stackControlOnCompact &&
     (width < 400 || fontScale > 1.15);
   const pageAccent = usePageAccent();
+  // Dark ink on the Settings row's solid accent fill.
+  const ink = filled ? NeonBoard.onAccent : undefined;
   const titleColor =
-    textColor === "red"
+    ink ??
+    (textColor === "red"
       ? NeonBoard.red
       : textColor === "blue"
         ? (iconTint ?? pageAccent)
-        : NeonBoard.text;
+        : NeonBoard.text);
   const glyphColor =
-    textColor === "red" ? NeonBoard.red : (iconTint ?? pageAccent);
+    ink ?? (textColor === "red" ? NeonBoard.red : (iconTint ?? pageAccent));
   return (
     <>
       {tally ? (
@@ -193,7 +279,9 @@ const ListItemContent = ({
               variant='meta'
               style={{
                 marginTop: 2,
-                color: subtitleColor === "red" ? NeonBoard.red : NeonBoard.mid,
+                color:
+                  ink ??
+                  (subtitleColor === "red" ? NeonBoard.red : NeonBoard.mid),
               }}
             >
               {subtitle}
@@ -212,7 +300,10 @@ const ListItemContent = ({
             <Text
               selectable={Platform.OS !== "android"}
               variant='meta'
-              style={{ fontSize: 13, textAlign: "right" }}
+              style={[
+                { fontSize: 13, textAlign: "right" },
+                ink ? { color: ink } : null,
+              ]}
             >
               {value}
             </Text>
@@ -235,7 +326,9 @@ const ListItemContent = ({
             <Ionicons
               name='chevron-forward'
               size={22}
-              color={textColor === "red" ? NeonBoard.red : NeonBoard.low}
+              color={
+                ink ?? (textColor === "red" ? NeonBoard.red : NeonBoard.low)
+              }
             />
           </View>
         )}

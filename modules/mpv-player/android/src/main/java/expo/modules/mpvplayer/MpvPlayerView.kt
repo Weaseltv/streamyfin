@@ -66,6 +66,11 @@ class MpvPlayerView(context: Context, appContext: AppContext) : ExpoView(context
         // the holder has a valid surface. If the surface survived the
         // screensaver and surfaceCreated never fires, this still runs.
         private const val RESUME_RECOVERY_DELAY_MS = 300L
+
+        // How often, and for how long, to look again after the host stops
+        // while still reporting picture-in-picture (see registerBackgroundPause).
+        private const val PIP_CLOSE_CHECK_INTERVAL_MS = 250L
+        private const val PIP_CLOSE_CHECK_TRIES = 12
     }
 
     // Event dispatchers
@@ -734,9 +739,46 @@ class MpvPlayerView(context: Context, appContext: AppContext) : ExpoView(context
      * Home with PiP off, locking the phone or closing the PiP window left the
      * video playing unseen with its audio still running. Playback stays
      * paused when the user returns, including after a call that covered the
-     * app. Android TV keeps its behaviour.
+     * app. Android TV keeps its behaviour. Closing the PiP window needs the
+     * extra look below ([pipCloseCheck]).
      */
     private var backgroundPauseCallbacks: Application.ActivityLifecycleCallbacks? = null
+
+    /**
+     * Closing the PiP window (its X, or dragging it off the screen) stops the
+     * host while it still reports picture-in-picture; it leaves PiP only
+     * afterwards, still stopped. Returning early on that stop left the video
+     * playing unseen with no way to reach it (customer report, 2026-11-28).
+     * So a stop inside PiP is looked at again for a few seconds: a host that
+     * is still stopped and has left PiP was closed, and pauses. One that stays
+     * in PiP (the screen locked over the window) keeps playing as before.
+     */
+    private var hostStopped = false
+    private var pipCloseChecksLeft = 0
+    private val pipCloseCheck = object : Runnable {
+        override fun run() {
+            if (!hostStopped) return
+            val activity = findActivity() ?: return
+            if (!activity.isInPictureInPictureMode) {
+                pauseOffScreen("PiP window closed")
+                return
+            }
+            if (--pipCloseChecksLeft > 0) {
+                pipCloseHandler.postDelayed(this, PIP_CLOSE_CHECK_INTERVAL_MS)
+            }
+        }
+    }
+    // Not pipHandler: the PiP delegate clears all of pipHandler's callbacks.
+    private val pipCloseHandler = Handler(Looper.getMainLooper())
+
+    private fun pauseOffScreen(reason: String) {
+        // Also when already paused: a call that paused the video and then
+        // covered the app must not start it again unseen when the call ends.
+        audioFocus.onUserPause()
+        if (!intendedPlayState) return
+        Log.i(TAG, "Host left the screen ($reason): pausing")
+        pauseForSystem()
+    }
 
     private fun registerBackgroundPause() {
         if (renderer?.isTv == true || backgroundPauseCallbacks != null) return
@@ -744,17 +786,21 @@ class MpvPlayerView(context: Context, appContext: AppContext) : ExpoView(context
         val callbacks = object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStopped(activity: Activity) {
                 if (activity !== findActivity()) return
-                if (activity.isInPictureInPictureMode) return
-                // Also when already paused: a call that paused the video and
-                // then covered the app must not start it again unseen when
-                // the call ends.
-                audioFocus.onUserPause()
-                if (!intendedPlayState) return
-                Log.i(TAG, "Host left the screen outside PiP: pausing")
-                pauseForSystem()
+                hostStopped = true
+                pipCloseHandler.removeCallbacks(pipCloseCheck)
+                if (activity.isInPictureInPictureMode) {
+                    pipCloseChecksLeft = PIP_CLOSE_CHECK_TRIES
+                    pipCloseHandler.postDelayed(pipCloseCheck, PIP_CLOSE_CHECK_INTERVAL_MS)
+                    return
+                }
+                pauseOffScreen("outside PiP")
             }
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityStarted(activity: Activity) {
+                if (activity !== findActivity()) return
+                hostStopped = false
+                pipCloseHandler.removeCallbacks(pipCloseCheck)
+            }
             override fun onActivityResumed(activity: Activity) {}
             override fun onActivityPaused(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
@@ -765,6 +811,7 @@ class MpvPlayerView(context: Context, appContext: AppContext) : ExpoView(context
     }
 
     private fun unregisterBackgroundPause() {
+        pipCloseHandler.removeCallbacks(pipCloseCheck)
         val callbacks = backgroundPauseCallbacks ?: return
         (context.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(callbacks)
         backgroundPauseCallbacks = null

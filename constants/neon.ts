@@ -44,10 +44,19 @@ export const glow = (hex: string, blur = 12, alpha = 0.55): ViewStyle => ({
 });
 
 export const glowRule = (hex: string) => glow(hex, 12, 0.6);
+/** The Settings row while pressed or focused: solid accent in its glow (TV mockup: 16px at .55). */
+export const glowFilledRow = (hex: string) => glow(hex, 16, 0.55);
 export const glowOverline = (hex: string) => glow(hex, 10, 0.8);
 export const glowButton = (hex: string) => glow(hex, 18, 0.45);
 export const glowChip = (hex: string) => glow(hex, 10, 0.35);
 export const glowProgress = (hex: string) => glow(hex, 8, 0.6);
+
+/** The Settings page title's soft glow: the accent at 40 % (TV mockup: 10px). */
+export const textGlow = (hex: string, radius = 10, alpha = 0.4): TextStyle => ({
+  textShadowColor: rgba(hex, alpha),
+  textShadowOffset: { width: 0, height: 0 },
+  textShadowRadius: radius,
+});
 
 /** Glyph glow for the active tab and library chevrons (Android draws it; iOS shows the colored glyph). */
 export const glyphGlow = (hex: string): ViewStyle => ({
@@ -175,6 +184,18 @@ export const Type = {
     fontSize: 13,
     lineHeight: 16,
     letterSpacing: 2,
+    textTransform: "uppercase",
+  },
+  /**
+   * A Settings section head (the bold look, see `isSettingsLook`): Exo 2 700
+   * capitals tracked 0.14 em in the accent, as on WeaselPlex TV (14sp there;
+   * one step up here, in step with `rowTitle`).
+   */
+  settingsHeading: {
+    ...FontFace.bodyBold,
+    fontSize: 15,
+    lineHeight: 19,
+    letterSpacing: 2.1,
     textTransform: "uppercase",
   },
   overline: {

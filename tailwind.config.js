@@ -36,8 +36,12 @@ module.exports = {
         collections: "#FFD300",
         standup: "#5A00FF",
         sports: "#FF0099",
-        settings: "#EAF2FF",
+        // Settings yellow (owner's "Option C", 2026-11-28; was ice white).
+        settings: "#FFEA00",
         library: "#7B4DFF",
+        switchthumbon: "#090B0B",
+        switchtrackoff: "#343A3E",
+        switchthumboff: "#FFFFFF",
       },
       fontFamily: {
         display: ["Audiowide-Regular"],

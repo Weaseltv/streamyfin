@@ -11,7 +11,16 @@ import { serverHost } from "@/utils/serverHost";
 import { getVersionInfo } from "@/utils/version";
 import { useConfirmDialog } from "../common/ConfirmDialog";
 import { ListGroup } from "../list/ListGroup";
-import { ListItem } from "../list/ListItem";
+import { ListItem, useRowFilled } from "../list/ListItem";
+
+/** Log out's arrow: red, dark on the row's solid Settings fill like the label. */
+const LogOutArrow = () => (
+  <Feather
+    name='arrow-right'
+    size={18}
+    color={useRowFilled() ? NeonBoard.onAccent : NeonBoard.red}
+  />
+);
 
 interface Props extends ViewProps {
   accent?: string;
@@ -111,7 +120,7 @@ export const UserInfo: React.FC<Props> = ({ accent: accentProp, ...props }) => {
           title={t("home.settings.log_out_button")}
           onPress={onLogout}
         >
-          <Feather name='arrow-right' size={18} color={NeonBoard.red} />
+          <LogOutArrow />
         </ListItem>
       </ListGroup>
       {dialog}

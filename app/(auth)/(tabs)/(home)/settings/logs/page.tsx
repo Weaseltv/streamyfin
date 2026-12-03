@@ -13,9 +13,13 @@ import { HeaderButton } from "@/components/common/HeaderButton";
 import { Text } from "@/components/common/Text";
 import { FilterButton } from "@/components/filters/FilterButton";
 import { Loader } from "@/components/Loader";
-import { NeonBoard } from "@/constants/Colors";
+import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { LogLevel, useLog, writeErrorLog } from "@/utils/log";
+
+// The page's actions (Export logs, Copy) are in the Settings accent like the
+// rest of Settings; INFO keeps volt as a log level colour.
+const ACCENT = sectionAccent("settings");
 
 const LEVEL_COLORS: Record<LogLevel, string> = {
   INFO: NeonBoard.volt,
@@ -114,7 +118,7 @@ export default function Page() {
           <Loader />
         ) : (
           <HeaderButton variant='text' onPress={share}>
-            <Text variant='button' accent={NeonBoard.volt}>
+            <Text variant='button' accent={ACCENT}>
               {t("home.settings.logs.export_logs")}
             </Text>
           </HeaderButton>
@@ -221,16 +225,8 @@ export default function Page() {
                       onPress={() => copyLog(log)}
                       className='flex flex-row items-center self-end px-2 py-1'
                     >
-                      <Ionicons
-                        name='copy-outline'
-                        size={16}
-                        color={NeonBoard.volt}
-                      />
-                      <Text
-                        variant='chip'
-                        accent={NeonBoard.volt}
-                        className='ml-1'
-                      >
+                      <Ionicons name='copy-outline' size={16} color={ACCENT} />
+                      <Text variant='chip' accent={ACCENT} className='ml-1'>
                         {t("home.settings.logs.copy")}
                       </Text>
                     </TouchableOpacity>

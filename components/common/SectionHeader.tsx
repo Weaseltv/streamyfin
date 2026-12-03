@@ -1,6 +1,6 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { TouchableOpacity, View } from "react-native";
-import { glowOf, NeonBoard } from "@/constants/Colors";
+import { glowOf, isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { rgba, Sizes } from "@/constants/neon";
 import { useAccent } from "@/utils/atoms/pageAccent";
 import { Text } from "./Text";
@@ -28,7 +28,9 @@ const COUNT_GREY = "#787E8C";
 /**
  * Section head as on WeaselPlex TV: an optional kicker over an Audiowide
  * uppercase title, the count (or an action) on the right, then a 3pt rule in
- * the accent with its glow rising 7pt above it.
+ * the accent with its glow rising 7pt above it. In Settings
+ * (`isSettingsLook`) the title is the TV's small tracked Exo 2 capitals in the
+ * accent.
  */
 export const SectionHeader: React.FC<Props> = ({
   title,
@@ -64,9 +66,15 @@ export const SectionHeader: React.FC<Props> = ({
           ) : null}
           {/* Two lines, not one: a long title ("Recently added in Stand Up
               Comedy") doesn't fit beside See all on a phone. */}
-          <Text variant='section' accent='#FFFFFF' numberOfLines={2}>
-            {title}
-          </Text>
+          {isSettingsLook(accent) ? (
+            <Text variant='settingsHeading' accent={accent} numberOfLines={2}>
+              {title}
+            </Text>
+          ) : (
+            <Text variant='section' accent='#FFFFFF' numberOfLines={2}>
+              {title}
+            </Text>
+          )}
         </View>
         {shouldShowAction ? (
           <TouchableOpacity

@@ -38,9 +38,16 @@ export const NeonBoard = {
   collections: "#FFD300",
   standup: "#5A00FF",
   sports: "#FF0099",
-  settings: "#EAF2FF",
+  // Settings yellow, as on the WeaselPlex Android TV menu rail (owner's
+  // "Option C", 2026-11-28; was ice white #EAF2FF).
+  settings: "#FFEA00",
   // Phone only: the Library hub tab (the TV rail lists libraries directly).
   library: "#7B4DFF",
+  // The Settings switch, as on the TV: on is the accent track with this dark
+  // knob, off is this grey track with a white knob.
+  switchThumbOn: "#090B0B",
+  switchTrackOff: "#343A3E",
+  switchThumbOff: "#FFFFFF",
 } as const;
 
 /**
@@ -84,7 +91,7 @@ export type NeonSection =
 /**
  * Every section owns its colour, shared with the WeaselPlex Android TV rail:
  * Home green, Search blue, Watchlist orange, Requests teal, Collections
- * yellow, Movies cyan, TV Shows red, Settings ice white. The phone's Library
+ * yellow, Movies cyan, TV Shows red, Settings yellow. The phone's Library
  * hub is violet; the rest stay volt.
  */
 export const sectionAccent = (section: NeonSection): string => {
@@ -115,6 +122,16 @@ export const sectionAccent = (section: NeonSection): string => {
       return NeonBoard.volt;
   }
 };
+
+/**
+ * The Settings area's bold look (owner's "Option C", 2026-11-28, matching
+ * WeaselPlex Android TV): a yellow title with a soft glow, small tracked
+ * capitals for section heads, a solid yellow row with dark text while it is
+ * pressed or focused, and the TV's switch colours. Only the Settings accent
+ * takes it, so every other section keeps its look.
+ */
+export const isSettingsLook = (accent?: string | null): boolean =>
+  accent?.toUpperCase() === NeonBoard.settings;
 
 /** Libraries that own a colour by name, as on the Android TV rail. */
 const LIBRARY_ACCENT_BY_NAME: Record<string, string> = {

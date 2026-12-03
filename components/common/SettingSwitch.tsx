@@ -9,7 +9,8 @@ import {
   type SwitchProps,
   View,
 } from "react-native";
-import { NeonBoard } from "@/constants/Colors";
+import { useRowFilled } from "@/components/list/ListItem";
+import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { glowChip } from "@/constants/neon";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
 
@@ -22,6 +23,11 @@ const PAD = 3;
  * The Neon Board switch: a 44×26 square track (`line2`, `text` knob); on =
  * volt track with a glow and an `onAccent` knob. The knob is the one square
  * exception, drawn round. TV keeps the native Switch.
+ *
+ * In Settings (`isSettingsLook`) it takes WeaselPlex TV's switch colours: on
+ * is the accent track with a `switchThumbOn` knob, off a `switchTrackOff`
+ * track with a white knob. On a row showing the solid accent fill, an on
+ * switch turns dark with an accent knob so it stays visible.
  */
 export const SettingSwitch: React.FC<SwitchProps> = ({
   value,
@@ -31,6 +37,7 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
   ...props
 }) => {
   const pageAccent = usePageAccent();
+  const onFilledRow = useRowFilled();
   const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
 
   useEffect(() => {
@@ -57,7 +64,17 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
     inputRange: [0, 1],
     outputRange: [PAD, TRACK_W - KNOB - PAD],
   });
-  const accent = props.trackColor?.true ?? pageAccent;
+  const accent = (props.trackColor?.true ?? pageAccent) as string;
+  const settingsLook = isSettingsLook(accent);
+  const filled = settingsLook && onFilledRow;
+  const trackOn = filled ? NeonBoard.switchThumbOn : accent;
+  const trackOff = settingsLook ? NeonBoard.switchTrackOff : NeonBoard.line2;
+  const knobOn = settingsLook
+    ? filled
+      ? accent
+      : NeonBoard.switchThumbOn
+    : NeonBoard.onAccent;
+  const knobOff = settingsLook ? NeonBoard.switchThumbOff : NeonBoard.text;
 
   return (
     <Pressable
@@ -74,9 +91,9 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
             width: TRACK_W,
             height: TRACK_H,
             justifyContent: "center",
-            backgroundColor: value ? (accent as string) : NeonBoard.line2,
+            backgroundColor: value ? trackOn : trackOff,
           },
-          value ? glowChip(accent as string) : null,
+          value && !filled ? glowChip(accent) : null,
         ]}
       >
         <Animated.View
@@ -84,7 +101,7 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
             width: KNOB,
             height: KNOB,
             borderRadius: KNOB / 2,
-            backgroundColor: value ? NeonBoard.onAccent : NeonBoard.text,
+            backgroundColor: value ? knobOn : knobOff,
             transform: [{ translateX }],
           }}
         />
