@@ -10,7 +10,10 @@ import {
   View,
 } from "react-native";
 import { useRowFilled } from "@/components/list/ListItem";
-import { useInSettingsPage } from "@/components/settings/SettingsLook";
+import {
+  settingsAwareAccent,
+  useInSettingsPage,
+} from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { glowChip } from "@/constants/neon";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
@@ -67,7 +70,11 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
       />
     );
 
-  const accent = (props.trackColor?.true ?? pageAccent) as string;
+  const accent = settingsAwareAccent(
+    inSettingsPage,
+    props.trackColor?.true as string | undefined,
+    pageAccent,
+  );
   const settingsLook = isSettingsLook(accent);
   // The rounded WeaselTV switch on a Settings page; #227's colours anywhere
   // the Settings accent shows (its sheets).

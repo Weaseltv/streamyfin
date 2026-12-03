@@ -18,6 +18,8 @@ import {
   SettingsDivider,
   SettingsNote,
   SettingsSectionLabel,
+  settingsAwareAccent,
+  useInSettingsPage,
 } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { useAccent } from "@/utils/atoms/pageAccent";
@@ -89,8 +91,10 @@ export function CustomHeaderSelector({
     [serverUrl, customHeadersVersion],
   );
 
-  const accent = useAccent();
-  const settingsLook = !Platform.isTV && isSettingsLook(accent);
+  const inSettingsPage = useInSettingsPage();
+  const accent = settingsAwareAccent(inSettingsPage, null, useAccent());
+  const settingsLook =
+    !Platform.isTV && inSettingsPage && isSettingsLook(accent);
 
   const sourceLabels: Record<HeaderSource, string> = {
     jellyfin: t("custom_headers.source_jellyfin"),

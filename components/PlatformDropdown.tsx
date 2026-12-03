@@ -18,7 +18,10 @@ import { SectionHeader } from "@/components/common/SectionHeader";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { Text } from "@/components/common/Text";
 import { useRowFilled } from "@/components/list/ListItem";
-import { useInSettingsPage } from "@/components/settings/SettingsLook";
+import {
+  settingsAwareAccent,
+  useInSettingsPage,
+} from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { useGlobalModal } from "@/providers/GlobalModalProvider";
@@ -126,8 +129,12 @@ export const DropdownTrigger: React.FC<{
   disabled?: boolean;
   compact?: boolean;
 }> = ({ value, accent: accentProp, disabled = false, compact = true }) => {
-  const accent = useAccent(accentProp);
   const inSettingsPage = useInSettingsPage();
+  const accent = settingsAwareAccent(
+    inSettingsPage,
+    accentProp,
+    useAccent(accentProp),
+  );
   const onFilledRow = useRowFilled();
   // A Settings page (`SettingsScrollPage`): the WeaselTV app's picker value,
   // bold in the accent with its chevron and no box around it; dark on a row
@@ -147,8 +154,8 @@ export const DropdownTrigger: React.FC<{
         <Text
           variant='settingsValue'
           accent={ink}
-          numberOfLines={1}
-          style={{ flexShrink: 1, maxWidth: 220 }}
+          numberOfLines={2}
+          style={{ flexShrink: 1, textAlign: "right" }}
         >
           {value}
         </Text>

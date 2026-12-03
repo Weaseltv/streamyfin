@@ -7,6 +7,7 @@ import {
   type ReactNode,
   useContext,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
   Pressable,
@@ -22,6 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
 import { FontFace, glow, rgba, textGlow } from "@/constants/neon";
+import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 
 /*
  * The WeaselTV app's Settings look on WeaselPlex phones (owner, 2026-12-03:
@@ -42,6 +44,17 @@ const INK = NeonBoard.settings;
  */
 const SettingsPageContext = createContext(false);
 export const useInSettingsPage = () => useContext(SettingsPageContext);
+
+/**
+ * The accent a control draws in: [explicit] when given, the Settings yellow
+ * on a Settings page (from the first frame, whichever screen opened it), else
+ * [pageAccent].
+ */
+export const settingsAwareAccent = (
+  inSettingsPage: boolean,
+  explicit: string | null | undefined,
+  pageAccent: string,
+): string => explicit ?? (inSettingsPage ? INK : pageAccent);
 
 /** A text field in a Settings panel: stage fill, yellow border (full while typing), radius 10. */
 export const settingsFieldStyle = (focused: boolean): TextStyle => ({
@@ -65,8 +78,9 @@ export const SETTINGS_PANEL_RADIUS = 18;
 
 interface HeadingProps {
   title: string;
-  /** The page Back returns to ("Home", "Settings", …); no back link without it. */
+  /** The page Back returns to ("Home", "Settings", …); "Back" when it has no title. */
   backLabel?: string;
+  /** No back link without it. */
   onBack?: () => void;
   /** Sub-pages set the title a step smaller. */
   subpage?: boolean;
@@ -90,6 +104,8 @@ export const SettingsHeading: React.FC<HeadingProps> = ({
   actions,
 }) => {
   const insets = useSafeAreaInsets();
+  const { t } = useTranslation();
+  const backText = backLabel || t("common.back");
   return (
     <View style={{ backgroundColor: NeonBoard.settingsStage }}>
       <LinearGradient
@@ -105,7 +121,7 @@ export const SettingsHeading: React.FC<HeadingProps> = ({
           gap: 14,
         }}
       >
-        {backLabel || actions ? (
+        {onBack || actions ? (
           <View
             style={{
               flexDirection: "row",
@@ -115,11 +131,11 @@ export const SettingsHeading: React.FC<HeadingProps> = ({
               gap: 12,
             }}
           >
-            {backLabel ? (
+            {onBack ? (
               <Pressable
                 onPress={onBack}
                 accessibilityRole='button'
-                accessibilityLabel={backLabel}
+                accessibilityLabel={backText}
                 hitSlop={8}
                 style={{
                   flexDirection: "row",
@@ -132,7 +148,7 @@ export const SettingsHeading: React.FC<HeadingProps> = ({
               >
                 <Ionicons name='chevron-back' size={24} color={INK} />
                 <Text variant='settingsBack' accent={INK} numberOfLines={1}>
-                  {backLabel}
+                  {backText}
                 </Text>
               </Pressable>
             ) : (
@@ -372,6 +388,10 @@ export const SettingsScrollPage: React.FC<
   PropsWithChildren<ScrollViewProps>
 > = ({ children, contentContainerStyle, style, ...props }) => {
   const insets = useSafeAreaInsets();
+  // A Settings page is yellow however it was opened (Watchlists opens the
+  // Streamystats page directly). The controls don't wait for this focus
+  // effect: they take the yellow from the first frame (`settingsAwareAccent`).
+  useSetPageAccent(INK);
   return (
     <ScrollView
       contentInsetAdjustmentBehavior='automatic'

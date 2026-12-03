@@ -124,52 +124,48 @@ export const MpvSubtitleSettings: React.FC<Props> = ({ ...props }) => {
     <View {...props}>
       <ListGroup title={t("home.settings.subtitles.mpv_settings_title")}>
         {!isTv && (
-          <>
-            <ListItem
-              stackControlOnCompact
+          <ListItem
+            stackControlOnCompact
+            title={t("home.settings.subtitles.mpv_subtitle_margin_y")}
+          >
+            <PlatformDropdown
+              groups={marginYOptionGroups}
+              trigger={<DropdownTrigger value={String(marginY)} />}
               title={t("home.settings.subtitles.mpv_subtitle_margin_y")}
-            >
-              <PlatformDropdown
-                groups={marginYOptionGroups}
-                trigger={<DropdownTrigger value={String(marginY)} />}
-                title={t("home.settings.subtitles.mpv_subtitle_margin_y")}
-              />
-            </ListItem>
-
-            <ListItem
-              stackControlOnCompact
+            />
+          </ListItem>
+        )}
+        {!isTv && (
+          <ListItem
+            stackControlOnCompact
+            title={t("home.settings.subtitles.mpv_subtitle_align_x")}
+          >
+            <PlatformDropdown
+              groups={alignXOptionGroups}
+              trigger={
+                <DropdownTrigger
+                  value={alignXLabels[settings?.mpvSubtitleAlignX ?? "center"]}
+                />
+              }
               title={t("home.settings.subtitles.mpv_subtitle_align_x")}
-            >
-              <PlatformDropdown
-                groups={alignXOptionGroups}
-                trigger={
-                  <DropdownTrigger
-                    value={
-                      alignXLabels[settings?.mpvSubtitleAlignX ?? "center"]
-                    }
-                  />
-                }
-                title={t("home.settings.subtitles.mpv_subtitle_align_x")}
-              />
-            </ListItem>
-
-            <ListItem
-              stackControlOnCompact
+            />
+          </ListItem>
+        )}
+        {!isTv && (
+          <ListItem
+            stackControlOnCompact
+            title={t("home.settings.subtitles.mpv_subtitle_align_y")}
+          >
+            <PlatformDropdown
+              groups={alignYOptionGroups}
+              trigger={
+                <DropdownTrigger
+                  value={alignYLabels[settings?.mpvSubtitleAlignY ?? "bottom"]}
+                />
+              }
               title={t("home.settings.subtitles.mpv_subtitle_align_y")}
-            >
-              <PlatformDropdown
-                groups={alignYOptionGroups}
-                trigger={
-                  <DropdownTrigger
-                    value={
-                      alignYLabels[settings?.mpvSubtitleAlignY ?? "bottom"]
-                    }
-                  />
-                }
-                title={t("home.settings.subtitles.mpv_subtitle_align_y")}
-              />
-            </ListItem>
-          </>
+            />
+          </ListItem>
         )}
 
         <ListItem

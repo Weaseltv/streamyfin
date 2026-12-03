@@ -10,6 +10,7 @@ import { SectionHeader } from "@/components/common/SectionHeader";
 import {
   SettingsCard,
   SettingsSectionLabel,
+  settingsAwareAccent,
   useInSettingsPage,
 } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
@@ -38,9 +39,13 @@ export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
   accent: accentProp,
   ...props
 }) => {
-  const accent = useAccent(accentProp);
-  const childrenArray = Children.toArray(children);
   const inSettingsPage = useInSettingsPage();
+  const accent = settingsAwareAccent(
+    inSettingsPage,
+    accentProp,
+    useAccent(accentProp),
+  );
+  const childrenArray = Children.toArray(children);
 
   if (inSettingsPage && isSettingsLook(accent))
     return (

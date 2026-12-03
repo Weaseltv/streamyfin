@@ -167,7 +167,7 @@ export default function Page() {
           </Pressable>
         ),
     });
-  }, [share, loading]);
+  }, [share, loading, t]);
 
   // The same sheets the filter chips opened (FilterButton), from picker rows.
   const openOrderSheet = () =>

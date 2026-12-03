@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import {
+  settingsAwareAccent,
   settingsFieldStyle,
   useInSettingsPage,
 } from "@/components/settings/SettingsLook";
@@ -41,8 +42,8 @@ export function Input(props: InputProps) {
     }).start();
   };
 
-  const pageAccent = usePageAccent();
   const inSettingsPage = useInSettingsPage();
+  const pageAccent = settingsAwareAccent(inSettingsPage, null, usePageAccent());
 
   const handleFocus = () => {
     setIsFocused(true);

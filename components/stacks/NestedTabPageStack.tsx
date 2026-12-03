@@ -72,10 +72,8 @@ export const settingsScreenOptions = (root = false): ICommonScreenOptions => ({
   header: ({ navigation, options, route, back }) => (
     <SettingsHeading
       title={typeof options.title === "string" ? options.title : route.name}
-      backLabel={
-        back || navigation.canGoBack() ? (back?.title ?? "Back") : undefined
-      }
-      onBack={navigation.goBack}
+      backLabel={back?.title}
+      onBack={back || navigation.canGoBack() ? navigation.goBack : undefined}
       subpage={!root}
       actions={options.headerRight?.({
         tintColor: NeonBoard.settings,

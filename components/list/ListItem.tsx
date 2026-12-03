@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import {
   SettingsIconTile,
+  settingsAwareAccent,
   useInSettingsPage,
 } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
@@ -97,9 +98,9 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
     ? t("home.settings.disabled_by_admin")
     : subtitle;
   const isDisabled = disabled || disabledByAdmin;
-  const pageAccent = usePageAccent();
-  const accent = iconTint ?? pageAccent;
   const inSettingsPage = useInSettingsPage();
+  const pageAccent = settingsAwareAccent(inSettingsPage, null, usePageAccent());
+  const accent = iconTint ?? pageAccent;
   const settingsLook = inSettingsPage && isSettingsLook(accent);
   const rowStyle = [
     {
@@ -219,9 +220,9 @@ const ListItemContent = ({
   filled = false,
 }: Props & { filled?: boolean }) => {
   const { width, fontScale } = useWindowDimensions();
-  const pageAccent = usePageAccent();
-  const settingsLook =
-    useInSettingsPage() && isSettingsLook(iconTint ?? pageAccent);
+  const inSettingsPage = useInSettingsPage();
+  const pageAccent = settingsAwareAccent(inSettingsPage, null, usePageAccent());
+  const settingsLook = inSettingsPage && isSettingsLook(iconTint ?? pageAccent);
   // A Settings row keeps its control beside the title (the WeaselTV layout)
   // unless the system text is enlarged.
   const stackControl =
@@ -339,7 +340,9 @@ const ListItemContent = ({
               flexShrink: 0,
               marginLeft: stackControl ? 0 : 12,
               alignSelf: stackControl ? "flex-end" : undefined,
-              maxWidth: "100%",
+              // Settings: a long picker value ("Follow device orientation")
+              // wraps inside 58 % of the row, so the title keeps whole words.
+              maxWidth: settingsLook && !stackControl ? "58%" : "100%",
             }}
           >
             {children}

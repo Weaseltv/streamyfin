@@ -38,6 +38,7 @@ const ConnectedPill: React.FC<{ label: string }> = ({ label }) => (
       {
         flexDirection: "row",
         alignItems: "center",
+        flexShrink: 0,
         gap: 9,
         height: 34,
         paddingHorizontal: 16,
@@ -96,7 +97,10 @@ export const SettingsStatusCard: React.FC<ViewProps> = (props) => {
             variant='display'
             allowFontScaling={false}
             accessibilityLabel='WeaselPlex'
-            style={WORDMARK}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.6}
+            style={[WORDMARK, { flexShrink: 1, textAlign: "right" }]}
           >
             WEASEL
             <Text
