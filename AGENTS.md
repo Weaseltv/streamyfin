@@ -25,6 +25,12 @@ Unless the owner explicitly asks for a **Release** build, use:
 - Do not merge before owner OK unless they waive device check.
 - An official **Release** TestFlight comes from a tag after merge, and only when the owner asks for a Release or a tagged release is needed.
 - Android phone changes follow: merge -> tag -> build signed APK on T3 VPS or ThinkCentre (WeaselFin keystore) -> publish **weaselplex-phone / stable only** via weaseltv-platform direct-distribution (no Beta agent path; no pre-merge device gate). Source `~/android-agent-env.sh` for manifest signing (`WEASELTV_SIGNING_*`); see `~/agent-docs/android-phone-publish.md`. Forever command (owner-asked only): `source ~/android-agent-env.sh && CONFIRM=PUBLISH_ANDROID_PHONE_STABLE ANDROID_PHONE_RELEASE_NOTES_FILE=notes.txt ~/agent-docs/bin/publish-android-phone-stable.sh weaselplex /path/to/signed.apk` (see `~/agent-docs/android-phone-publish.md`). The notes are shown to users in the app's update popup: first line a one-sentence summary, then one line per change, written like the WeaselPlex TV release text. The script refuses placeholders.
+- **The user guide is part of every release (owner, 2026-12-05).** Phone 1.44 shipped the Settings redesign, but the phone guide (`theweasel.tv/weaselplex/guide/mobile/`, folder `weaselplex-mobile/` in `Weaseltv/weaseltv-guides`) kept the old pictures because these steps never mentioned it.
+  - **The publish opens the guide PR.** Right after a `weaselplex` publish goes live, the script opens a **draft** guide PR (`release/weaselplex-mobile-<x.y>`). It lists every page and picture the release touched.
+  - **Exit 21** means the release is live but the guide PR wasn't opened. Don't publish again; run `~/agent-docs/bin/open-phone-guide-pr.sh <signed.apk> <notes.txt>`.
+  - **Finish that PR in the same task.** Follow the guides repo's `AGENTS.md` ("Per app release" and "Capture (phone guide)"): pages, re-captured Android and iPhone pictures, build and smoke checks. Then mark it ready and send the owner the link; the owner approves the merge. A release isn't finished until its guide PR is ready.
+  - If your machine can't run the guide emulator or reach the M4 Simulator, send the PR link to the phone guide thread yourself.
+  - **TestFlight builds from a different commit** than the Android release get the same by hand: a guide PR with `ios_build` and the iPhone pages.
 
 ## Publishing to theweasel.tv: releases only, never the pages (added 2026-09-30)
 
