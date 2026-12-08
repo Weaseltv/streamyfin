@@ -76,6 +76,11 @@ export const Scrims = {
   player: ["rgba(0,0,0,0)", "rgba(0,0,0,0.85)"] as [string, string],
   /** Modal backdrop: `stage` at 0.6, flat. */
   modal: rgba(NeonBoard.stage, 0.6),
+  /**
+   * Behind a WeaselTV-style menu sheet (`neonMenuSheetModalProps`): darker,
+   * so the page behind recedes further (owner, 2026-12-08, Log in on TV).
+   */
+  menu: rgba(NeonBoard.stage, 0.8),
   /** Glass button fill over video and backdrops. */
   glass: rgba(NeonBoard.stage, 0.7),
 } as const;

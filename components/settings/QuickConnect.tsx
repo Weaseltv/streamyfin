@@ -11,6 +11,7 @@ import {
   Platform,
   Pressable,
   type TextInput,
+  useWindowDimensions,
   View,
   type ViewProps,
 } from "react-native";
@@ -28,9 +29,10 @@ import {
 } from "@/utils/quickConnect/code";
 import { Button } from "../Button";
 import {
+  NEON_MENU_SHEET_SCREEN_SHARE,
   NeonSheet,
   NeonSheetNote,
-  neonSheetModalProps,
+  neonMenuSheetModalProps,
 } from "../common/NeonSheet";
 import { Text } from "../common/Text";
 import {
@@ -136,12 +138,26 @@ export const QuickConnect: React.FC<Props> = ({
   }, [codeEntryRequested, setCodeEntryRequested]);
   const successHapticFeedback = useHaptic("success");
   const errorHapticFeedback = useHaptic("error");
-  const snapPoints = useMemo(
-    () => (Platform.OS === "android" ? ["100%"] : ["50%"]),
-    [],
-  );
   const isAndroid = Platform.OS === "android";
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  // With the keyboard up the sheet grows to just under the brand row, never
+  // up under the status bar (F2 on Android; the iPhone needs it too now
+  // that the sheet opens at 72 %).
+  const topInset = insets.top + Sizes.brandRow;
+  // WeaselTV's menu height on both phones: 72 % of the screen (owner,
+  // 2026-12-08: open higher, like WeaselTV's pop-ups).
+  const snapPoints = useMemo(
+    () => [
+      Math.round(
+        Math.min(
+          windowHeight * NEON_MENU_SHEET_SCREEN_SHARE,
+          windowHeight - topInset,
+        ),
+      ),
+    ],
+    [windowHeight, topInset],
+  );
   // The sheet closes with its keyboard, like the iPhone's (F3: Android left
   // the keyboard over Settings until Back).
   const closeSheet = useCallback(() => {
@@ -229,18 +245,17 @@ export const QuickConnect: React.FC<Props> = ({
       <BottomSheetModal
         ref={bottomSheetModalRef}
         snapPoints={snapPoints}
-        {...neonSheetModalProps}
+        {...neonMenuSheetModalProps}
         keyboardBehavior={isAndroid ? "fillParent" : "interactive"}
         keyboardBlurBehavior='restore'
         android_keyboardInputMode='adjustResize'
-        // Android fills the space above the keyboard; stop under the brand
-        // row like the iPhone instead of running up under the status bar (F2).
-        topInset={isAndroid ? insets.top + Sizes.brandRow : undefined}
+        topInset={topInset}
         onDismiss={Keyboard.dismiss}
       >
         {mode === "scan" ? (
           <NeonSheet
             fill
+            outlined
             eyebrow={eyebrow}
             title={t("home.settings.quick_connect.scan_the_qr_code")}
             accent={accent}
@@ -249,6 +264,7 @@ export const QuickConnect: React.FC<Props> = ({
               <Button
                 onPress={openScanner}
                 accent={accent}
+                pulse
                 iconLeft={
                   <Feather name='camera' size={18} color={NeonBoard.onAccent} />
                 }
@@ -278,6 +294,7 @@ export const QuickConnect: React.FC<Props> = ({
         ) : (
           <NeonSheet
             fill
+            outlined
             eyebrow={eyebrow}
             title={t("home.settings.quick_connect.enter_the_code")}
             accent={accent}
@@ -287,6 +304,7 @@ export const QuickConnect: React.FC<Props> = ({
               <Button
                 onPress={authorizeQuickConnect}
                 accent={accent}
+                pulse
                 disabled={(quickConnectCode?.length ?? 0) < CODE_LENGTH}
                 iconLeft={
                   <Feather
