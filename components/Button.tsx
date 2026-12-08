@@ -2,6 +2,7 @@ import type React from "react";
 import {
   type PropsWithChildren,
   type ReactNode,
+  useEffect,
   useRef,
   useState,
 } from "react";
@@ -12,12 +13,22 @@ import {
   Pressable,
   Text as RNText,
   type StyleProp,
+  StyleSheet,
   TouchableOpacity,
   View,
   type ViewStyle,
 } from "react-native";
+import Reanimated, {
+  cancelAnimation,
+  Easing as ReanimatedEasing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from "react-native-reanimated";
 import { NeonBoard } from "@/constants/Colors";
-import { glowButton, Sizes } from "@/constants/neon";
+import { glow, glowButton, Sizes } from "@/constants/neon";
 import { useHaptic } from "@/hooks/useHaptic";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
 import { scaleSize } from "@/utils/scaleSize";
@@ -76,6 +87,61 @@ const getColorClasses = (
   }
 };
 
+/**
+ * The WeaselPlex Android TV Settings pulse (`SettingsLook.FOCUS_PULSE_MS`
+ * and friends in Wholphin): one breath every 1.6 s, starting bright, the
+ * glow swelling from 0.7x to 1.6x and the fill lifting 32 % towards white
+ * at the peak. Steady at the peak when the system reduces motion.
+ */
+const PULSE_HALF_MS = 800;
+const PULSE_FILL_LIFT = 0.32;
+
+/** The resting glow under a pulsing button: the TV's low, 0.7x of `glowButton`. */
+const pulseRestGlow = (tone: string) => glow(tone, 13, 0.32);
+
+/**
+ * Drawn inside a pulsing button, under its label: the swelling glow (outside
+ * the button's edges) and the white lift over its fill.
+ */
+const ButtonPulse: React.FC<{ tone: string }> = ({ tone }) => {
+  const reduceMotion = useReducedMotion();
+  const pulse = useSharedValue(1);
+  useEffect(() => {
+    cancelAnimation(pulse);
+    pulse.value = 1;
+    if (reduceMotion) return;
+    pulse.value = withRepeat(
+      withTiming(0, {
+        duration: PULSE_HALF_MS,
+        easing: ReanimatedEasing.inOut(ReanimatedEasing.ease),
+      }),
+      -1,
+      true,
+    );
+    return () => cancelAnimation(pulse);
+  }, [reduceMotion, pulse]);
+  const glowStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
+  const liftStyle = useAnimatedStyle(() => ({
+    opacity: PULSE_FILL_LIFT * pulse.value,
+  }));
+  return (
+    <>
+      <Reanimated.View
+        pointerEvents='none'
+        style={[StyleSheet.absoluteFill, glow(tone, 29, 0.6), glowStyle]}
+      />
+      <Reanimated.View
+        pointerEvents='none'
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: "#FFFFFF" },
+          liftStyle,
+        ]}
+      />
+    </>
+  );
+};
+
 export interface ButtonProps
   extends React.ComponentProps<typeof TouchableOpacity> {
   onPress?: () => void;
@@ -99,6 +165,11 @@ export interface ButtonProps
   iconRight?: ReactNode;
   iconLeft?: ReactNode;
   justify?: "center" | "between";
+  /**
+   * A filled button breathes like a focused WeaselPlex TV Settings row (the
+   * one action a sheet wants pressed). Ignored while disabled or loading.
+   */
+  pulse?: boolean;
 }
 
 /**
@@ -122,6 +193,7 @@ export const Button: React.FC<PropsWithChildren<ButtonProps>> = ({
   iconLeft,
   children,
   justify = "center",
+  pulse = false,
   style,
   ...props
 }) => {
@@ -211,6 +283,7 @@ export const Button: React.FC<PropsWithChildren<ButtonProps>> = ({
     color === "transparent" ||
     (color === "primary" && !accent);
 
+  const pulsing = pulse && !isOutline && !isInactive;
   const box: ViewStyle = isOutline
     ? {
         height: compact ? Sizes.buttonCompact : Sizes.outline,
@@ -221,7 +294,11 @@ export const Button: React.FC<PropsWithChildren<ButtonProps>> = ({
     : {
         height: compact ? Sizes.buttonCompact : Sizes.button,
         backgroundColor: isInactive ? NeonBoard.card2 : tone,
-        ...(isInactive ? null : glowButton(tone)),
+        ...(isInactive
+          ? null
+          : pulsing
+            ? pulseRestGlow(tone)
+            : glowButton(tone)),
       };
   const labelColor = isInactive
     ? NeonBoard.low
@@ -249,6 +326,7 @@ export const Button: React.FC<PropsWithChildren<ButtonProps>> = ({
       disabled={isInactive}
       {...props}
     >
+      {pulsing ? <ButtonPulse tone={tone} /> : null}
       {loading ? (
         <Loader color={labelColor} />
       ) : (
