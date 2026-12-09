@@ -131,6 +131,21 @@ export function seasonHeaderTitle(
 }
 
 /**
+ * The top of a show's page opened at a season, from any season card, in the
+ * main app and the kids profile alike: "Mia and Me · Season 4" over the
+ * season's description, else the show's.
+ */
+export function seasonPageHeader(
+  show: Pick<BaseItemDto, "Name" | "Overview">,
+  season: Pick<BaseItemDto, "Name" | "Overview">,
+): { title: string; overview: string | undefined } {
+  return {
+    title: seasonHeaderTitle(show.Name, season.Name),
+    overview: firstOverview(season.Overview, show.Overview),
+  };
+}
+
+/**
  * The first description that isn't empty:
  * - Season: the season's, then the show's.
  * - Episode: the episode's, then the show's.

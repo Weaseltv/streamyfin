@@ -7,6 +7,7 @@ import {
   recentlyAddedCardDetail,
   seasonCardCaption,
   seasonHeaderTitle,
+  seasonPageHeader,
   showCardTitle,
   showPosterFor,
 } from "./showCards";
@@ -188,6 +189,29 @@ describe("season cards outside Recently Added", () => {
     expect(
       seasonCardCaption({ Type: "Season", Name: "Season 2", IndexNumber: 2 }),
     ).toEqual({ title: "Season 2", detail: "S2" });
+  });
+});
+
+describe("a show's page opened at a season (main app and kids profile)", () => {
+  const show = { Name: "Mia and Me", Overview: "Show text" };
+
+  test("reads Show · Season 4 over the season's description", () => {
+    expect(
+      seasonPageHeader(show, { Name: "Season 4", Overview: "Season text" }),
+    ).toEqual({ title: "Mia and Me · Season 4", overview: "Season text" });
+  });
+
+  test("a season without a description shows the show's", () => {
+    expect(seasonPageHeader(show, { Name: "Season 4", Overview: " " })).toEqual(
+      { title: "Mia and Me · Season 4", overview: "Show text" },
+    );
+  });
+
+  test("nothing to show when neither has a description", () => {
+    expect(
+      seasonPageHeader({ Name: "Beyond the Gates" }, { Name: "Season 2" })
+        .overview,
+    ).toBeUndefined();
   });
 });
 

@@ -33,6 +33,7 @@ import { useGlobalModal } from "@/providers/GlobalModalProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { startupSessionKey } from "@/utils/atoms/startupReady";
+import { seasonPageHeader } from "@/utils/jellyfin/showCards";
 import {
   isPlayableKidEpisode,
   loadKidEpisodes,
@@ -63,7 +64,8 @@ export function KidSeriesPage({
     queryFn: async ({ signal }) => {
       if (!api || !userId) return [];
       const { data } = await getTvShowsApi(api).getSeasons(
-        { seriesId, userId },
+        // Overview: the season's description heads its page
+        { seriesId, userId, fields: ["Overview"] },
         { signal },
       );
       return (data.Items ?? []).filter(
@@ -86,6 +88,9 @@ export function KidSeriesPage({
   const season = seasons.data?.find((item) =>
     seasonId ? item.Id === seasonId : item.IndexNumber === Number(seasonIndex),
   );
+  // As in the main app: "Mia and Me · Season 4" over the season's
+  // description, else the show's. It follows the season chip.
+  const seasonHeader = season ? seasonPageHeader(series.data, season) : null;
   if (showSeason && !season?.Id) {
     return (
       <KidSeriesStatus
@@ -104,6 +109,12 @@ export function KidSeriesPage({
     >
       {season?.Id ? (
         <>
+          <KidTitleHeading
+            item={series.data}
+            seasonCount={seasons.data?.length}
+            title={seasonHeader?.title}
+          />
+          <KidTitleOverview text={seasonHeader?.overview} />
           <KidSeasonPicker
             season={season}
             seasons={seasons.data ?? []}

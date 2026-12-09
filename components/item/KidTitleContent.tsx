@@ -97,10 +97,13 @@ export function KidTitleHeading({
   item,
   seasonCount,
   fallbackRating,
+  title,
 }: {
   item: BaseItemDto;
   seasonCount?: number;
   fallbackRating?: string | null;
+  /** Replaces the item's name: a show opened at a season, "Show · Season 4". */
+  title?: string;
 }) {
   const { t } = useTranslation();
   const isEpisode = item.Type === "Episode";
@@ -126,7 +129,7 @@ export function KidTitleHeading({
   return (
     <View style={{ paddingHorizontal: Sizes.gutter, gap: 4 }}>
       <Text variant='heroTitle' numberOfLines={2}>
-        {item.Name}
+        {title || item.Name}
       </Text>
       {!!meta && (
         <Text variant='meta' muted>

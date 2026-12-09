@@ -34,7 +34,7 @@ import {
   getDownloadedEpisodesForSeries,
 } from "@/utils/downloads/offline-series";
 import { countEpisodes } from "@/utils/episodes";
-import { firstOverview, seasonHeaderTitle } from "@/utils/jellyfin/showCards";
+import { seasonPageHeader } from "@/utils/jellyfin/showCards";
 import { getUserItemData } from "@/utils/jellyfin/user-library/getUserItemData";
 import { storage } from "@/utils/mmkv";
 import { useNavTimingStage } from "@/utils/navTiming";
@@ -254,10 +254,7 @@ const SeriesPage: React.FC = () => {
       seasonOnScreen ??
       (seasons as BaseItemDto[] | undefined)?.find((s) => s.Id === seasonId);
     if (!season?.Name) return undefined;
-    return {
-      title: seasonHeaderTitle(shown.Name, season.Name),
-      overview: firstOverview(season.Overview, shown.Overview),
-    };
+    return seasonPageHeader(shown, season);
   }, [seasonId, shown, seasonOnScreen, seasons]);
 
   const seasonCount = useMemo(
