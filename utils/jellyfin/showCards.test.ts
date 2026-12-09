@@ -222,6 +222,15 @@ describe("firstOverview", () => {
     expect(firstOverview("", "  \n", "Show text")).toBe("Show text");
     expect(firstOverview(undefined, "")).toBeUndefined();
   });
+
+  test("an episode page (main app and kids profile) without a description shows the show's", () => {
+    expect(firstOverview("", "Mia and Me show text")).toBe(
+      "Mia and Me show text",
+    );
+    expect(firstOverview("Strange Tides text", "Mia and Me show text")).toBe(
+      "Strange Tides text",
+    );
+  });
 });
 
 describe("showPosterFor", () => {
