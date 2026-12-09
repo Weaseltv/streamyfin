@@ -34,6 +34,10 @@ import {
   getDownloadedEpisodesForSeries,
 } from "@/utils/downloads/offline-series";
 import { countEpisodes } from "@/utils/episodes";
+import {
+  firstOverview,
+  seasonHeaderTitle,
+} from "@/utils/jellyfin/recentlyAdded";
 import { getUserItemData } from "@/utils/jellyfin/user-library/getUserItemData";
 import { storage } from "@/utils/mmkv";
 import { useNavTimingStage } from "@/utils/navTiming";
@@ -73,10 +77,12 @@ const SeriesPage: React.FC = () => {
   const params = useLocalSearchParams();
   const {
     id: seriesId,
+    seasonId,
     seasonIndex,
     offline: offlineParam,
   } = params as {
     id: string;
+    seasonId?: string;
     seasonIndex: string;
     offline?: string;
   };
@@ -227,6 +233,19 @@ const SeriesPage: React.FC = () => {
       (!waitsForSeason || seasonShownFor === seriesId),
   });
 
+  // Opened from a Season card (only a season's tap names `seasonId`): the
+  // page is titled "Mia and Me · Season 4" and shows that season's
+  // description, else the show's, for the season on screen. Opened any other
+  // way it is the show's page as before.
+  const [seasonOnScreen, setSeasonOnScreen] = useState<BaseItemDto>();
+  const seasonHeader = useMemo(() => {
+    if (!seasonId || !shown || !seasonOnScreen?.Name) return undefined;
+    return {
+      title: seasonHeaderTitle(shown.Name, seasonOnScreen.Name),
+      overview: firstOverview(seasonOnScreen.Overview, shown.Overview),
+    };
+  }, [seasonId, shown, seasonOnScreen]);
+
   const seasonCount = useMemo(
     () => new Set((allEpisodes ?? []).map((e) => e.ParentIndexNumber)).size,
     [allEpisodes],
@@ -309,6 +328,7 @@ const SeriesPage: React.FC = () => {
         initialSeasonIndex={Number(seasonIndex)}
         currentEpisodeId={nextUpId}
         onSeasonShown={onSeasonShown}
+        onSeasonChange={seasonId ? setSeasonOnScreen : undefined}
         headerImage={
           backdropUrl ? (
             <Image
@@ -336,6 +356,8 @@ const SeriesPage: React.FC = () => {
               item={shown}
               seasons={seasonCount}
               episodes={countEpisodes(allEpisodes)}
+              title={seasonHeader?.title}
+              overview={seasonHeader?.overview}
             />
             {!item &&
               (detailsFailed ? (

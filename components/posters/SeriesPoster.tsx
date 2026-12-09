@@ -6,6 +6,7 @@ import { PosterFrame } from "@/components/posters/PosterFrame";
 import { Sizes } from "@/constants/neon";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
+import { showPosterFor } from "@/utils/jellyfin/recentlyAdded";
 
 type SeriesPosterProps = {
   item: BaseItemDto;
@@ -23,21 +24,24 @@ const SeriesPoster: React.FC<SeriesPosterProps> = ({
 }) => {
   const [api] = useAtom(apiAtom);
 
+  // An episode draws its show's poster; so does a season without its own
+  const showPoster = useMemo(() => showPosterFor(item), [item]);
+
   const url = useMemo(() => {
-    if (item.Type === "Episode") {
-      return `${api?.basePath}/Items/${item.SeriesId}/Images/Primary?fillHeight=389&quality=80&tag=${item.SeriesPrimaryImageTag}`;
+    if (showPoster) {
+      return `${api?.basePath}/Items/${showPoster.seriesId}/Images/Primary?fillHeight=389&quality=80${showPoster.tag ? `&tag=${showPoster.tag}` : ""}`;
     }
     return getPrimaryImageUrl({
       api,
       item,
       width: 300,
     });
-  }, [item]);
+  }, [api, item, showPoster]);
 
   const blurhash = useMemo(() => {
-    const key = item.ImageTags?.Primary as string;
+    const key = (showPoster?.tag ?? item.ImageTags?.Primary) as string;
     return item.ImageBlurHashes?.Primary?.[key];
-  }, [item]);
+  }, [item, showPoster]);
 
   const box = size === "small" ? Sizes.posterSmall : Sizes.poster;
 

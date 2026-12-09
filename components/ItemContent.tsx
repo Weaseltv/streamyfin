@@ -39,6 +39,7 @@ import useDefaultPlaySettings from "@/hooks/useDefaultPlaySettings";
 import { useFavorite } from "@/hooks/useFavorite";
 import { useMarkAsPlayed } from "@/hooks/useMarkAsPlayed";
 import { useOrientation } from "@/hooks/useOrientation";
+import { useSeriesOverview } from "@/hooks/useSeriesOverview";
 import * as ScreenOrientation from "@/packages/expo-screen-orientation";
 import { useDownloadActions } from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
@@ -47,6 +48,7 @@ import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { useSettings } from "@/utils/atoms/settings";
 import { getItemImage } from "@/utils/getItemImage";
 import { reconcileItemPlayOptions } from "@/utils/itemPlayOptions";
+import { firstOverview } from "@/utils/jellyfin/recentlyAdded";
 import { titleHeaderArt } from "@/utils/titlePageArtwork";
 import { AddToWatchlist } from "./AddToWatchlist";
 import { ItemHeader } from "./ItemHeader";
@@ -123,6 +125,18 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
 
   const accent = typeAccent(item);
   useSetPageAccent(item ? accent : undefined);
+
+  // An episode without a description of its own shows its show's. Asked for
+  // only once the episode's details say it has none.
+  const wantsShowOverview =
+    !isOffline &&
+    details?.Type === "Episode" &&
+    !firstOverview(details.Overview);
+  const showOverview = useSeriesOverview(details?.SeriesId, wantsShowOverview);
+  const overview = firstOverview(
+    item?.Overview,
+    wantsShowOverview ? showOverview : undefined,
+  );
 
   const defaults = useMemo<SelectedOptions>(
     () => ({
@@ -374,7 +388,7 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
             )}
 
           <OverviewText
-            text={item.Overview}
+            text={overview}
             accent={accent}
             style={{
               paddingHorizontal: Sizes.gutter,

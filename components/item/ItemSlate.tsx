@@ -18,6 +18,8 @@ interface Props {
   poster?: boolean;
   /** Extra meta parts appended to the meta line ("2 seasons", "16 episodes"). */
   extraMeta?: (string | null | undefined)[];
+  /** In place of the item's own title ("Mia and Me · Season 4"). */
+  title?: string;
 }
 
 /**
@@ -77,7 +79,12 @@ export const ItemMetaLine: React.FC<{
  * 1pt `line2` border, eyebrow "MOVIE · GENRES", the title in Audiowide (large,
  * shrinking to fit two lines, as the TV's hero title does), meta line.
  */
-export const ItemSlate: React.FC<Props> = ({ item, poster, extraMeta }) => {
+export const ItemSlate: React.FC<Props> = ({
+  item,
+  poster,
+  extraMeta,
+  title,
+}) => {
   const accent = typeAccent(item);
   const eyebrow = useMemo(() => {
     const type =
@@ -129,7 +136,7 @@ export const ItemSlate: React.FC<Props> = ({ item, poster, extraMeta }) => {
           minimumFontScale={0.55}
           style={{ marginTop: 4 }}
         >
-          {item.Type === "Episode" ? item.SeriesName : item.Name}
+          {title ?? (item.Type === "Episode" ? item.SeriesName : item.Name)}
         </Text>
         {item.Type === "Episode" ? (
           <Text variant='rowTitle' numberOfLines={2} style={{ marginTop: 2 }}>

@@ -73,6 +73,8 @@ type Props = {
    * season's Download and Played buttons wait for the show's own details.
    */
   seasonActionsReady?: boolean;
+  /** The season on screen, whenever it changes (undefined until known). */
+  onSeasonChange?: (season: BaseItemDto | undefined) => void;
 };
 
 const AnimatedEpisodes = Animated.createAnimatedComponent(
@@ -90,6 +92,7 @@ export const SeasonPicker: React.FC<Props> = ({
   pageFooter,
   onSeasonShown,
   seasonActionsReady = true,
+  onSeasonChange,
 }) => {
   const [api] = useAtom(apiAtom);
   const [user] = useAtom(userAtom);
@@ -99,10 +102,21 @@ export const SeasonPicker: React.FC<Props> = ({
   const { getDownloadedItems, downloadedItems } = useDownload();
   const { showModal, hideModal } = useGlobalModal();
 
-  const seasonIndex = useMemo(
+  // The season this show was left on, for visits that name none
+  const rememberedSeason = useMemo(
     () => seasonIndexState[item.Id ?? ""],
     [item.Id, seasonIndexState],
   );
+  // A season the link names (a Season card opens its show at that season)
+  // wins over the remembered one. Before, a show last left on Season 2 kept
+  // opening at Season 2 from its Season 4 card. Held until the season list
+  // has been checked for it, then the choice is the remembered one again.
+  const [requestedSeason, setRequestedSeason] = useState(() =>
+    initialSeasonIndex !== undefined && !Number.isNaN(initialSeasonIndex)
+      ? initialSeasonIndex
+      : undefined,
+  );
+  const seasonIndex = requestedSeason ?? rememberedSeason;
 
   // Online queries must not depend on the download count: see series/[id].
   const offlineRevision = isOffline ? downloadedItems.length : 0;
@@ -203,19 +217,31 @@ export const SeasonPicker: React.FC<Props> = ({
     }));
   };
 
-  // Pick the initial season once: the requested index, else season 1 / 0 / first.
+  // Pick the initial season once: the requested index, else the remembered
+  // season, else season 1 / 0 / first.
   useEffect(() => {
-    if (!sortedSeasons.length || seasonIndex !== undefined) return;
-    const byIndex =
-      initialSeasonIndex !== undefined && !Number.isNaN(initialSeasonIndex)
-        ? sortedSeasons.find((s) => s.IndexNumber === initialSeasonIndex)
-        : undefined;
+    if (!sortedSeasons.length) return;
+    if (requestedSeason !== undefined) {
+      setRequestedSeason(undefined);
+      const requested = sortedSeasons.find(
+        (s) => s.IndexNumber === requestedSeason,
+      );
+      if (requested) {
+        selectSeason(requested);
+        return;
+      }
+    }
+    if (rememberedSeason !== undefined) return;
     const fallback =
       sortedSeasons.find((s) => s.IndexNumber === 1) ??
       sortedSeasons.find((s) => s.IndexNumber === 0) ??
       sortedSeasons[0];
-    selectSeason(byIndex ?? fallback);
-  }, [sortedSeasons, seasonIndex, initialSeasonIndex]);
+    selectSeason(fallback);
+  }, [sortedSeasons, rememberedSeason, requestedSeason]);
+
+  useEffect(() => {
+    onSeasonChange?.(selectedSeason);
+  }, [selectedSeason, onSeasonChange]);
 
   // The list (and the page head it carries) is rebuilt when the viewer moves
   // from one season to another, which opens the new season at the top. It is

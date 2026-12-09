@@ -12,10 +12,19 @@ interface Props {
   /** Counts for the meta line. */
   seasons?: number;
   episodes?: number;
+  /** In place of the show's name and description (a season's page). */
+  title?: string;
+  overview?: string;
 }
 
 /** Series slate in yellow: eyebrow "SERIES · GENRE", title, year · seasons · episodes · rating · score. */
-export const SeriesHeader = ({ item, seasons, episodes }: Props) => {
+export const SeriesHeader = ({
+  item,
+  seasons,
+  episodes,
+  title,
+  overview,
+}: Props) => {
   const { t } = useTranslation();
   const startYear = useMemo(() => {
     if (item?.StartDate) {
@@ -60,6 +69,7 @@ export const SeriesHeader = ({ item, seasons, episodes }: Props) => {
     <View>
       <ItemSlate
         item={slateItem}
+        title={title}
         extraMeta={[
           yearString,
           seasons ? t("item.seasons_count", { count: seasons }) : null,
@@ -67,7 +77,7 @@ export const SeriesHeader = ({ item, seasons, episodes }: Props) => {
         ]}
       />
       <OverviewText
-        text={item?.Overview}
+        text={overview ?? item?.Overview}
         accent={typeAccent(item)}
         style={{
           paddingHorizontal: Sizes.gutter,

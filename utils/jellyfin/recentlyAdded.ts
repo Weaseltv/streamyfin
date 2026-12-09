@@ -1,0 +1,151 @@
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+
+/**
+ * The Recently Added TV Shows cards, shared by the iPhone and Android phone
+ * apps (one codebase) and written to the same rules as the Android TV app.
+ *
+ * Jellyfin's grouped "latest" list (`/Users/{userId}/Items/Latest`, grouping
+ * on) gives each card one of three types:
+ * - Episode: a single new episode.
+ * - Season: several new episodes, all in one season of the show.
+ * - Series: new episodes across more than one season, or a show that has only
+ *   one season.
+ */
+
+/**
+ * How far back from a card's newest episode another episode still counts as
+ * part of the same new batch. Black Gold got 11 episodes on Dec 5 and 32 on
+ * Dec 8 2026: its card reads "32 New", not 43.
+ */
+export const NEW_EPISODE_BATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Episodes asked for at a time while counting. Some shows have 600+. */
+export const NEW_EPISODE_PAGE_SIZE = 100;
+
+/** The cards that carry a count of new episodes. */
+export function hasNewEpisodeCount(item: Pick<BaseItemDto, "Type">) {
+  return item.Type === "Season" || item.Type === "Series";
+}
+
+/** One page of a card's episodes, newest first. */
+export type EpisodeDatesPage = (string | null | undefined)[];
+
+/**
+ * How many episodes arrived in the card's latest batch: the newest episode
+ * and every episode created no more than {@link NEW_EPISODE_BATCH_WINDOW_MS}
+ * before it.
+ *
+ * Jellyfin sends no such number, and its date filters can't give it:
+ * MinDateCreated is ignored, and MinDateLastSaved moves on every metadata
+ * refresh. So the card's episodes are read newest first, a page at a time,
+ * and the count stops at the first episode older than the cutoff.
+ *
+ * @param fetchPage the DateCreated of each episode from `startIndex`, newest
+ *   first, at most `limit` of them.
+ */
+export async function countNewEpisodes(
+  fetchPage: (startIndex: number, limit: number) => Promise<EpisodeDatesPage>,
+): Promise<number> {
+  let cutoff: number | null = null;
+  let count = 0;
+  for (let startIndex = 0; ; startIndex += NEW_EPISODE_PAGE_SIZE) {
+    const page = await fetchPage(startIndex, NEW_EPISODE_PAGE_SIZE);
+    for (const date of page) {
+      const created = date ? Date.parse(date) : Number.NaN;
+      // Sorted newest first, so an episode without a date is past the batch
+      if (Number.isNaN(created)) return count;
+      if (cutoff === null) cutoff = created - NEW_EPISODE_BATCH_WINDOW_MS;
+      if (created < cutoff) return count;
+      count++;
+    }
+    if (page.length < NEW_EPISODE_PAGE_SIZE) return count;
+  }
+}
+
+/** The card's title: the show's name on every card, never "Season 4". */
+export function recentlyAddedCardTitle(
+  item: Pick<BaseItemDto, "Type" | "Name" | "SeriesName">,
+): string {
+  if (item.Type === "Season" || item.Type === "Episode") {
+    return item.SeriesName || item.Name || "";
+  }
+  return item.Name || "";
+}
+
+/** "S4" for a season card; the season's name if it has no number. */
+export function seasonShortLabel(
+  item: Pick<BaseItemDto, "IndexNumber" | "Name">,
+): string {
+  return item.IndexNumber != null ? `S${item.IndexNumber}` : (item.Name ?? "");
+}
+
+/**
+ * The line under a Season or Series card's title:
+ * - Season: "S4 · 26 New", or "S4" alone while the count loads or if it
+ *   failed.
+ * - Series: "79 New", or nothing while the count loads or if it failed.
+ *
+ * Never an unwatched total or a year. Episode cards keep their
+ * "S3:E10 · One Week" line and don't come here.
+ *
+ * @param newLabel turns a count into its words ("26 New").
+ */
+export function recentlyAddedCardDetail(
+  item: Pick<BaseItemDto, "Type" | "IndexNumber" | "Name">,
+  newCount: number | null | undefined,
+  newLabel: (count: number) => string,
+): string {
+  const count = newCount != null && newCount > 0 ? newLabel(newCount) : null;
+  if (item.Type === "Season") {
+    return [seasonShortLabel(item), count].filter(Boolean).join(" · ");
+  }
+  if (item.Type === "Series") return count ?? "";
+  return "";
+}
+
+/** A season's page or banner title: "Mia and Me · Season 4". */
+export function seasonHeaderTitle(
+  seriesName: string | null | undefined,
+  seasonName: string | null | undefined,
+): string {
+  return [seriesName, seasonName].filter(Boolean).join(" · ");
+}
+
+/**
+ * The first description that isn't empty:
+ * - Season: the season's, then the show's.
+ * - Episode: the episode's, then the show's.
+ * - Series: the show's.
+ *
+ * Over half of the server's seasons have none, so the show's matters.
+ */
+export function firstOverview(
+  ...overviews: (string | null | undefined)[]
+): string | undefined {
+  return overviews.find((text) => !!text?.trim()) ?? undefined;
+}
+
+/**
+ * The show's poster when a poster card draws that instead of the item's own,
+ * else null (the card draws its own poster).
+ * - Episode: always the show's, as before.
+ * - Season: the season's own, then the show's when the season has none.
+ *   Somebody's Gotta Do It Season 4 has no poster on the server, TVDB or
+ *   TMDB, and its card was blank although the show has one.
+ */
+export function showPosterFor(
+  item: Pick<
+    BaseItemDto,
+    "Type" | "ImageTags" | "SeriesId" | "SeriesPrimaryImageTag"
+  >,
+): { seriesId: string; tag?: string } | null {
+  if (!item.SeriesId) return null;
+  const fromShow =
+    item.Type === "Episode" ||
+    (item.Type === "Season" && !item.ImageTags?.Primary);
+  if (!fromShow) return null;
+  return {
+    seriesId: item.SeriesId,
+    tag: item.SeriesPrimaryImageTag ?? undefined,
+  };
+}

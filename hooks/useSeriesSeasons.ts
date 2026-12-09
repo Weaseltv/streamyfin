@@ -36,8 +36,10 @@ export function useSeriesSeasons(
           params: {
             userId: user?.Id,
             itemId: seriesId,
+            // Overview: a show page opened from a Season card shows the
+            // season's description
             Fields:
-              "ItemCounts,PrimaryImageAspectRatio,CanDelete,MediaSourceCount",
+              "ItemCounts,PrimaryImageAspectRatio,CanDelete,MediaSourceCount,Overview",
           },
           headers: {
             Authorization: `MediaBrowser DeviceId="${api.deviceInfo.id}", Token="${api.accessToken}"`,
