@@ -27,6 +27,8 @@ interface Props {
   style?: StyleProp<ViewStyle>;
   /** Keep count/played overlays proportional on resized collection posters. */
   indicatorScale?: number;
+  /** False hides a show's unwatched-episode count; the played tick stays. */
+  unplayedCount?: boolean;
 }
 
 /**
@@ -46,6 +48,7 @@ export const PosterFrame: React.FC<PropsWithChildren<Props>> = ({
   progress = true,
   style,
   indicatorScale = 1,
+  unplayedCount = true,
   children,
 }) => {
   const accent = badgeColor ?? typeAccent(item);
@@ -81,7 +84,7 @@ export const PosterFrame: React.FC<PropsWithChildren<Props>> = ({
       ) : null}
       {watched ? (
         indicatorScale === 1 ? (
-          <WatchedIndicator item={item} />
+          <WatchedIndicator item={item} unplayedCount={unplayedCount} />
         ) : (
           <View
             pointerEvents='none'
@@ -95,7 +98,7 @@ export const PosterFrame: React.FC<PropsWithChildren<Props>> = ({
               transformOrigin: "top right",
             }}
           >
-            <WatchedIndicator item={item} />
+            <WatchedIndicator item={item} unplayedCount={unplayedCount} />
           </View>
         )
       ) : null}

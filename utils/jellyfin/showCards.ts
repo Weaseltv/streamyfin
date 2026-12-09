@@ -1,11 +1,16 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 
 /**
- * The Recently Added TV Shows cards, shared by the iPhone and Android phone
- * apps (one codebase) and written to the same rules as the Android TV app.
+ * Show, season and episode cards, shared by the iPhone and Android phone apps
+ * (one codebase) and written to the same rules as the Android TV app.
  *
- * Jellyfin's grouped "latest" list (`/Users/{userId}/Items/Latest`, grouping
- * on) gives each card one of three types:
+ * Everywhere a season is drawn as a card (Home rows, the Watchlist, library,
+ * collection and playlist grids...) it carries its show's name and "S4",
+ * never "Season 4 / 2018" on its own, and its show's poster when it has none.
+ *
+ * The Recently Added TV Shows row adds how many episodes just arrived. Its
+ * cards come from Jellyfin's grouped "latest" list
+ * (`/Users/{userId}/Items/Latest`, grouping on), one of three types:
  * - Episode: a single new episode.
  * - Season: several new episodes, all in one season of the show.
  * - Series: new episodes across more than one season, or a show that has only
@@ -69,8 +74,8 @@ export async function countNewEpisodes(
   }
 }
 
-/** The card's title: the show's name on every card, never "Season 4". */
-export function recentlyAddedCardTitle(
+/** A card's title: the show's name on season and episode cards, never "Season 4". */
+export function showCardTitle(
   item: Pick<BaseItemDto, "Type" | "Name" | "SeriesName">,
 ): string {
   if (item.Type === "Season" || item.Type === "Episode") {
@@ -86,8 +91,15 @@ export function seasonShortLabel(
   return item.IndexNumber != null ? `S${item.IndexNumber}` : (item.Name ?? "");
 }
 
+/** A season card anywhere: "Mia and Me" over "S4". */
+export function seasonCardCaption(
+  item: Pick<BaseItemDto, "Type" | "Name" | "SeriesName" | "IndexNumber">,
+): { title: string; detail: string } {
+  return { title: showCardTitle(item), detail: seasonShortLabel(item) };
+}
+
 /**
- * The line under a Season or Series card's title:
+ * The line under a Recently Added Season or Series card's title:
  * - Season: "S4 · 26 New", or "S4" alone while the count loads or if it
  *   failed.
  * - Series: "79 New", or nothing while the count loads or if it failed.

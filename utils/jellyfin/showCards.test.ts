@@ -5,10 +5,11 @@ import {
   NEW_EPISODE_BATCH_WINDOW_MS,
   NEW_EPISODE_PAGE_SIZE,
   recentlyAddedCardDetail,
-  recentlyAddedCardTitle,
+  seasonCardCaption,
   seasonHeaderTitle,
+  showCardTitle,
   showPosterFor,
-} from "./recentlyAdded";
+} from "./showCards";
 
 /** A fake server: the dates newest first, served a page at a time. */
 const server = (dates: (string | null)[]) => {
@@ -113,12 +114,10 @@ describe("card text", () => {
   };
 
   test("titles are the show's name", () => {
-    expect(recentlyAddedCardTitle(season)).toBe("Mia and Me");
-    expect(recentlyAddedCardTitle(series)).toBe("Black Gold");
-    expect(recentlyAddedCardTitle(episode)).toBe("Blue Mountain State");
-    expect(recentlyAddedCardTitle({ ...season, SeriesName: null })).toBe(
-      "Season 4",
-    );
+    expect(showCardTitle(season)).toBe("Mia and Me");
+    expect(showCardTitle(series)).toBe("Black Gold");
+    expect(showCardTitle(episode)).toBe("Blue Mountain State");
+    expect(showCardTitle({ ...season, SeriesName: null })).toBe("Season 4");
   });
 
   test("a season reads S4 · 26 New, and S4 alone without a count", () => {
@@ -147,6 +146,48 @@ describe("card text", () => {
       "Mia and Me · Season 4",
     );
     expect(seasonHeaderTitle(undefined, "Season 4")).toBe("Season 4");
+  });
+});
+
+describe("season cards outside Recently Added", () => {
+  test("Somebody's Gotta Do It S4 reads the show's name over S4", () => {
+    expect(
+      seasonCardCaption({
+        Type: "Season",
+        Name: "Season 4",
+        SeriesName: "Somebody's Gotta Do It",
+        IndexNumber: 4,
+      }),
+    ).toEqual({ title: "Somebody's Gotta Do It", detail: "S4" });
+  });
+
+  test("never a year or a New count, and never Season 4 on its own", () => {
+    const caption = seasonCardCaption({
+      Type: "Season",
+      Name: "Season 4",
+      SeriesName: "Mia and Me",
+      IndexNumber: 4,
+    });
+    expect(caption.title).not.toBe("Season 4");
+    expect(caption.detail).toBe("S4");
+    expect(`${caption.title} ${caption.detail}`).not.toMatch(/New|20\d\d/);
+  });
+
+  test("specials without a number keep their name on the line", () => {
+    expect(
+      seasonCardCaption({
+        Type: "Season",
+        Name: "Specials",
+        SeriesName: "Black Gold",
+        IndexNumber: null,
+      }),
+    ).toEqual({ title: "Black Gold", detail: "Specials" });
+  });
+
+  test("a season the server sent without its show's name still has a title", () => {
+    expect(
+      seasonCardCaption({ Type: "Season", Name: "Season 2", IndexNumber: 2 }),
+    ).toEqual({ title: "Season 2", detail: "S2" });
   });
 });
 

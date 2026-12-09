@@ -34,10 +34,7 @@ import {
   getDownloadedEpisodesForSeries,
 } from "@/utils/downloads/offline-series";
 import { countEpisodes } from "@/utils/episodes";
-import {
-  firstOverview,
-  seasonHeaderTitle,
-} from "@/utils/jellyfin/recentlyAdded";
+import { firstOverview, seasonHeaderTitle } from "@/utils/jellyfin/showCards";
 import { getUserItemData } from "@/utils/jellyfin/user-library/getUserItemData";
 import { storage } from "@/utils/mmkv";
 import { useNavTimingStage } from "@/utils/navTiming";

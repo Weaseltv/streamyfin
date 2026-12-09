@@ -3,6 +3,7 @@ import { View, type ViewProps } from "react-native";
 import { PosterFrame } from "@/components/posters/PosterFrame";
 import { Sizes } from "@/constants/neon";
 import { ImageWidths } from "@/utils/imageSizes";
+import { showPosterFor } from "@/utils/jellyfin/showCards";
 import { ItemImage } from "../common/ItemImage";
 
 interface Props extends ViewProps {
@@ -16,8 +17,8 @@ interface Props extends ViewProps {
 
 /**
  * Grid card: a 10:15 poster (or a square tile) in the shared PosterFrame.
- * Seasons use their own poster and episodes their series' poster, as on the
- * TV, so they line up with the movies and shows around them.
+ * Seasons use their own poster, else their show's, and episodes their show's,
+ * as on the TV, so they line up with the movies and shows around them.
  */
 export const ItemPoster: React.FC<Props> = ({
   item,
@@ -33,14 +34,15 @@ export const ItemPoster: React.FC<Props> = ({
     item.Type === "Season" ||
     item.Type === "Episode";
   const height = isPoster ? Math.round((width * 15) / 10) : width;
-  const imageItem: BaseItemDto =
-    item.Type === "Episode" && item.SeriesId && item.SeriesPrimaryImageTag
-      ? {
-          Id: item.SeriesId,
-          Type: "Series",
-          ImageTags: { Primary: item.SeriesPrimaryImageTag },
-        }
-      : item;
+  const showPoster = showPosterFor(item);
+  const imageItem: BaseItemDto = showPoster?.tag
+    ? {
+        Id: showPoster.seriesId,
+        Type: "Series",
+        ImageTags: { Primary: showPoster.tag },
+        ImageBlurHashes: item.ImageBlurHashes,
+      }
+    : item;
 
   return (
     <View {...props}>

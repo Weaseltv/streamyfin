@@ -59,7 +59,8 @@ interface Props extends ViewProps {
   onSettled?: () => void;
   /**
    * A Recently Added row: Season and Series cards carry the show's name and
-   * how many episodes just arrived ("S4 · 26 New", "32 New").
+   * how many episodes just arrived ("S4 · 26 New", "32 New"), which replaces
+   * the unwatched count in a show poster's corner.
    */
   recentlyAdded?: boolean;
 }
@@ -166,6 +167,8 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
       badgeColor,
       orientation,
       Caption: recentlyAdded ? RecentlyAddedCardText : ItemCardText,
+      // "N New" under the title replaces a show's unwatched count
+      unplayedCount: !recentlyAdded,
     }),
     [
       settings?.useEpisodeImagesForNextUp,
@@ -187,6 +190,7 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
           useEpisodePoster={cardExtras.useEpisodePoster}
           badge={cardExtras.badgeFor(item)}
           badgeColor={cardExtras.badgeColor}
+          unplayedCount={cardExtras.unplayedCount}
         />
         <cardExtras.Caption item={item} />
       </TouchableItemRouter>

@@ -8,8 +8,8 @@ import { useNewEpisodeCount } from "@/hooks/useNewEpisodeCount";
 import {
   hasNewEpisodeCount,
   recentlyAddedCardDetail,
-  recentlyAddedCardTitle,
-} from "@/utils/jellyfin/recentlyAdded";
+  showCardTitle,
+} from "@/utils/jellyfin/showCards";
 
 type Props = { item: BaseItemDto };
 
@@ -36,7 +36,7 @@ const NewEpisodesCardText: React.FC<Props> = ({ item }) => {
   return (
     <View className='mt-1.5 flex flex-col'>
       <Text variant='cardTitle' numberOfLines={2} ellipsizeMode='tail'>
-        {recentlyAddedCardTitle(item)}
+        {showCardTitle(item)}
       </Text>
       {/* Holds its line while a show's count loads, so the row keeps its height */}
       <Text variant='meta' muted numberOfLines={1}>

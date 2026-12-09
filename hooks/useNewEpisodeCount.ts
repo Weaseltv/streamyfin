@@ -7,7 +7,7 @@ import {
   countNewEpisodes,
   hasNewEpisodeCount,
   NEW_EPISODE_COUNT_ROOT,
-} from "@/utils/jellyfin/recentlyAdded";
+} from "@/utils/jellyfin/showCards";
 
 /**
  * How many episodes a Recently Added Season or Series card's latest batch

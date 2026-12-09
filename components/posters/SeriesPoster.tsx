@@ -6,13 +6,15 @@ import { PosterFrame } from "@/components/posters/PosterFrame";
 import { Sizes } from "@/constants/neon";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
-import { showPosterFor } from "@/utils/jellyfin/recentlyAdded";
+import { showPosterFor } from "@/utils/jellyfin/showCards";
 
 type SeriesPosterProps = {
   item: BaseItemDto;
   showProgress?: boolean;
   size?: "normal" | "small";
   badge?: string | null;
+  /** False hides a show's unwatched-episode count (Recently Added). */
+  unplayedCount?: boolean;
 };
 
 /** 110×160 series poster in yellow: badge, unplayed count or played square. */
@@ -21,6 +23,7 @@ const SeriesPoster: React.FC<SeriesPosterProps> = ({
   showProgress = false,
   size = "normal",
   badge,
+  unplayedCount,
 }) => {
   const [api] = useAtom(apiAtom);
 
@@ -52,6 +55,7 @@ const SeriesPoster: React.FC<SeriesPosterProps> = ({
       height={box.h}
       badge={badge}
       progress={showProgress}
+      unplayedCount={unplayedCount}
     >
       <Image
         placeholder={{ blurhash }}

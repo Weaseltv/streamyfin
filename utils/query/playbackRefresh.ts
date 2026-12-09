@@ -4,7 +4,7 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/recentlyAdded";
+import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/showCards";
 
 export const PROGRESSION_QUERY_KEYS = [
   ["home", "continueAndNextUp"],

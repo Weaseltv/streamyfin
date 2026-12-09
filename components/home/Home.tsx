@@ -71,7 +71,7 @@ import {
   startupSessionKey,
 } from "@/utils/atoms/startupReady";
 import { eventBus } from "@/utils/eventBus";
-import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/recentlyAdded";
+import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/showCards";
 import {
   cachedJustWatchLists,
   JUSTWATCH_HOME_PREFS,

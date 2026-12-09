@@ -48,7 +48,7 @@ import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { useSettings } from "@/utils/atoms/settings";
 import { getItemImage } from "@/utils/getItemImage";
 import { reconcileItemPlayOptions } from "@/utils/itemPlayOptions";
-import { firstOverview } from "@/utils/jellyfin/recentlyAdded";
+import { firstOverview } from "@/utils/jellyfin/showCards";
 import { titleHeaderArt } from "@/utils/titlePageArtwork";
 import { AddToWatchlist } from "./AddToWatchlist";
 import { ItemHeader } from "./ItemHeader";
