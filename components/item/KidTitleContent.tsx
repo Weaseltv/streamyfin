@@ -128,7 +128,14 @@ export function KidTitleHeading({
     .join(" · ");
   return (
     <View style={{ paddingHorizontal: Sizes.gutter, gap: 4 }}>
-      <Text variant='heroTitle' numberOfLines={2}>
+      {/* A season's longer "Show · Season 4" shrinks to fit, as in the main
+          app, so the season number is never cut off */}
+      <Text
+        variant='heroTitle'
+        numberOfLines={2}
+        adjustsFontSizeToFit={!!title}
+        minimumFontScale={0.55}
+      >
         {title || item.Name}
       </Text>
       {!!meta && (
