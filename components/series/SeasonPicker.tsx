@@ -56,7 +56,14 @@ import { PlayedStatus } from "../PlayedStatus";
 
 type Props = {
   item: BaseItemDto;
+  /** The season the link names: shown instead of the remembered season. */
   initialSeasonIndex?: number;
+  /**
+   * Called once the linked season has been looked for in the season list.
+   * The show page then stops passing it, so a later remount of the picker
+   * keeps the season the viewer has picked since.
+   */
+  onInitialSeasonUsed?: () => void;
   /** The episode that carries the tally (next up). */
   currentEpisodeId?: string | null;
   headerImage: ReactElement;
@@ -73,8 +80,8 @@ type Props = {
    * season's Download and Played buttons wait for the show's own details.
    */
   seasonActionsReady?: boolean;
-  /** The season on screen, whenever it changes (undefined until known). */
-  onSeasonChange?: (season: BaseItemDto | undefined) => void;
+  /** The season on screen, once known and whenever it changes. */
+  onSeasonChange?: (season: BaseItemDto) => void;
 };
 
 const AnimatedEpisodes = Animated.createAnimatedComponent(
@@ -93,6 +100,7 @@ export const SeasonPicker: React.FC<Props> = ({
   onSeasonShown,
   seasonActionsReady = true,
   onSeasonChange,
+  onInitialSeasonUsed,
 }) => {
   const [api] = useAtom(apiAtom);
   const [user] = useAtom(userAtom);
@@ -110,7 +118,8 @@ export const SeasonPicker: React.FC<Props> = ({
   // A season the link names (a Season card opens its show at that season)
   // wins over the remembered one. Before, a show last left on Season 2 kept
   // opening at Season 2 from its Season 4 card. Held until the season list
-  // has been checked for it, then the choice is the remembered one again.
+  // has been checked for it; from then on the remembered season (now the
+  // linked one, or whatever the viewer picks) is the choice.
   const [requestedSeason, setRequestedSeason] = useState(() =>
     initialSeasonIndex !== undefined && !Number.isNaN(initialSeasonIndex)
       ? initialSeasonIndex
@@ -223,6 +232,7 @@ export const SeasonPicker: React.FC<Props> = ({
     if (!sortedSeasons.length) return;
     if (requestedSeason !== undefined) {
       setRequestedSeason(undefined);
+      onInitialSeasonUsed?.();
       const requested = sortedSeasons.find(
         (s) => s.IndexNumber === requestedSeason,
       );
@@ -240,7 +250,7 @@ export const SeasonPicker: React.FC<Props> = ({
   }, [sortedSeasons, rememberedSeason, requestedSeason]);
 
   useEffect(() => {
-    onSeasonChange?.(selectedSeason);
+    if (selectedSeason) onSeasonChange?.(selectedSeason);
   }, [selectedSeason, onSeasonChange]);
 
   // The list (and the page head it carries) is rebuilt when the viewer moves

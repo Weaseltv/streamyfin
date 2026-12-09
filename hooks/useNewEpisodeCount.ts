@@ -6,13 +6,8 @@ import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import {
   countNewEpisodes,
   hasNewEpisodeCount,
+  NEW_EPISODE_COUNT_ROOT,
 } from "@/utils/jellyfin/recentlyAdded";
-
-/**
- * Query root for the counts. Not one of the roots saved for offline use: a
- * count is only kept while Home is open. Pulling Home to refresh asks again.
- */
-export const NEW_EPISODE_COUNT_ROOT = "recentlyAddedNewCount";
 
 /**
  * How many episodes a Recently Added Season or Series card's latest batch

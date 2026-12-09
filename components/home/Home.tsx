@@ -42,7 +42,6 @@ import { Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
 import { useManualRefresh } from "@/hooks/useManualRefresh";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
-import { NEW_EPISODE_COUNT_ROOT } from "@/hooks/useNewEpisodeCount";
 import { useRefreshLibraryOnFocus } from "@/hooks/useRefreshLibraryOnFocus";
 import { useInvalidatePlaybackProgressCache } from "@/hooks/useRevalidatePlaybackProgressCache";
 import {
@@ -72,6 +71,7 @@ import {
   startupSessionKey,
 } from "@/utils/atoms/startupReady";
 import { eventBus } from "@/utils/eventBus";
+import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/recentlyAdded";
 import {
   cachedJustWatchLists,
   JUSTWATCH_HOME_PREFS,

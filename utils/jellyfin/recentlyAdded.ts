@@ -22,6 +22,13 @@ export const NEW_EPISODE_BATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** Episodes asked for at a time while counting. Some shows have 600+. */
 export const NEW_EPISODE_PAGE_SIZE = 100;
 
+/**
+ * Query root for the counts. Not one of the roots saved for offline use: a
+ * count is kept only while Home is open. Pulling Home to refresh, or the
+ * server reporting new media, asks again.
+ */
+export const NEW_EPISODE_COUNT_ROOT = "recentlyAddedNewCount";
+
 /** The cards that carry a count of new episodes. */
 export function hasNewEpisodeCount(item: Pick<BaseItemDto, "Type">) {
   return item.Type === "Season" || item.Type === "Series";

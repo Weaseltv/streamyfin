@@ -4,6 +4,7 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
+import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/recentlyAdded";
 
 export const PROGRESSION_QUERY_KEYS = [
   ["home", "continueAndNextUp"],
@@ -21,6 +22,8 @@ export const PROGRESSION_QUERY_KEYS = [
 
 const LIBRARY_ROOTS = new Set([
   "home",
+  // Recently Added's "N New": new episodes change the count, not the card id
+  NEW_EPISODE_COUNT_ROOT,
   "kidHome",
   "library-items",
   "nextUp-all",
