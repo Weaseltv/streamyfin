@@ -1,4 +1,5 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { t } from "i18next";
 import type React from "react";
 import { View } from "react-native";
 import { formatEpisodeNumber } from "@/utils/episodes";
@@ -10,23 +11,42 @@ type ItemCardProps = {
   item: BaseItemDto;
 };
 
+/** "Season 4" on a season card, as on the Android TV app. */
+export const seasonNumberLabel = (seasonNumber: number) =>
+  t("jellyseerr.season_number", { season_number: seasonNumber });
+
+/**
+ * The line under a season or show card's title ("Season 4",
+ * "Season 40 · 2 New", "32 New"): one line that shrinks a little rather than
+ * cut off a long one.
+ */
+export const ShowCardDetail: React.FC<{ text: string }> = ({ text }) => (
+  <Text
+    variant='meta'
+    muted
+    numberOfLines={1}
+    adjustsFontSizeToFit
+    minimumFontScale={0.8}
+  >
+    {text}
+  </Text>
+);
+
 /**
  * Card caption, as on the TV: title Exo 2 600 on up to two lines, meta in
- * `mid` on one. A season reads as its show, "Mia and Me" over "S4", wherever
- * it is drawn; only the Recently Added row adds a New count
+ * `mid` on one. A season reads as its show, "Mia and Me" over "Season 4",
+ * wherever it is drawn; only the Recently Added row adds a New count
  * (`RecentlyAddedCardText`).
  */
 export const ItemCardText: React.FC<ItemCardProps> = ({ item }) => {
   if (item.Type === "Season") {
-    const { title, detail } = seasonCardCaption(item);
+    const { title, detail } = seasonCardCaption(item, seasonNumberLabel);
     return (
       <View className='mt-1.5 flex flex-col'>
         <Text variant='cardTitle' numberOfLines={2} ellipsizeMode='tail'>
           {title}
         </Text>
-        <Text variant='meta' muted numberOfLines={1}>
-          {detail}
-        </Text>
+        <ShowCardDetail text={detail} />
       </View>
     );
   }

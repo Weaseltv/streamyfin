@@ -31,6 +31,8 @@ const at = (iso: string, n: number, stepMs = 60_000) =>
   );
 
 const newLabel = (count: number) => `${count} New`;
+const seasonNumber = (n: number) => `Season ${n}`;
+const labels = { newEpisodes: newLabel, seasonNumber };
 
 describe("countNewEpisodes", () => {
   test("the window is 24 hours", () => {
@@ -121,25 +123,41 @@ describe("card text", () => {
     expect(showCardTitle({ ...season, SeriesName: null })).toBe("Season 4");
   });
 
-  test("a season reads S4 · 26 New, and S4 alone without a count", () => {
-    expect(recentlyAddedCardDetail(season, 26, newLabel)).toBe("S4 · 26 New");
-    expect(recentlyAddedCardDetail(season, undefined, newLabel)).toBe("S4");
-    expect(recentlyAddedCardDetail(season, 0, newLabel)).toBe("S4");
+  test("a season reads Season 4 · 26 New, and Season 4 alone without a count", () => {
+    expect(recentlyAddedCardDetail(season, 26, labels)).toBe(
+      "Season 4 · 26 New",
+    );
+    expect(recentlyAddedCardDetail(season, undefined, labels)).toBe("Season 4");
+    expect(recentlyAddedCardDetail(season, 0, labels)).toBe("Season 4");
+    expect(
+      recentlyAddedCardDetail(
+        { Type: "Season", Name: "Season 40", IndexNumber: 40 },
+        2,
+        labels,
+      ),
+    ).toBe("Season 40 · 2 New");
   });
 
-  test("a season without a number uses its name", () => {
+  test("Specials (Season 0, or no number) keep their name", () => {
+    expect(
+      recentlyAddedCardDetail(
+        { Type: "Season", Name: "Specials", IndexNumber: 0 },
+        3,
+        labels,
+      ),
+    ).toBe("Specials · 3 New");
     expect(
       recentlyAddedCardDetail(
         { Type: "Season", Name: "Specials", IndexNumber: null },
         3,
-        newLabel,
+        labels,
       ),
     ).toBe("Specials · 3 New");
   });
 
   test("a series reads 79 New, and nothing without a count", () => {
-    expect(recentlyAddedCardDetail(series, 79, newLabel)).toBe("79 New");
-    expect(recentlyAddedCardDetail(series, undefined, newLabel)).toBe("");
+    expect(recentlyAddedCardDetail(series, 79, labels)).toBe("79 New");
+    expect(recentlyAddedCardDetail(series, undefined, labels)).toBe("");
   });
 
   test("the season header names the show and the season", () => {
@@ -151,44 +169,72 @@ describe("card text", () => {
 });
 
 describe("season cards outside Recently Added", () => {
-  test("Somebody's Gotta Do It S4 reads the show's name over S4", () => {
+  test("Somebody's Gotta Do It S4 reads the show's name over Season 4", () => {
     expect(
-      seasonCardCaption({
-        Type: "Season",
-        Name: "Season 4",
-        SeriesName: "Somebody's Gotta Do It",
-        IndexNumber: 4,
-      }),
-    ).toEqual({ title: "Somebody's Gotta Do It", detail: "S4" });
+      seasonCardCaption(
+        {
+          Type: "Season",
+          Name: "Season 4",
+          SeriesName: "Somebody's Gotta Do It",
+          IndexNumber: 4,
+        },
+        seasonNumber,
+      ),
+    ).toEqual({ title: "Somebody's Gotta Do It", detail: "Season 4" });
   });
 
-  test("never a year or a New count, and never Season 4 on its own", () => {
-    const caption = seasonCardCaption({
-      Type: "Season",
-      Name: "Season 4",
-      SeriesName: "Mia and Me",
-      IndexNumber: 4,
-    });
-    expect(caption.title).not.toBe("Season 4");
-    expect(caption.detail).toBe("S4");
+  test("never a year or a New count, and the title is never Season 4", () => {
+    const caption = seasonCardCaption(
+      {
+        Type: "Season",
+        Name: "Season 4",
+        SeriesName: "Mia and Me",
+        IndexNumber: 4,
+      },
+      seasonNumber,
+    );
+    expect(caption.title).toBe("Mia and Me");
+    expect(caption.detail).toBe("Season 4");
     expect(`${caption.title} ${caption.detail}`).not.toMatch(/New|20\d\d/);
   });
 
-  test("specials without a number keep their name on the line", () => {
+  test("Specials (Season 0, or no number) keep their name on the line", () => {
+    for (const IndexNumber of [0, null]) {
+      expect(
+        seasonCardCaption(
+          {
+            Type: "Season",
+            Name: "Specials",
+            SeriesName: "Black Gold",
+            IndexNumber,
+          },
+          seasonNumber,
+        ),
+      ).toEqual({ title: "Black Gold", detail: "Specials" });
+    }
+  });
+
+  test("the line is the season number, not the server's season name", () => {
     expect(
-      seasonCardCaption({
-        Type: "Season",
-        Name: "Specials",
-        SeriesName: "Black Gold",
-        IndexNumber: null,
-      }),
-    ).toEqual({ title: "Black Gold", detail: "Specials" });
+      seasonCardCaption(
+        {
+          Type: "Season",
+          Name: "Book Two: Earth",
+          SeriesName: "Avatar: The Last Airbender",
+          IndexNumber: 2,
+        },
+        seasonNumber,
+      ).detail,
+    ).toBe("Season 2");
   });
 
   test("a season the server sent without its show's name still has a title", () => {
     expect(
-      seasonCardCaption({ Type: "Season", Name: "Season 2", IndexNumber: 2 }),
-    ).toEqual({ title: "Season 2", detail: "S2" });
+      seasonCardCaption(
+        { Type: "Season", Name: "Season 2", IndexNumber: 2 },
+        seasonNumber,
+      ),
+    ).toEqual({ title: "Season 2", detail: "Season 2" });
   });
 });
 
