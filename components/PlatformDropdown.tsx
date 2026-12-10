@@ -13,8 +13,11 @@ import {
   type MenuIconName,
   useMenuPopover,
 } from "@/components/common/MenuPopover";
-import { NeonSheet, NeonSheetRow } from "@/components/common/NeonSheet";
-import { SectionHeader } from "@/components/common/SectionHeader";
+import {
+  NeonMenuGroupLabel,
+  NeonMenuRow,
+  NeonMenuSheet,
+} from "@/components/common/NeonMenuSheet";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { Text } from "@/components/common/Text";
 import { useRowFilled } from "@/components/list/ListItem";
@@ -201,7 +204,7 @@ const OptionItem: React.FC<{ option: Option; accent: string }> = ({
     : (option as RadioOption | ActionOption).onPress;
 
   return (
-    <NeonSheetRow
+    <NeonMenuRow
       label={option.label}
       onPress={handlePress}
       disabled={option.disabled}
@@ -224,11 +227,12 @@ const OptionItem: React.FC<{ option: Option; accent: string }> = ({
 const OptionGroupComponent: React.FC<{
   group: OptionGroup;
   accent: string;
-}> = ({ group, accent }) => (
+  first: boolean;
+}> = ({ group, accent, first }) => (
   <View>
-    {group.title && (
-      <SectionHeader title={group.title} accent={accent} className='px-4' />
-    )}
+    {group.title ? (
+      <NeonMenuGroupLabel title={group.title} accent={accent} first={first} />
+    ) : null}
     {group.options.map((option, index) => (
       <OptionItem key={index} option={option} accent={accent} />
     ))}
@@ -280,17 +284,22 @@ const BottomSheetContent: React.FC<{
     }),
   }));
 
+  // WeaselTV's menu sheet, like every selection menu (`{ menu: true }`).
   return (
-    <NeonSheet
-      scroll
+    <NeonMenuSheet
       title={title ?? t("common.open_menu")}
       accent={accent}
       onClose={onClose}
     >
       {wrappedGroups.map((group, index) => (
-        <OptionGroupComponent key={index} group={group} accent={accent} />
+        <OptionGroupComponent
+          key={index}
+          group={group}
+          accent={accent}
+          first={index === 0}
+        />
       ))}
-    </NeonSheet>
+    </NeonMenuSheet>
   );
 };
 
@@ -390,8 +399,7 @@ const SheetOrNativeDropdown = ({
           }}
         />,
         {
-          // No snap points: sized to its options, so a two-entry dropdown
-          // opens small and a long one stops at the shared ceiling.
+          menu: true,
           enablePanDownToClose: bottomSheetConfig?.enablePanDownToClose ?? true,
         },
       );
@@ -543,8 +551,7 @@ const SheetOrNativeDropdown = ({
         onClose={hideModal}
       />,
       {
-        // No snap points: sized to its options, so a two-entry dropdown opens
-        // small and a long one stops at the shared ceiling.
+        menu: true,
         enablePanDownToClose: bottomSheetConfig?.enablePanDownToClose ?? true,
       },
     );

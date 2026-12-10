@@ -230,6 +230,11 @@ export const Type = {
   /** The red stand-alone Settings action ("Log out"). */
   settingsDanger: { ...FontFace.bodySemi, fontSize: 20, lineHeight: 24 },
   rowTitle: { ...FontFace.bodySemi, fontSize: 18, lineHeight: 22 },
+  /**
+   * An option in a selection menu (`NeonListMenu`): larger than WeaselTV's
+   * 18, as asked when the season wheel became a list (owner, 2026-12-10).
+   */
+  menuOption: { ...FontFace.bodySemi, fontSize: 21, lineHeight: 26 },
   cardTitle: { ...FontFace.bodySemi, fontSize: 15, lineHeight: 19 },
   meta: { ...FontFace.body, fontSize: 14, lineHeight: 19 },
   caption: { ...FontFace.body, fontSize: 13, lineHeight: 17 },

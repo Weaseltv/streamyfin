@@ -58,10 +58,10 @@ export const FilterButton = <T,>({
         set={set}
         renderItemLabel={renderItemLabel}
         multiple={multiple}
+        accent={accent}
         onClose={hideModal}
       />,
-      // No snap points: the sheet grows with its options and stops at the
-      // shared ceiling, so a two-entry sort order opens small.
+      { menu: true },
     );
   };
 

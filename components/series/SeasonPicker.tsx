@@ -28,8 +28,8 @@ import {
   NearScreenProvider,
   useNearScreenScroll,
 } from "@/components/common/NearScreen";
+import { NeonListMenu } from "@/components/common/NeonMenuSheet";
 import { SectionHeader } from "@/components/common/SectionHeader";
-import { WheelPickerSheet } from "@/components/common/WheelPickerSheet";
 import {
   EpisodeRow,
   getEpisodePillLabel,
@@ -331,8 +331,8 @@ export const SeasonPicker: React.FC<Props> = ({
           {/* One trigger in place of the horizontal chip strip. With 18
             seasons the strip scrolled under the download and played icons
             and clipped whichever chips sat beneath them; a single trigger
-            has a fixed width and never reaches them. It opens the same
-            wheel WeaselTV iOS uses for playlists and categories. */}
+            has a fixed width and never reaches them. It opens the list
+            menu WeaselTV uses for playlists and groups. */}
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
             <TouchableOpacity
               accessibilityRole='button'
@@ -340,7 +340,7 @@ export const SeasonPicker: React.FC<Props> = ({
               disabled={sortedSeasons.length === 0}
               onPress={() =>
                 showModal(
-                  <WheelPickerSheet
+                  <NeonListMenu
                     title={t("item_card.seasons")}
                     accent={NeonBoard.show}
                     options={sortedSeasons.map((season) => ({
@@ -352,7 +352,7 @@ export const SeasonPicker: React.FC<Props> = ({
                     selection={
                       selectedSeason?.Id ?? String(selectedSeason?.IndexNumber)
                     }
-                    onCommit={(value) => {
+                    onSelect={(value) => {
                       const season = sortedSeasons.find(
                         (s) => (s.Id ?? String(s.IndexNumber)) === value,
                       );
@@ -360,7 +360,7 @@ export const SeasonPicker: React.FC<Props> = ({
                     }}
                     onClose={hideModal}
                   />,
-                  { enablePanDownToClose: true },
+                  { menu: true },
                 )
               }
             >
