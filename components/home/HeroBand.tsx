@@ -24,6 +24,7 @@ import { usePlayMedia } from "@/hooks/usePlayMedia";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import { formatEpisodeNumber } from "@/utils/episodes";
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
+import { seasonHeaderTitle } from "@/utils/jellyfin/showCards";
 import { qualityLabel } from "@/utils/mediaQuality";
 import { runtimeTicksToMinutes } from "@/utils/time";
 
@@ -135,8 +136,13 @@ const HeroSlide: React.FC<{
   ]
     .filter(Boolean)
     .join("   ");
+  // A season reads "Mia and Me · Season 4", never "Season 4" on its own
   const title =
-    item.Type === "Episode" ? (item.SeriesName ?? item.Name) : item.Name;
+    item.Type === "Episode"
+      ? (item.SeriesName ?? item.Name)
+      : item.Type === "Season"
+        ? seasonHeaderTitle(item.SeriesName, item.Name)
+        : item.Name;
   const subtitle =
     item.Type === "Episode"
       ? `${formatEpisodeNumber(item, { includeSeason: true })} · ${item.Name}`

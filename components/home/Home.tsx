@@ -9,7 +9,11 @@ import {
   getUserLibraryApi,
 } from "@jellyfin/sdk/lib/utils/api";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
-import { type QueryFunction, useQuery } from "@tanstack/react-query";
+import {
+  type QueryFunction,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useIsFocused, useNavigation, useSegments } from "expo-router";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -67,6 +71,7 @@ import {
   startupSessionKey,
 } from "@/utils/atoms/startupReady";
 import { eventBus } from "@/utils/eventBus";
+import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/showCards";
 import {
   cachedJustWatchLists,
   JUSTWATCH_HOME_PREFS,
@@ -99,6 +104,8 @@ type InfiniteScrollingCollectionListSection = {
   pageSize?: number;
   priority?: 1 | 2; // 1 = high priority (loads first), 2 = low priority
   parentId?: string; // Library ID for "See All" navigation
+  /** Recently Added: show names and "N New" on Season and Series cards. */
+  recentlyAdded?: boolean;
 };
 
 type MediaListSectionType = {
@@ -147,6 +154,7 @@ const HomeMobile = () => {
     retryCheck,
   } = useNetworkStatus();
   const invalidateCache = useInvalidatePlaybackProgressCache();
+  const queryClient = useQueryClient();
   const resetHomeRows = useResetHomeRows();
 
   // Which of Home's two trees to show: the sections, or an offline notice.
@@ -298,7 +306,13 @@ const HomeMobile = () => {
       // and resolves silently, so the spinner completes and nothing refetches.
       // Automatic callers keep the gated path so offline sessions keep a cache.
       try {
-        await invalidateCache(true);
+        await Promise.all([
+          invalidateCache(true),
+          // Recently Added's "N New" counts are kept while Home is open
+          queryClient.invalidateQueries({
+            queryKey: [NEW_EPISODE_COUNT_ROOT],
+          }),
+        ]);
       } finally {
         resetHomeRows();
       }
@@ -364,6 +378,7 @@ const HomeMobile = () => {
           orientation: "vertical",
           pageSize: 25,
           priority: 2,
+          recentlyAdded: true,
         },
       ];
     });
@@ -990,6 +1005,7 @@ const HomeMobile = () => {
                       : undefined
                   }
                   onPressSeeAll={handleSeeAll}
+                  recentlyAdded={section.recentlyAdded}
                 />
                 {streamystatsSections}
               </View>

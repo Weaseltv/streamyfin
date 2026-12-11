@@ -34,6 +34,7 @@ import {
   getDownloadedEpisodesForSeries,
 } from "@/utils/downloads/offline-series";
 import { countEpisodes } from "@/utils/episodes";
+import { seasonPageHeader } from "@/utils/jellyfin/showCards";
 import { getUserItemData } from "@/utils/jellyfin/user-library/getUserItemData";
 import { storage } from "@/utils/mmkv";
 import { useNavTimingStage } from "@/utils/navTiming";
@@ -73,10 +74,12 @@ const SeriesPage: React.FC = () => {
   const params = useLocalSearchParams();
   const {
     id: seriesId,
+    seasonId,
     seasonIndex,
     offline: offlineParam,
   } = params as {
     id: string;
+    seasonId?: string;
     seasonIndex: string;
     offline?: string;
   };
@@ -149,11 +152,23 @@ const SeriesPage: React.FC = () => {
 
   // The season list needs only the show's id. Asked for here, it travels
   // with the show instead of starting once the show has arrived; the season
-  // picker reads this same request.
-  useSeriesSeasons(seriesId, isOffline, {
+  // picker reads this same request. A page opened for a season reads it too,
+  // for the season's name and description.
+  const { data: seasons } = useSeriesSeasons(seriesId, isOffline, {
     enabled: !Platform.isTV,
-    silent: true,
+    silent: !seasonId,
   });
+
+  // The season the link names, used once: the picker opens at it, and after
+  // that a remount of the picker keeps whatever season the viewer picked. A
+  // season without a number names none ("" is not Season 0).
+  const [linkedSeasonIndex, setLinkedSeasonIndex] = useState(() =>
+    seasonIndex ? Number(seasonIndex) : undefined,
+  );
+  const onLinkedSeasonUsed = useCallback(
+    () => setLinkedSeasonIndex(undefined),
+    [],
+  );
 
   // For offline mode, use stored base64 image
   const base64Image = useMemo(() => {
@@ -226,6 +241,21 @@ const SeriesPage: React.FC = () => {
       (isOffline || (!!api && !!user?.Id)) &&
       (!waitsForSeason || seasonShownFor === seriesId),
   });
+
+  // Opened from a Season card (only a season's tap names `seasonId`): the
+  // page is titled "Mia and Me · Season 4" and shows that season's
+  // description, else the show's, for the season on screen. Opened any other
+  // way it is the show's page as before.
+  // Until the picker reports its season, the linked one from the season list.
+  const [seasonOnScreen, setSeasonOnScreen] = useState<BaseItemDto>();
+  const seasonHeader = useMemo(() => {
+    if (!seasonId || !shown) return undefined;
+    const season =
+      seasonOnScreen ??
+      (seasons as BaseItemDto[] | undefined)?.find((s) => s.Id === seasonId);
+    if (!season?.Name) return undefined;
+    return seasonPageHeader(shown, season);
+  }, [seasonId, shown, seasonOnScreen, seasons]);
 
   const seasonCount = useMemo(
     () => new Set((allEpisodes ?? []).map((e) => e.ParentIndexNumber)).size,
@@ -306,9 +336,11 @@ const SeriesPage: React.FC = () => {
       <SeasonPicker
         item={shown}
         seasonActionsReady={!!item}
-        initialSeasonIndex={Number(seasonIndex)}
+        initialSeasonIndex={linkedSeasonIndex}
+        onInitialSeasonUsed={onLinkedSeasonUsed}
         currentEpisodeId={nextUpId}
         onSeasonShown={onSeasonShown}
+        onSeasonChange={seasonId ? setSeasonOnScreen : undefined}
         headerImage={
           backdropUrl ? (
             <Image
@@ -336,6 +368,8 @@ const SeriesPage: React.FC = () => {
               item={shown}
               seasons={seasonCount}
               episodes={countEpisodes(allEpisodes)}
+              title={seasonHeader?.title}
+              overview={seasonHeader?.overview}
             />
             {!item &&
               (detailsFailed ? (

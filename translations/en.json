@@ -127,6 +127,7 @@
     "movies_and_tv_shows": "Movies and TV Shows",
     "kicker_movies": "Movies",
     "kicker_tv_shows": "TV Shows",
+    "new_episodes": "{{count}} New",
     "kicker_popular": "Popular",
     "kicker_trending": "Trending",
     "kicker_90_days": "90 Days",

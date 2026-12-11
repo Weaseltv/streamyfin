@@ -20,6 +20,7 @@ import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { startupSessionKey } from "@/utils/atoms/startupReady";
 import { formatEpisodeNumber } from "@/utils/episodes";
+import { firstOverview } from "@/utils/jellyfin/showCards";
 import { kidResumeTicks } from "@/utils/kidTitlePlayback";
 import { runtimeTicksToMinutes } from "@/utils/time";
 import { seriesBackdropUrl, titleHeaderArt } from "@/utils/titlePageArtwork";
@@ -63,8 +64,10 @@ export function KidTitleArtwork({ item }: { item: BaseItemDto }) {
 
 export function KidItemContent({ item }: { item: BaseItemDto }) {
   const accent = typeAccent(item);
+  // An episode without its own rating or description takes the show's
   const series = useKidTitleQuery(
-    item.Type === "Episode" && !item.OfficialRating?.trim()
+    item.Type === "Episode" &&
+      (!item.OfficialRating?.trim() || !item.Overview?.trim())
       ? (item.SeriesId ?? undefined)
       : undefined,
   );
@@ -85,7 +88,10 @@ export function KidItemContent({ item }: { item: BaseItemDto }) {
           item.Type === "Movie" || item.Type === "Episode" ? item : undefined
         }
       />
-      <KidTitleOverview text={item.Overview} />
+      {/* As in the main app: the episode's description, else the show's */}
+      <KidTitleOverview
+        text={firstOverview(item.Overview, series.data?.Overview)}
+      />
       {item.Type === "Movie" && (
         <SimilarItems itemId={item.Id} accent={accent} hideIfEmpty />
       )}
@@ -97,10 +103,13 @@ export function KidTitleHeading({
   item,
   seasonCount,
   fallbackRating,
+  title,
 }: {
   item: BaseItemDto;
   seasonCount?: number;
   fallbackRating?: string | null;
+  /** Replaces the item's name: a show opened at a season, "Show · Season 4". */
+  title?: string;
 }) {
   const { t } = useTranslation();
   const isEpisode = item.Type === "Episode";
@@ -125,8 +134,15 @@ export function KidTitleHeading({
     .join(" · ");
   return (
     <View style={{ paddingHorizontal: Sizes.gutter, gap: 4 }}>
-      <Text variant='heroTitle' numberOfLines={2}>
-        {item.Name}
+      {/* A season's longer "Show · Season 4" shrinks to fit, as in the main
+          app, so the season number is never cut off */}
+      <Text
+        variant='heroTitle'
+        numberOfLines={2}
+        adjustsFontSizeToFit={!!title}
+        minimumFontScale={0.55}
+      >
+        {title || item.Name}
       </Text>
       {!!meta && (
         <Text variant='meta' muted>

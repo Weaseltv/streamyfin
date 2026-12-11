@@ -99,7 +99,14 @@ export const UnplayedCountBadge: React.FC<{ item: BaseItemDto }> = React.memo(
  * hairline black edge, top-right, as on the TV; a collection shows its title
  * count and a series with episodes left its unplayed count instead.
  */
-export const WatchedIndicator: React.FC<{ item: BaseItemDto }> = ({ item }) => {
+export const WatchedIndicator: React.FC<{
+  item: BaseItemDto;
+  /**
+   * False hides a show's unwatched-episode count (the Recently Added row,
+   * where "N New" under the title takes its place). The played tick stays.
+   */
+  unplayedCount?: boolean;
+}> = ({ item, unplayedCount = true }) => {
   const isMovieOrEpisode = item.Type === "Movie" || item.Type === "Episode";
   const isAggregate = isAggregateType(item);
   const isPlayed = item.UserData?.Played === true;
@@ -135,5 +142,5 @@ export const WatchedIndicator: React.FC<{ item: BaseItemDto }> = ({ item }) => {
     );
   }
 
-  return <UnplayedCountBadge item={item} />;
+  return unplayedCount ? <UnplayedCountBadge item={item} /> : null;
 };

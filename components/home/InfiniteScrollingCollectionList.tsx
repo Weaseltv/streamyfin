@@ -13,6 +13,7 @@ import { SectionHeader } from "@/components/common/SectionHeader";
 import { Text } from "@/components/common/Text";
 import { ItemCard, RAIL_GAP, railCardWidth } from "@/components/home/ItemCard";
 import { RailSkeleton } from "@/components/home/RailSkeleton";
+import { RecentlyAddedCardText } from "@/components/home/RecentlyAddedCardText";
 import { Loader } from "@/components/Loader";
 import { Sizes } from "@/constants/neon";
 import {
@@ -56,6 +57,12 @@ interface Props extends ViewProps {
    * forever behind one broken endpoint.
    */
   onSettled?: () => void;
+  /**
+   * A Recently Added row: Season and Series cards carry the show's name and
+   * how many episodes just arrived ("Season 4 · 26 New", "32 New"), which replaces
+   * the unwatched count in a show poster's corner.
+   */
+  recentlyAdded?: boolean;
 }
 
 export const InfiniteScrollingCollectionList: React.FC<Props> = ({
@@ -75,6 +82,7 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
   enabled = true,
   retry,
   onSettled,
+  recentlyAdded = false,
   ...props
 }) => {
   const effectivePageSize = Math.max(1, pageSize);
@@ -158,8 +166,17 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
       badgeFor,
       badgeColor,
       orientation,
+      Caption: recentlyAdded ? RecentlyAddedCardText : ItemCardText,
+      // "N New" under the title replaces a show's unwatched count
+      unplayedCount: !recentlyAdded,
     }),
-    [settings?.useEpisodeImagesForNextUp, badgeFor, badgeColor, orientation],
+    [
+      settings?.useEpisodeImagesForNextUp,
+      badgeFor,
+      badgeColor,
+      orientation,
+      recentlyAdded,
+    ],
   );
   const renderRailItem = useCallback(
     ({ item }: { item: BaseItemDto }) => (
@@ -173,8 +190,9 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
           useEpisodePoster={cardExtras.useEpisodePoster}
           badge={cardExtras.badgeFor(item)}
           badgeColor={cardExtras.badgeColor}
+          unplayedCount={cardExtras.unplayedCount}
         />
-        <ItemCardText item={item} />
+        <cardExtras.Caption item={item} />
       </TouchableItemRouter>
     ),
     [cardExtras],

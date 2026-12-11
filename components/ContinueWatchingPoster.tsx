@@ -9,6 +9,7 @@ import { PosterFrame } from "@/components/posters/PosterFrame";
 import { NeonBoard, typeLabel } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { apiAtom } from "@/providers/JellyfinProvider";
+import { showPosterFor } from "@/utils/jellyfin/showCards";
 
 type ContinueWatchingPosterProps = {
   item: BaseItemDto;
@@ -53,6 +54,11 @@ const ContinueWatchingPoster: React.FC<ContinueWatchingPosterProps> = ({
     }
     if (item.ImageTags?.Thumb) {
       return `${api?.basePath}/Items/${item.Id}/Images/Thumb?fillHeight=389&quality=80&tag=${item.ImageTags?.Thumb}`;
+    }
+    // A season with no picture of its own draws its show's poster
+    const showPoster = item.Type === "Season" ? showPosterFor(item) : null;
+    if (showPoster) {
+      return `${api?.basePath}/Items/${showPoster.seriesId}/Images/Primary?fillHeight=389&quality=80${showPoster.tag ? `&tag=${showPoster.tag}` : ""}`;
     }
 
     return `${api?.basePath}/Items/${item.Id}/Images/Primary?fillHeight=389&quality=80`;

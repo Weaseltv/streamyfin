@@ -13,4 +13,6 @@ export const Freshness = {
   libraryCount: 5 * 60 * 1000,
   /** People/cast metadata: effectively static for the length of a session. */
   person: 5 * 60 * 1000,
+  /** A show's description, shown for a season or episode without one. */
+  seriesOverview: 30 * 60 * 1000,
 } as const;

@@ -16,6 +16,8 @@ interface Props {
   size?: "normal" | "small";
   /** Custom collection posters retain their artwork's 2:3 ratio. */
   posterDimensions?: { w: number; h: number };
+  /** False hides a show's unwatched-episode count (Recently Added). */
+  unplayedCount?: boolean;
 }
 
 /** Picks the poster or thumb for an item by type and rail orientation. */
@@ -27,6 +29,7 @@ export const ItemCard: React.FC<Props> = ({
   badgeColor,
   size = "normal",
   posterDimensions,
+  unplayedCount,
 }) => {
   if (orientation === "horizontal") {
     return (
@@ -44,7 +47,14 @@ export const ItemCard: React.FC<Props> = ({
     item.Type === "Episode" ||
     item.Type === "Season"
   ) {
-    return <SeriesPoster item={item} size={size} badge={badge} />;
+    return (
+      <SeriesPoster
+        item={item}
+        size={size}
+        badge={badge}
+        unplayedCount={unplayedCount}
+      />
+    );
   }
   return (
     <MoviePoster
