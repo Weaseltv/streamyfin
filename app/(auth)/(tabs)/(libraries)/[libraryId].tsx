@@ -40,6 +40,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Chip } from "@/components/common/Chip";
 import { LoadingLine } from "@/components/common/LoadingLine";
+import { NeonListMenu } from "@/components/common/NeonMenuSheet";
 import { PageHead } from "@/components/common/PageHead";
 import { Image } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
@@ -47,7 +48,6 @@ import {
   getItemNavigation,
   TouchableItemRouter,
 } from "@/components/common/TouchableItemRouter";
-import { WheelPickerSheet } from "@/components/common/WheelPickerSheet";
 import { FilterButton } from "@/components/filters/FilterButton";
 import { ResetFiltersButton } from "@/components/filters/ResetFiltersButton";
 import { ItemCardText } from "@/components/ItemCardText";
@@ -1302,18 +1302,18 @@ const Page = () => {
               caret
               onPress={() =>
                 showModal(
-                  <WheelPickerSheet
+                  <NeonListMenu
                     title={t("library.groups")}
                     accent={accent}
                     options={groups.map((name) => ({
                       value: name,
                       title: name,
                     }))}
-                    selection={group ?? groups[0]}
-                    onCommit={(value) => setGroup(value)}
+                    selection={group}
+                    onSelect={(value) => setGroup(value)}
                     onClose={hideModal}
                   />,
-                  { enablePanDownToClose: true },
+                  { menu: true },
                 )
               }
             />

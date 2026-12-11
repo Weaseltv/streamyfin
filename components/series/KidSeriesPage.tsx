@@ -8,10 +8,10 @@ import { Pressable, View } from "react-native";
 import { Chip } from "@/components/common/Chip";
 import { HorizontalScroll } from "@/components/common/HorizontalScroll";
 import { LoadingLine } from "@/components/common/LoadingLine";
+import { NeonListMenu } from "@/components/common/NeonMenuSheet";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { Text } from "@/components/common/Text";
 import { TouchableItemRouter } from "@/components/common/TouchableItemRouter";
-import { WheelPickerSheet } from "@/components/common/WheelPickerSheet";
 import { ItemCard, railCardWidth } from "@/components/home/ItemCard";
 import { ItemCardText } from "@/components/ItemCardText";
 import {
@@ -283,7 +283,7 @@ function KidSeasonPicker({
         accent={NeonBoard.show}
         onPress={() =>
           showModal(
-            <WheelPickerSheet
+            <NeonListMenu
               title={t("item_card.seasons")}
               accent={NeonBoard.show}
               options={seasons.map((item) => ({
@@ -291,10 +291,10 @@ function KidSeasonPicker({
                 title: name(item),
               }))}
               selection={season.Id}
-              onCommit={onSelect}
+              onSelect={onSelect}
               onClose={hideModal}
             />,
-            { enablePanDownToClose: true },
+            { menu: true },
           )
         }
       />

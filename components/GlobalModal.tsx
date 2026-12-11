@@ -1,8 +1,19 @@
 import { BottomSheetModal } from "@gorhom/bottom-sheet";
-import { useCallback, useEffect } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useWindowDimensions } from "react-native";
 import {
+  NeonMenuSheetContext,
+  useMenuSheetMetrics,
+} from "@/components/common/NeonMenuSheet";
+import {
   NeonSheetBackdrop,
+  neonMenuSheetModalProps,
   neonSheetBackgroundStyle,
   neonSheetHandleIndicatorStyle,
   neonSheetHandleStyle,
@@ -25,6 +36,28 @@ export const GlobalModal = () => {
   // rotation, so a sheet that is already open follows the new window height.
   const { height: windowHeight } = useWindowDimensions();
   const maxDynamicContentSize = windowHeight * SHEET_MAX_HEIGHT_RATIO;
+  const { topInset, openHeight } = useMenuSheetMetrics();
+
+  // The options of the sheet last shown. `hideModal` clears the state as the
+  // sheet starts to slide away; holding on to them keeps a menu's heights
+  // and scrim until it is gone.
+  const [shown, setShown] = useState(modalState);
+  if (modalState.content && modalState !== shown) setShown(modalState);
+  const menu = !!shown.options?.menu;
+
+  // A menu whose options run past its opening height gets the full-height
+  // stop (`NeonMenuSheetContext.expand`), for that menu only.
+  const [expandedFor, setExpandedFor] = useState<ReactNode>(null);
+  const extendable =
+    menu && expandedFor !== null && expandedFor === shown.content;
+  const menuContext = useMemo(
+    () => ({ expand: () => setExpandedFor(shown.content) }),
+    [shown.content],
+  );
+  const menuSnapPoints = useMemo(
+    () => (extendable ? [openHeight, "100%"] : [openHeight]),
+    [extendable, openHeight],
+  );
 
   useEffect(() => {
     if (isVisible && modalState.content) {
@@ -51,25 +84,41 @@ export const GlobalModal = () => {
   };
 
   // Merge default options with provided options
-  const modalOptions = { ...defaultOptions, ...modalState.options };
+  const modalOptions = { ...defaultOptions, ...shown.options };
+
+  const sizing = menu
+    ? // WeaselTV's menu: a fixed opening height, the full-height stop when
+      // the options need it, and room for the status bar above it.
+      {
+        snapPoints: menuSnapPoints,
+        enableDynamicSizing: false,
+        topInset,
+      }
+    : modalOptions.snapPoints
+      ? // Dynamic sizing is on by default and would add a content-height
+        // detent next to the requested snap points, so turn it off for
+        // callers that ask for fixed heights.
+        { snapPoints: modalOptions.snapPoints, enableDynamicSizing: false }
+      : {
+          enableDynamicSizing: modalOptions.enableDynamicSizing,
+          maxDynamicContentSize,
+        };
 
   return (
     <BottomSheetModal
       ref={modalRef}
-      {...(modalOptions.snapPoints
-        ? // Dynamic sizing is on by default and would add a content-height
-          // detent next to the requested snap points, so turn it off for
-          // callers that ask for fixed heights.
-          { snapPoints: modalOptions.snapPoints, enableDynamicSizing: false }
-        : {
-            enableDynamicSizing: modalOptions.enableDynamicSizing,
-            maxDynamicContentSize,
-          })}
+      {...sizing}
       onChange={handleSheetChanges}
-      backdropComponent={NeonSheetBackdrop}
+      backdropComponent={
+        menu ? neonMenuSheetModalProps.backdropComponent : NeonSheetBackdrop
+      }
       handleIndicatorStyle={modalOptions.handleIndicatorStyle}
       handleStyle={neonSheetHandleStyle}
-      backgroundStyle={modalOptions.backgroundStyle}
+      backgroundStyle={
+        menu
+          ? neonMenuSheetModalProps.backgroundStyle
+          : modalOptions.backgroundStyle
+      }
       enablePanDownToClose={modalOptions.enablePanDownToClose}
       enableDismissOnClose
       // Left at gorhom's defaults on purpose. `adjustResize` only means
@@ -81,7 +130,13 @@ export const GlobalModal = () => {
       stackBehavior='push'
       style={{ zIndex: 1000 }}
     >
-      {modalState.content}
+      {menu ? (
+        <NeonMenuSheetContext.Provider value={menuContext}>
+          {modalState.content}
+        </NeonMenuSheetContext.Provider>
+      ) : (
+        modalState.content
+      )}
     </BottomSheetModal>
   );
 };

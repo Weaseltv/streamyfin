@@ -180,6 +180,7 @@ export default function Page() {
         renderItemLabel={(o) => t(`library.filters.${o}`)}
         onClose={hideModal}
       />,
+      { menu: true },
     );
 
   const openLevelsSheet = () =>
@@ -193,6 +194,7 @@ export default function Page() {
         multiple
         onClose={hideModal}
       />,
+      { menu: true },
     );
 
   const levelsValue =

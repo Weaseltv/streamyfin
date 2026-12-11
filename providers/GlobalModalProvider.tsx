@@ -13,6 +13,12 @@ import {
 import { BackHandler, Platform } from "react-native";
 
 interface ModalOptions {
+  /**
+   * A selection menu (`NeonListMenu`, `NeonMenuSheet`): WeaselTV's menu sheet,
+   * opening at 72 % of the screen and growing to full height when its options
+   * run longer. Overrides the sizing options below.
+   */
+  menu?: boolean;
   enableDynamicSizing?: boolean;
   snapPoints?: (string | number)[];
   enablePanDownToClose?: boolean;
