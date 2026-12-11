@@ -264,13 +264,22 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
           decelerationRate='fast'
           ListFooterComponent={
             isFetchingNextPage ? (
-              <View
-                style={{
-                  marginLeft: RAIL_GAP,
-                  marginTop: orientation === "horizontal" ? 37 : 70,
-                }}
-              >
-                <Loader />
+              // Zero height, the spinner floating in it: FlashList fixes a
+              // horizontal row's height for good from what its content
+              // measures when the row is first laid out. A row laid out while
+              // this spinner showed (70pt margin + 20pt spinner) stayed 90pt
+              // tall and cut every poster in half until the app was restarted
+              // (owner, 2026-12-11).
+              <View style={{ width: RAIL_GAP + 20, height: 0 }}>
+                <View
+                  style={{
+                    position: "absolute",
+                    left: RAIL_GAP,
+                    top: orientation === "horizontal" ? 37 : 70,
+                  }}
+                >
+                  <Loader />
+                </View>
               </View>
             ) : null
           }
