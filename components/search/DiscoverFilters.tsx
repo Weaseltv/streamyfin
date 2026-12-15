@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { Chip } from "@/components/common/Chip";
 import { JellyseerrSearchSort } from "@/components/jellyseerr/JellyseerrIndexPage";
 import { PlatformDropdown } from "@/components/PlatformDropdown";
+import { NeonBoard } from "@/constants/Colors";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 
 export type DiscoverMediaFilter = MediaType.MOVIE | MediaType.TV | undefined;
@@ -84,11 +85,15 @@ export const DiscoverFilters: React.FC<DiscoverFiltersProps> = ({
       <Chip
         label={t("search.movies")}
         selected={mediaFilter === MediaType.MOVIE}
+        tone={NeonBoard.movie}
+        accent={NeonBoard.movie}
         onPress={() => toggle(MediaType.MOVIE)}
       />
       <Chip
         label={t("search.series")}
         selected={mediaFilter === MediaType.TV}
+        tone={NeonBoard.show}
+        accent={NeonBoard.show}
         onPress={() => toggle(MediaType.TV)}
       />
       {showSort ? (
