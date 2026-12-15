@@ -50,6 +50,10 @@ export interface CancelAnswer {
 }
 
 export interface NativeProgressTransport extends ProgressTransport {
+  readTitles(
+    path: string,
+    signal: AbortSignal,
+  ): Promise<{ kind: "ok"; body: unknown } | HttpFailure>;
   /** The transport proof (5.3 rule 5): who the progress transport's session belongs to. */
   authMe(signal: AbortSignal): Promise<ProofAnswer>;
   /** `POST /progress/v1/requests/{id}/cancel`, empty body, 45 s (plan 5.7). */
@@ -97,6 +101,14 @@ export function createProgressTransport(
           },
         },
       };
+    },
+    async readTitles(path, signal) {
+      const res = await fetch(
+        `${base}/progress/v1/${path}`,
+        init(signal, "application/json"),
+      );
+      if (!res.ok) return failureOf(res);
+      return { kind: "ok", body: await res.json() };
     },
     async getSnapshot(signal) {
       const res = await fetch(

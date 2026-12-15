@@ -1251,6 +1251,8 @@
       "adding_to_library": "Adding to your library",
       "finishing_up": "Finishing up",
       "paused": "Download paused",
+      "no_release_yet": "No release yet",
+      "not_out_yet_undated": "Not out yet",
       "not_out_yet": "Not out yet · Coming {{date}}"
     },
     "detail": {
@@ -1266,7 +1268,8 @@
       "unavailable_why": "This title can't be added right now.",
       "failed_why": "Something went wrong adding it.",
       "not_released_yet": "Not released yet. Starts when it is.",
-      "no_release_found_yet": "No release found yet. Starts when one appears.",
+      "already_on_the_way": "Already on the way.",
+      "no_release_found_yet": "No release found yet. It will be added automatically when one appears.",
       "no_download_active": "No download is active yet. Updates appear automatically.",
       "coming_on": "Coming {{date}}. Starts when it's released.",
       "episodes_imported": "{{imported}} of {{total}} episodes imported",
@@ -1281,6 +1284,7 @@
     "progress": {
       "requested_on": "Requested {{date}}",
       "requested_recently": "Requested recently",
+      "episodes": "{{imported}} of {{total}} episodes",
       "episodes_out": "{{aired}} of {{total}} episodes out",
       "imported_count": "{{imported}} / {{total}} imported"
     },

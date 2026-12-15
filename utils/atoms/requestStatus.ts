@@ -15,6 +15,7 @@ import {
 import { policySessionKey } from "@/utils/requestStatus/policy";
 import type { ProgressMode } from "@/utils/requestStatus/progressRunner";
 import type { SyncError } from "@/utils/requestStatus/sync";
+import type { TitleClient } from "@/utils/requestStatus/titleClient";
 import type {
   RequestProgressRecord,
   RequestStatusItem,
@@ -139,6 +140,9 @@ export const requestLiveGateAtom = atom<LiveGateReport>({
   sheetOpen: false,
 });
 
+/** Eligible screens may need the transport proof even while the queue stream is paused. */
+export const titleReadersAtom = atom(0);
+
 export type TransportProof = "unknown" | "checking" | "held" | "off";
 
 /** The live overlay for the current scope (records decorate rows; never history or badges). */
@@ -150,6 +154,7 @@ export interface RequestProgressView {
   transportStale: boolean;
   mode: ProgressMode;
   proof: TransportProof;
+  titles: TitleClient | null;
 }
 
 export const emptyProgressView = (): RequestProgressView => ({
@@ -159,6 +164,7 @@ export const emptyProgressView = (): RequestProgressView => ({
   transportStale: true,
   mode: "off",
   proof: "unknown",
+  titles: null,
 });
 
 export const requestProgressAtom = atom<RequestProgressView>(

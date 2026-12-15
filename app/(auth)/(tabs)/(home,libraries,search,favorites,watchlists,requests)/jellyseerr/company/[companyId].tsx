@@ -6,6 +6,7 @@ import { Image } from "@/components/common/ServerImage";
 import ParallaxSlideShow from "@/components/jellyseerr/ParallaxSlideShow";
 import JellyseerrPoster from "@/components/posters/JellyseerrPoster";
 import { Endpoints, useJellyseerr } from "@/hooks/useJellyseerr";
+import { useTitleProgress } from "@/hooks/useTitleProgress";
 import { DiscoverSliderType } from "@/utils/jellyseerr/server/constants/discover";
 import {
   type MovieResult,
@@ -61,6 +62,7 @@ export default function JellyseerrCompanyPage() {
     [data],
   );
 
+  const progressFor = useTitleProgress(flatData);
   const backdrops = useMemo(
     () =>
       jellyseerrApi
@@ -104,7 +106,9 @@ export default function JellyseerrCompanyPage() {
           }}
         />
       }
-      renderItem={(item, _index) => <JellyseerrPoster item={item} />}
+      renderItem={(item, _index) => (
+        <JellyseerrPoster progress={progressFor(item)} item={item} />
+      )}
     />
   );
 }

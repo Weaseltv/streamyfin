@@ -21,6 +21,7 @@ import RequestModal from "@/components/jellyseerr/RequestModal";
 import RequestSeasonsSheet, {
   type RequestSeasonsSheetHandle,
 } from "@/components/jellyseerr/RequestSeasonsSheet";
+import { TitleNotice } from "@/components/jellyseerr/TitleProgress";
 import { TVJellyseerrPage } from "@/components/jellyseerr/tv";
 import { OverviewText } from "@/components/OverviewText";
 import { ParallaxScrollView } from "@/components/ParallaxPage";
@@ -38,6 +39,7 @@ import {
   toastSubmitError,
   useSubmitOwnRequest,
 } from "@/hooks/useSubmitOwnRequest";
+import { useTitleProgress, useTitleStatus } from "@/hooks/useTitleProgress";
 import { useItemNavigationOrigin } from "@/providers/ItemNavigationProvider";
 import { useJellyseerrCanRequest } from "@/utils/_jellyseerr/useJellyseerrCanRequest";
 import { ANIME_KEYWORD_ID } from "@/utils/jellyseerr/server/api/themoviedb/constants";
@@ -127,6 +129,14 @@ const MobilePage: React.FC = () => {
 
   const [canRequest, hasAdvancedRequestPermission] =
     useJellyseerrCanRequest(details);
+
+  const title = {
+    id: Number(result.id),
+    mediaType,
+    mediaInfo: details?.mediaInfo,
+  };
+  const progressFor = useTitleProgress([title], "detail");
+  const status = useTitleStatus(progressFor(title), canRequest);
 
   const canManageRequests = useMemo(() => {
     if (!jellyseerrUser) return false;
@@ -423,6 +433,11 @@ const MobilePage: React.FC = () => {
                   genres={details?.genres?.map((g) => g.name) || []}
                 />
               </View>
+              {status && !isFetching && (
+                <TitleNotice
+                  status={ownRequest ? { ...status, blocked: false } : status}
+                />
+              )}
               {isLoading || isFetching ? (
                 <Button
                   loading={true}
@@ -471,7 +486,16 @@ const MobilePage: React.FC = () => {
                     />
                   }
                 >
-                  {t(ownRequest.stage.label.key, ownRequest.stage.label.params)}
+                  {status
+                    ? t(
+                        titleStageAction(ownRequest).kind === "library"
+                          ? "common.play"
+                          : "request_status.card.view_requests",
+                      )
+                    : t(
+                        ownRequest.stage.label.key,
+                        ownRequest.stage.label.params,
+                      )}
                 </Button>
               ) : canRequest ? (
                 <Button
@@ -548,24 +572,6 @@ const MobilePage: React.FC = () => {
               )}
               {canManageRequests && pendingRequest && (
                 <View style={{ gap: 8, marginTop: 16 }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                    }}
-                  >
-                    <Feather name='user' size={14} color={NeonBoard.mid} />
-                    <Text variant='meta' muted>
-                      {t("jellyseerr.requested_by", {
-                        user:
-                          pendingRequest.requestedBy?.displayName ||
-                          pendingRequest.requestedBy?.username ||
-                          pendingRequest.requestedBy?.jellyfinUsername ||
-                          t("jellyseerr.unknown_user"),
-                      })}
-                    </Text>
-                  </View>
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     <Button
                       variant='border'
