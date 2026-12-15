@@ -79,9 +79,13 @@ export const JellyserrRatings: React.FC<{
     enabled: !!jellyseerrApi,
   });
 
+  // Expo Router serializes the vote count, so even an unrated title can arrive with a truthy "0".
+  const hasVotes =
+    Number(result.voteCount) > 0 && Number(result.voteAverage) > 0;
+
   return (
     (isLoading ||
-      !!result.voteCount ||
+      hasVotes ||
       (data?.criticsRating && !!data?.criticsScore) ||
       (data?.audienceRating && !!data?.audienceScore)) && (
       <View className='flex flex-row flex-wrap space-x-1'>
@@ -125,7 +129,7 @@ export const JellyserrRatings: React.FC<{
             }
           />
         )}
-        {!!result.voteCount && (
+        {hasVotes && (
           <Badge
             text={`${Math.round(result.voteAverage * 10)}%`}
             variant='gray'
