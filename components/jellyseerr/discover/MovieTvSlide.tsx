@@ -10,6 +10,7 @@ import {
   Endpoints,
   useJellyseerr,
 } from "@/hooks/useJellyseerr";
+import { useTitleProgress } from "@/hooks/useTitleProgress";
 import { DiscoverSliderType } from "@/utils/jellyseerr/server/constants/discover";
 
 const MovieTvSlide: React.FC<SlideProps & ViewProps> = ({
@@ -73,6 +74,7 @@ const MovieTvSlide: React.FC<SlideProps & ViewProps> = ({
     [data],
   );
 
+  const progressFor = useTitleProgress(flatData);
   return (
     flatData &&
     flatData?.length > 0 && (
@@ -84,7 +86,13 @@ const MovieTvSlide: React.FC<SlideProps & ViewProps> = ({
         onEndReached={() => {
           if (hasNextPage) fetchNextPage();
         }}
-        renderItem={(item) => <JellyseerrPoster item={item} key={item?.id} />}
+        renderItem={(item) => (
+          <JellyseerrPoster
+            progress={progressFor(item)}
+            item={item}
+            key={item?.id}
+          />
+        )}
       />
     )
   );

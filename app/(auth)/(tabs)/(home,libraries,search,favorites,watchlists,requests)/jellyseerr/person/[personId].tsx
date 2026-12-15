@@ -15,6 +15,7 @@ import { OverviewText } from "@/components/OverviewText";
 import JellyseerrPoster from "@/components/posters/JellyseerrPoster";
 import { NeonBoard } from "@/constants/Colors";
 import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { useTitleProgress } from "@/hooks/useTitleProgress";
 import type { PersonCreditCast } from "@/utils/jellyseerr/server/models/Person";
 
 export default function JellyseerrPersonPage() {
@@ -75,6 +76,7 @@ export default function JellyseerrPersonPage() {
       ),
     [data?.combinedCredits],
   );
+  const progressFor = useTitleProgress(castedRoles);
   const backdrops = useMemo(
     () =>
       jellyseerrApi
@@ -162,7 +164,9 @@ export default function JellyseerrPersonPage() {
       MainContent={() => (
         <OverviewText text={data?.details?.biography} className='mt-4' />
       )}
-      renderItem={(item, _index) => <JellyseerrPoster item={item} />}
+      renderItem={(item, _index) => (
+        <JellyseerrPoster progress={progressFor(item)} item={item} />
+      )}
     />
   );
 }

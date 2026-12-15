@@ -4,18 +4,21 @@ import type { ViewProps } from "react-native";
 import Slide, { type SlideProps } from "@/components/jellyseerr/discover/Slide";
 import JellyseerrPoster from "@/components/posters/JellyseerrPoster";
 import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { useTitleProgress } from "@/hooks/useTitleProgress";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type MediaRequest from "@/utils/jellyseerr/server/entity/MediaRequest";
 import type { NonFunctionProperties } from "@/utils/jellyseerr/server/interfaces/api/common";
+import type { TitleProgress } from "@/utils/requestStatus/titleProgress";
 
 type ExtendedMediaRequest = NonFunctionProperties<MediaRequest> & {
   profileName: string;
   canRemove: boolean;
 };
 
-const RequestCard: React.FC<{ request: ExtendedMediaRequest }> = ({
-  request,
-}) => {
+const RequestCard: React.FC<{
+  request: ExtendedMediaRequest;
+  progress?: TitleProgress;
+}> = ({ request, progress }) => {
   const { jellyseerrApi } = useJellyseerr();
 
   const { data: details } = useQuery({
@@ -46,6 +49,7 @@ const RequestCard: React.FC<{ request: ExtendedMediaRequest }> = ({
 
   return (
     <JellyseerrPoster
+      progress={progress}
       horizontal
       showDownloadInfo
       item={details}
@@ -68,23 +72,26 @@ const RecentRequestsSlide: React.FC<SlideProps & ViewProps> = ({
     staleTime: 0,
   });
 
+  const items = (requests?.results ?? []).map((item) => ({
+    ...item,
+    profileName: item.profileName ?? "Unknown",
+    canRemove: Boolean(item.canRemove),
+  })) as ExtendedMediaRequest[];
+  const titleItem = ({ media }: ExtendedMediaRequest) => ({
+    id: media.tmdbId,
+    mediaInfo: media,
+  });
+  const progressFor = useTitleProgress(items.map(titleItem));
   return (
-    requests &&
-    requests.results.length > 0 && (
+    items.length > 0 && (
       <Slide
         {...props}
         slide={slide}
-        count={requests.results.length}
-        data={
-          requests.results.map((item) => ({
-            ...item,
-            profileName: item.profileName ?? "Unknown",
-            canRemove: Boolean(item.canRemove),
-          })) as ExtendedMediaRequest[]
-        }
+        count={items.length}
+        data={items}
         keyExtractor={(item) => item.id.toString()}
         renderItem={(item: ExtendedMediaRequest) => (
-          <RequestCard request={item} />
+          <RequestCard request={item} progress={progressFor(titleItem(item))} />
         )}
       />
     )

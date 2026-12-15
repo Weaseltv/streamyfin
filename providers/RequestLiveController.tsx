@@ -12,6 +12,7 @@ import {
   requestProgressAtom,
   requestQueueAtom,
   type TransportProof,
+  titleReadersAtom,
 } from "@/utils/atoms/requestStatus";
 import { eventBus } from "@/utils/eventBus";
 import { writeInfoLog } from "@/utils/log";
@@ -38,6 +39,7 @@ import {
   markRateLimited,
   retryAfterMs,
 } from "@/utils/requestStatus/recovery";
+import { TitleClient } from "@/utils/requestStatus/titleClient";
 import { liveGateOpen } from "@/utils/requestStatus/visibility";
 
 /** Pull to refresh: lift the live layer's 15-minute stop (never the probe or proof throttles). */
@@ -63,6 +65,7 @@ const shared = newRunnerShared();
 export function RequestLiveController() {
   const queue = useAtomValue(requestQueueAtom);
   const gate = useAtomValue(requestLiveGateAtom);
+  const titleReaders = useAtomValue(titleReadersAtom);
   const proof = useAtomValue(requestProgressAtom).proof;
   const setProgress = useSetAtom(requestProgressAtom);
   const { isConnected } = useNetworkStatus();
@@ -124,8 +127,16 @@ export function RequestLiveController() {
     transportRef.current = transport;
     liveTransport = transport;
     offByAuth.current = false;
+    const authIssue = () => {
+      // A 401 or auth_expired: the proof is thrown away and the shared probe runs (rule 6).
+      offByAuth.current = true;
+      setProof("off", AUTH_STOP_MS);
+      void bridge.probe();
+    };
+    const titles = new TitleClient(transport.readTitles, authIssue);
     setProgress({
       ...emptyProgressView(),
+      titles,
       scopeKey,
       seerrUserId: bridge.seerrUserId,
     });
@@ -147,12 +158,7 @@ export function RequestLiveController() {
             : p,
         ),
       effect: (e) => bridge.hint(e),
-      authIssue: () => {
-        // A 401 or auth_expired: the proof is thrown away and the shared probe runs (rule 6).
-        offByAuth.current = true;
-        setProof("off", AUTH_STOP_MS);
-        void bridge.probe();
-      },
+      authIssue,
       log: (m) => writeInfoLog(m),
     });
     runnerRef.current = runner;
@@ -174,6 +180,7 @@ export function RequestLiveController() {
     return () => {
       proofCall.current?.abort();
       proofCall.current = null;
+      titles.dispose();
       runner.dispose();
       offExchange();
       offRefresh();
@@ -203,7 +210,7 @@ export function RequestLiveController() {
     const bridge = requestScopeBridge();
     const transport = transportRef.current;
     if (
-      !gateOpen ||
+      (!gateOpen && !(titleReaders > 0 && appActive && isConnected)) ||
       proof !== "unknown" ||
       !bridge ||
       bridge.scopeKey !== scopeKey ||
@@ -262,7 +269,7 @@ export function RequestLiveController() {
         if (proofCall.current === controller) proofCall.current = null;
       }
     })();
-  }, [gateOpen, proof, scopeKey]);
+  }, [gateOpen, proof, scopeKey, titleReaders, appActive, isConnected]);
 
   // The live gate (plan 5.5): anything false stops the stream and keeps the rows as last known.
   useEffect(() => {

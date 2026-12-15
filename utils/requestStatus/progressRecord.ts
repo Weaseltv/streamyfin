@@ -145,7 +145,9 @@ export function recordFraction(
 }
 
 /** The stage name without the percentage (the TV's `stageLabel`). */
-export function recordStageLabel(record: RequestProgressRecord): Text {
+export function recordStageLabel(
+  record: Pick<RequestProgressRecord, "stage" | "detail">,
+): Text {
   switch (record.stage) {
     case "pending_approval":
       return { key: "request_status.status.waiting_for_approval" };

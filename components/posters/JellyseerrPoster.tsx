@@ -15,9 +15,11 @@ import JellyseerrMediaIcon from "@/components/jellyseerr/JellyseerrMediaIcon";
 import JellyseerrStatusIcon, {
   useJellyseerrStatusBadge,
 } from "@/components/jellyseerr/JellyseerrStatusIcon";
+import { TitleBadge } from "@/components/jellyseerr/TitleProgress";
 import { NeonBoard } from "@/constants/Colors";
 import { rgba, Sizes } from "@/constants/neon";
 import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { useTitleStatus } from "@/hooks/useTitleProgress";
 import { useJellyseerrCanRequest } from "@/utils/_jellyseerr/useJellyseerrCanRequest";
 import {
   MediaStatus,
@@ -32,9 +34,11 @@ import type {
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
+import type { TitleProgress } from "@/utils/requestStatus/titleProgress";
 
 interface Props {
   item?: MovieResult | TvResult | MovieDetails | TvDetails | PersonCreditCast;
+  progress?: TitleProgress;
   horizontal?: boolean;
   showDownloadInfo?: boolean;
   mediaRequest?: MediaRequest;
@@ -48,6 +52,7 @@ interface Props {
  */
 const JellyseerrPoster: React.FC<Props> = ({
   item,
+  progress: titleProgress,
   horizontal,
   showDownloadInfo,
   mediaRequest,
@@ -86,6 +91,7 @@ const JellyseerrPoster: React.FC<Props> = ({
 
   const [canRequest] = useJellyseerrCanRequest(item);
 
+  const status = useTitleStatus(titleProgress, canRequest);
   const is4k = useMemo(() => mediaRequest?.is4k === true, [mediaRequest]);
 
   const downloadItems = useMemo(
@@ -175,7 +181,7 @@ const JellyseerrPoster: React.FC<Props> = ({
             onLoad={handleImageLoad}
           />
         </Animated.View>
-        {mediaRequest && showDownloadInfo && !available && (
+        {mediaRequest && showDownloadInfo && !status && !available && (
           <View
             pointerEvents='none'
             style={{
@@ -185,7 +191,9 @@ const JellyseerrPoster: React.FC<Props> = ({
             }}
           />
         )}
-        {statusBadge ? (
+        {status ? (
+          <TitleBadge label={status.badge} />
+        ) : statusBadge ? (
           <JellyseerrStatusIcon
             style={{ position: "absolute", top: 6, left: 6 }}
             showRequestIcon={canRequest}
@@ -198,19 +206,8 @@ const JellyseerrPoster: React.FC<Props> = ({
             mediaType={mediaType}
           />
         )}
-        {mediaRequest && showDownloadInfo && (
+        {mediaRequest && showDownloadInfo && !status && (
           <>
-            {mediaRequest.requestedBy?.displayName ? (
-              <Badge
-                style={{
-                  position: "absolute",
-                  top: 6,
-                  right: 6,
-                  maxWidth: box.w - 12,
-                }}
-                text={mediaRequest.requestedBy.displayName}
-              />
-            ) : null}
             {requestedSeasons.length > 0 && (
               <View
                 style={{

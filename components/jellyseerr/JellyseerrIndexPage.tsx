@@ -13,6 +13,7 @@ import { WeaselSeerrConnectState } from "@/components/jellyseerr/WeaselSeerrConn
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
 import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { useTitleProgress } from "@/hooks/useTitleProgress";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type {
   MovieResult,
@@ -215,6 +216,15 @@ export const JellyserrIndexPage: React.FC<Props> = ({
   const showTv = mediaTypeFilter !== MediaType.MOVIE;
   const showPeople = mediaTypeFilter === undefined;
 
+  const progressFor = useTitleProgress(
+    searchQuery.length
+      ? [
+          ...(showMovies ? jellyseerrMovieResults : []),
+          ...(showTv ? jellyseerrTvResults : []),
+        ]
+      : [],
+  );
+
   const noResults =
     !(showMovies && jellyseerrMovieResults?.length) &&
     !(showTv && jellyseerrTvResults?.length) &&
@@ -261,7 +271,11 @@ export const JellyserrIndexPage: React.FC<Props> = ({
             accent={ACCENT}
             items={jellyseerrMovieResults}
             renderItem={(item: MovieResult) => (
-              <JellyseerrPoster item={item} key={item.id} />
+              <JellyseerrPoster
+                progress={progressFor(item)}
+                item={item}
+                key={item.id}
+              />
             )}
           />
         )}
@@ -271,7 +285,11 @@ export const JellyserrIndexPage: React.FC<Props> = ({
             accent={ACCENT}
             items={jellyseerrTvResults}
             renderItem={(item: TvResult) => (
-              <JellyseerrPoster item={item} key={item.id} />
+              <JellyseerrPoster
+                progress={progressFor(item)}
+                item={item}
+                key={item.id}
+              />
             )}
           />
         )}
