@@ -1,5 +1,6 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { TouchableOpacity, View } from "react-native";
+import { ChristmasSpacer } from "@/components/common/Christmas";
 import { glowOf, isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { rgba, Sizes } from "@/constants/neon";
 import { useAccent } from "@/utils/atoms/pageAccent";
@@ -76,6 +77,15 @@ export const SectionHeader: React.FC<Props> = ({
             </Text>
           )}
         </View>
+        <ChristmasSpacer
+          art={
+            accent === NeonBoard.home
+              ? "trees"
+              : accent === NeonBoard.collections
+                ? "holly"
+                : "snow"
+          }
+        />
         {shouldShowAction ? (
           <TouchableOpacity
             onPress={onPressAction}

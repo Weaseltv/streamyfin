@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ChristmasLights, useChristmas } from "@/components/common/Christmas";
 import { ProfileAvatar } from "@/components/profiles/ProfileAvatar";
 import { NeonBoard } from "@/constants/Colors";
 import { glowOverline, Sizes } from "@/constants/neon";
@@ -48,43 +49,54 @@ interface Props {
 export const BrandLockup: React.FC<{ size?: number; dim?: boolean }> = ({
   size = 36,
   dim,
-}) => (
-  <View
-    className='flex flex-row items-center'
-    style={{ gap: 8, opacity: dim ? 0.4 : 1 }}
-  >
-    <Image
-      source={require("@/assets/images/weaselplex-mascot-white.png")}
-      style={{ width: size, height: size }}
-      contentFit='contain'
-    />
-    <Text
-      variant='section'
-      allowFontScaling={false}
-      // Audiowide is wide: at this size the wordmark and three header icons
-      // fit a 360-wide phone.
-      style={{
-        fontSize: size * 0.4,
-        lineHeight: size * 0.5,
-        letterSpacing: 0.5,
-      }}
+}) => {
+  const christmas = useChristmas();
+  return (
+    <View
+      className='flex flex-row items-center'
+      style={{ gap: 8, opacity: dim ? 0.4 : 1 }}
     >
-      WEASEL
+      <Image
+        source={
+          christmas
+            ? require("@/assets/images/weaselplex-christmas-ios-1024.png")
+            : require("@/assets/images/weaselplex-mascot-white.png")
+        }
+        style={{
+          width: size,
+          height: size,
+          borderRadius: christmas ? size * 0.22 : 0,
+        }}
+        contentFit='contain'
+      />
       <Text
         variant='section'
         allowFontScaling={false}
-        accent={NeonBoard.volt}
+        // Audiowide is wide: at this size the wordmark and three header icons
+        // fit a 360-wide phone.
         style={{
           fontSize: size * 0.4,
           lineHeight: size * 0.5,
           letterSpacing: 0.5,
         }}
       >
-        PLEX
+        WEASEL
+        <Text
+          variant='section'
+          allowFontScaling={false}
+          accent={NeonBoard.volt}
+          style={{
+            fontSize: size * 0.4,
+            lineHeight: size * 0.5,
+            letterSpacing: 0.5,
+          }}
+        >
+          PLEX
+        </Text>
       </Text>
-    </Text>
-  </View>
-);
+    </View>
+  );
+};
 
 /** A 44 square icon button with a white glyph, for the brand row. */
 export const HeaderIconButton: React.FC<{
@@ -173,6 +185,7 @@ export const NeonHeader: React.FC<Props> = ({
           justifyContent: "space-between",
         }}
       >
+        <ChristmasLights />
         <View className='flex flex-row items-center' style={{ gap: 4 }}>
           {onBack ? (
             <HeaderIconButton

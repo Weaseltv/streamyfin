@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { type StyleProp, View, type ViewStyle } from "react-native";
+import { ChristmasSpacer } from "@/components/common/Christmas";
 import { glowOf, isSettingsLook } from "@/constants/Colors";
 import { Sizes, textGlow } from "@/constants/neon";
 import { useAccent } from "@/utils/atoms/pageAccent";
@@ -59,6 +60,7 @@ export const PageHead: React.FC<Props> = ({
             {title}
           </Text>
         </View>
+        <ChristmasSpacer art='trees' />
         {right ??
           (trailing !== undefined && trailing !== null ? (
             <Text variant='headTally' accent={accent} className='pl-3'>

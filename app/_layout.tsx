@@ -1,3 +1,4 @@
+import { ChristmasCalendar } from "@/components/common/Christmas";
 import { ItemActionSheetHost } from "@/components/common/ItemActionSheetHost";
 import { MenuPopoverHost } from "@/components/common/MenuPopover";
 import {
@@ -261,7 +262,9 @@ export default function RootLayout() {
       <JotaiProvider store={jotaiStore}>
         <ActionSheetProvider>
           <I18nextProvider i18n={i18n}>
-            <Layout />
+            <ChristmasCalendar>
+              <Layout />
+            </ChristmasCalendar>
           </I18nextProvider>
         </ActionSheetProvider>
       </JotaiProvider>
