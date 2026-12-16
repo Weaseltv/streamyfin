@@ -34,7 +34,7 @@
         "com.apple.developer.networking.wifi-info": true
       },
       "bundleIdentifier": "tv.theweasel.weaselfin",
-      "icon": "./assets/images/weaselplex-icon-1024.png"
+      "icon": "./assets/images/weaselplex-christmas-ios-1024.png"
     },
     "android": {
       "adaptiveIcon": {
