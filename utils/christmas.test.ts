@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isChristmas, isHomeRoot, untilCalendarCheck } from "./christmas";
+import { canShowSnow, isChristmas, untilCalendarCheck } from "./christmas";
 
 test("the decorations follow each local December, including midnight while open", () => {
   for (const year of [2026, 2027]) {
@@ -14,13 +14,18 @@ test("the decorations follow each local December, including midnight while open"
   }
 });
 
-test("only the Home root gets snow, including when returning from a detail", () => {
-  const tabs = ["(auth)", "(tabs)"];
-  const home = [...tabs, "(home)"];
-  expect(isHomeRoot(home)).toBe(true);
-  expect(isHomeRoot([...home, "index"])).toBe(true);
-  expect(isHomeRoot([...home, "items", "page"])).toBe(false);
-  expect(isHomeRoot([...home, "downloads", "index"])).toBe(false);
-  expect(isHomeRoot([...tabs, "(search)"])).toBe(false);
-  expect(isHomeRoot(["(auth)", "player"])).toBe(false);
+test("snow follows navigation and stops for either player", () => {
+  for (const route of [
+    ["login"],
+    ["(auth)", "(tabs)", "(home)"],
+    ["(auth)", "(tabs)", "(search)"],
+    ["(auth)", "(tabs)", "(requests)"],
+    ["(auth)", "(tabs)", "(home)", "items", "page"],
+    ["(auth)", "(tabs)", "(home)", "settings", "playback-controls", "page"],
+  ]) {
+    expect(canShowSnow(route, false)).toBe(true);
+    expect(canShowSnow(route, true)).toBe(false);
+  }
+  expect(canShowSnow(["(auth)", "player"], false)).toBe(false);
+  expect(canShowSnow(["(auth)", "player", "direct-player"], false)).toBe(false);
 });

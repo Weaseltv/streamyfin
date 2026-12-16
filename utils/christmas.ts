@@ -11,12 +11,11 @@ export function untilCalendarCheck(now: Date) {
   return Math.min(60 * 60 * 1000, midnight.getTime() - now.getTime());
 }
 
-export function isHomeRoot(segments: readonly string[]) {
-  return (
-    segments[0] === "(auth)" &&
-    segments[1] === "(tabs)" &&
-    segments[2] === "(home)" &&
-    (segments.length === 3 ||
-      (segments.length === 4 && segments[3] === "index"))
-  );
+// Native playback is presented over the current route. The fallback player
+// has its own route, including while paused or showing controls.
+export function canShowSnow(
+  segments: readonly string[],
+  nativePlayerActive: boolean,
+) {
+  return !nativePlayerActive && !segments.includes("player");
 }

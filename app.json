@@ -187,6 +187,7 @@
       ],
       "expo-web-browser",
       ["./plugins/with-runtime-framework-headers.ts"],
+      ["./plugins/withIOSScene.ts"],
       ["./plugins/withChangeNativeAndroidTextToWhite.ts"],
       ["./plugins/withAndroidAlertColors.ts"],
       ["./plugins/withAndroidManifest.ts"],

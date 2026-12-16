@@ -1,4 +1,5 @@
 import { ChristmasCalendar } from "@/components/common/Christmas";
+import { ChristmasSnowfall } from "@/components/common/ChristmasSnowfall";
 import { ItemActionSheetHost } from "@/components/common/ItemActionSheetHost";
 import { MenuPopoverHost } from "@/components/common/MenuPopover";
 import {
@@ -718,6 +719,9 @@ function Layout() {
                                       }}
                                     />
                                   </Stack>
+                                  {Platform.OS === "ios" && !Platform.isTV && (
+                                    <ChristmasSnowfall />
+                                  )}
                                   <Toaster
                                     duration={4000}
                                     toastOptions={{

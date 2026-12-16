@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { SystemBars } from "react-native-edge-to-edge";
 import { NeonTabBar } from "@/components/common/NeonTabBar";
-import { HomeSnowfall } from "@/components/home/HomeSnowfall";
 import { RequestUpdateBanner } from "@/components/jellyseerr/RequestUpdateBanner";
 import type { TVNavBarTab } from "@/components/tv/TVNavBar";
 import { TVNavBar } from "@/components/tv/TVNavBar";
@@ -234,7 +233,6 @@ export default function TabLayout() {
           options={{ title: t("tabs.settings"), href: null }}
         />
       </Tabs>
-      {Platform.OS === "ios" && !Platform.isTV && <HomeSnowfall />}
       {/* "Request sent" (and, from pull request 6, request updates) above the bar. */}
       {!Platform.isTV && <RequestUpdateBanner />}
     </View>

@@ -1,4 +1,4 @@
-import { useIsFocused, useSegments } from "expo-router";
+import { useSegments } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   AccessibilityInfo,
@@ -10,7 +10,8 @@ import {
   View,
 } from "react-native";
 import { useChristmas } from "@/components/common/Christmas";
-import { isHomeRoot } from "@/utils/christmas";
+import { useNativePlayer } from "@/providers/NativePlayerProvider";
+import { canShowSnow } from "@/utils/christmas";
 
 // Two seamless tiles per layer. Only the two parent transforms animate, on
 // the native driver, so scrolling and artwork loading don't compete with JS.
@@ -133,10 +134,10 @@ function ActiveSnowfall() {
   );
 }
 
-export function HomeSnowfall() {
+export function ChristmasSnowfall() {
   const segments = useSegments();
-  const focused = useIsFocused();
-  return useChristmas() && focused && isHomeRoot(segments) ? (
+  const { isActive } = useNativePlayer();
+  return useChristmas() && canShowSnow(segments, isActive) ? (
     <ActiveSnowfall />
   ) : null;
 }
