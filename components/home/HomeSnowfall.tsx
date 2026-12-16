@@ -77,7 +77,7 @@ function SnowLayer({
                   height: size,
                   borderRadius: size / 2,
                   backgroundColor: "white",
-                  opacity: 0.25 + 0.08 * (index % 4),
+                  opacity: 0.35 + 0.08 * (index % 4),
                 }}
               />
             );
