@@ -719,9 +719,7 @@ function Layout() {
                                       }}
                                     />
                                   </Stack>
-                                  {Platform.OS === "ios" && !Platform.isTV && (
-                                    <ChristmasSnowfall />
-                                  )}
+                                  <ChristmasSnowfall />
                                   <Toaster
                                     duration={4000}
                                     toastOptions={{
