@@ -66,7 +66,7 @@ function SnowLayer({
       {[0, 1].map((tile) => (
         <View key={tile} style={{ height }}>
           {Array.from({ length: count }, (_, index) => {
-            const size = 1.6 + ((index * 3) % 5) * 0.48;
+            const size = 2 + ((index * 3) % 5) * 0.5;
             return (
               <View
                 key={index}
@@ -78,7 +78,7 @@ function SnowLayer({
                   height: size,
                   borderRadius: size / 2,
                   backgroundColor: "white",
-                  opacity: 0.35 + 0.08 * (index % 4),
+                  opacity: 0.58 + 0.08 * (index % 4),
                 }}
               />
             );
@@ -116,7 +116,11 @@ function ActiveSnowfall() {
     };
   }, []);
   if (!motion || !active) return null;
-  const count = Math.max(9, Math.min(34, Math.round((width * height) / 23000)));
+  // Split the same density as WeaselTV (one flake per 9,600 pt²) across two layers.
+  const count = Math.max(
+    11,
+    Math.min(41, Math.round((width * height) / 19200)),
+  );
   return (
     <View
       style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}
