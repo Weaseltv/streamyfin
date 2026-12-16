@@ -1,0 +1,25 @@
+diff --git a/apple/scripts/build-xcframework.sh b/apple/scripts/build-xcframework.sh
+--- a/apple/scripts/build-xcframework.sh
++++ b/apple/scripts/build-xcframework.sh
+@@ -212,4 +212,8 @@
+-  (cd "$PACKAGE_DIR" && env -i "${env_args[@]}" \
++  # Xcode 27.3 can report an "error:" for a successful SwiftCompile inside
++  # this nested build. The parent treats that line as an archive failure.
++  # Keep failures verbatim and relabel only that exact line on success.
++  local build_output build_status
++  build_output=$(cd "$PACKAGE_DIR" && env -i "${env_args[@]}" \
+     xcodebuild \
+     build \
+     -scheme "$PACKAGE_NAME" \
+@@ -228,5 +232,9 @@
+     SKIP_INSTALL=NO \
+     DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
+     COMPILER_INDEX_STORE_ENABLE=NO \
+-    SWIFT_COMPILATION_MODE=wholemodule \
+-  )
++    SWIFT_COMPILATION_MODE=wholemodule 2>&1) || {
++    build_status=$?
++    printf '%s\n' "$build_output" >&2
++    return "$build_status"
++  }
++  printf '%s\n' "$build_output" | sed 's/^error: \(the following command failed with exit code 0 but produced no further output\)$/note: [ExpoModulesJSI] \1/'

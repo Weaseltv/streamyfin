@@ -104,6 +104,7 @@
     },
   },
   "patchedDependencies": {
+    "expo-modules-jsi@57.0.4": "patches/expo-modules-jsi@57.0.4.patch",
     "react-native-udp@4.1.7": "patches/react-native-udp@4.1.7.patch",
   },
   "overrides": {

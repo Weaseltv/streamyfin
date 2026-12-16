@@ -4,6 +4,7 @@ import type React from "react";
 import { useMemo } from "react";
 import { Platform, View } from "react-native";
 import { Badge } from "@/components/Badge";
+import { PosterSnow } from "@/components/common/Christmas";
 import { ItemImage } from "@/components/common/ItemImage";
 import { Text } from "@/components/common/Text";
 import { NeonBoard, typeAccent, typeLabel } from "@/constants/Colors";
@@ -122,6 +123,7 @@ export const ItemSlate: React.FC<Props> = ({
             transition={Platform.isTV ? 300 : 0}
             style={{ width: "100%", height: "100%" }}
           />
+          <PosterSnow />
         </View>
       ) : null}
       <View style={{ flex: 1, paddingBottom: 2 }}>

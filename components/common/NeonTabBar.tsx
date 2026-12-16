@@ -19,6 +19,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ChristmasHat } from "@/components/common/Christmas";
 import { glowOf, NeonBoard, sectionAccent } from "@/constants/Colors";
 import { rgba, Sizes, Type } from "@/constants/neon";
 import {
@@ -142,6 +143,7 @@ function TabArtwork({
           >
             {icon()}
           </Animated.View>
+          {tab.icon === "home" && <ChristmasHat />}
           {badge ? (
             <View style={[styles.badge, { backgroundColor: tab.accent }]}>
               <Text allowFontScaling={false} style={styles.badgeText}>

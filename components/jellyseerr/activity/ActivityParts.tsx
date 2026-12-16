@@ -1,6 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, View } from "react-native";
+import { ChristmasSpacer } from "@/components/common/Christmas";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
 import type {
@@ -119,7 +120,9 @@ export function SectionHeading({
       <Text variant='count' muted>
         {count}
       </Text>
-      <View style={styles.rule} />
+      <View style={styles.rule}>
+        <ChristmasSpacer art={section === "READY" ? "presents" : "trees"} />
+      </View>
     </View>
   );
 }

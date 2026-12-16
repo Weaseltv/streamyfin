@@ -14,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PosterSnow } from "@/components/common/Christmas";
 import { useNeonTabBarLayout } from "@/components/common/NeonTabBar";
 import { Image } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
@@ -118,6 +119,7 @@ export function RequestUpdateBanner() {
                 contentFit='cover'
               />
             ) : null}
+            <PosterSnow />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text

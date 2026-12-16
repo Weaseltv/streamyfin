@@ -1,3 +1,5 @@
+import { ChristmasCalendar } from "@/components/common/Christmas";
+import { ChristmasSnowfall } from "@/components/common/ChristmasSnowfall";
 import { ItemActionSheetHost } from "@/components/common/ItemActionSheetHost";
 import { MenuPopoverHost } from "@/components/common/MenuPopover";
 import {
@@ -261,7 +263,9 @@ export default function RootLayout() {
       <JotaiProvider store={jotaiStore}>
         <ActionSheetProvider>
           <I18nextProvider i18n={i18n}>
-            <Layout />
+            <ChristmasCalendar>
+              <Layout />
+            </ChristmasCalendar>
           </I18nextProvider>
         </ActionSheetProvider>
       </JotaiProvider>
@@ -715,6 +719,9 @@ function Layout() {
                                       }}
                                     />
                                   </Stack>
+                                  {Platform.OS === "ios" && !Platform.isTV && (
+                                    <ChristmasSnowfall />
+                                  )}
                                   <Toaster
                                     duration={4000}
                                     toastOptions={{
