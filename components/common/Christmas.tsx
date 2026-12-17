@@ -9,7 +9,8 @@ import {
 import { AppState, Platform, View } from "react-native";
 import { isChristmas, untilCalendarCheck } from "@/utils/christmas";
 
-const supported = Platform.OS === "ios" && !Platform.isTV;
+const supported =
+  !Platform.isTV && (Platform.OS === "ios" || Platform.OS === "android");
 const ChristmasContext = createContext(false);
 export const useChristmas = () => useContext(ChristmasContext);
 
