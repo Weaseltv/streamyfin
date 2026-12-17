@@ -1,4 +1,5 @@
 import * as Application from "expo-application";
+import { useKeepAwake } from "expo-keep-awake";
 import { useAtom, useAtomValue } from "jotai";
 import type React from "react";
 import { useCallback, useEffect, useRef } from "react";
@@ -156,9 +157,17 @@ export const AppUpdatePrompt: React.FC = () => {
         }
       }}
     >
+      {downloading && <KeepUpdateAwake />}
       <ReleaseNotes notes={prompt.releaseNotes} />
     </ConfirmDialog>
   );
+};
+
+// Keep the screen on through verification, including time spent at 0% and 100%.
+// Unmounting releases only the updater's tag, independent of video playback.
+const KeepUpdateAwake = () => {
+  useKeepAwake("app-update", { suppressDeactivateWarnings: true });
+  return null;
 };
 
 /** The signed release notes: a summary line, then bullets, as on WeaselPlex TV. */
