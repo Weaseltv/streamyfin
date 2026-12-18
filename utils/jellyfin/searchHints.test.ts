@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { SearchHint } from "@jellyfin/sdk/lib/generated-client/models";
-import { partitionMediaHints, searchHintToBaseItemDto } from "./searchHints";
+import {
+  partitionMediaHints,
+  partitionSearchHints,
+  searchHintToBaseItemDto,
+} from "./searchHints";
 
 describe("searchHintToBaseItemDto", () => {
   test("maps movie hint with own primary, thumb, and backdrop tags", () => {
@@ -173,5 +177,25 @@ describe("partitionMediaHints", () => {
       0,
     );
     expect(result).toEqual({ Movie: [], Series: [], Episode: [], BoxSet: [] });
+  });
+});
+
+describe("partitionSearchHints", () => {
+  test("partitions media and people together for adults and strips people for kids", () => {
+    const hints = [
+      { Id: "m1", Name: "Matrix", Type: "Movie" },
+      { Id: "p1", Name: "Keanu Reeves", Type: "Person", PrimaryImageTag: "pt" },
+      { Id: "e1", Name: "Pilot", Type: "Episode", Series: "Show" },
+      { Id: "a1", Name: "Song", Type: "Audio" },
+    ];
+    const adult = partitionSearchHints(hints, 10, true);
+    expect(adult.Movie).toHaveLength(1);
+    expect(adult.Episode).toHaveLength(1);
+    expect(adult.Person).toHaveLength(1);
+    expect(adult.Person[0]?.ImageTags?.Primary).toBe("pt");
+
+    const kid = partitionSearchHints(hints, 10, false);
+    expect(kid.Movie).toHaveLength(1);
+    expect(kid.Person).toEqual([]);
   });
 });

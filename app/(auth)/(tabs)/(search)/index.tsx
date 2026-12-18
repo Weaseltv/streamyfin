@@ -1,9 +1,9 @@
 import type { Api } from "@jellyfin/sdk";
-import {
-  type BaseItemDto,
+import type {
+  BaseItemDto,
   BaseItemKind,
-  type BaseItemPerson,
-  type ImageType,
+  BaseItemPerson,
+  ImageType,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { getItemsApi, getSearchApi } from "@jellyfin/sdk/lib/utils/api";
 import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,10 +65,7 @@ import { BACKDROP_QUALITY, imageWidthFor } from "@/utils/imageSizes";
 import { isCancellation } from "@/utils/isCancellation";
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
-import {
-  partitionMediaHints,
-  searchHintToBaseItemDto,
-} from "@/utils/jellyfin/searchHints";
+import { partitionSearchHints } from "@/utils/jellyfin/searchHints";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type {
   MovieResult,
@@ -395,82 +392,41 @@ function ActiveSearchResults({
     [api, user?.Id, searchEngine, streamyStatsServerUrl, marlinServerUrl],
   );
 
-  // Fast 2-query `/Search/Hints` path for Jellyfin (media + people), replacing
-  // 5 separate `/Items?searchTerm=` calls while preserving index merging below.
+  // Fast single-query `/Search/Hints` path for Jellyfin (media + people in ONE
+  // SQLite pass, omitting `includeItemTypes` so Jellyfin returns Movie, Series,
+  // Episode, BoxSet, and Person without running two contending scans).
   const {
-    data: mediaHints,
-    isFetching: hintsMediaFetching,
-    isError: hintsMediaError,
-    refetch: refetchMediaHints,
+    data: searchHints,
+    isFetching: hintsFetching,
+    isError: hintsError,
+    refetch: refetchHints,
   } = useQuery({
-    queryKey: ["search", "hints", "media", user?.Id, debouncedSearch],
+    queryKey: ["search", "hints", user?.Id, !kid, debouncedSearch],
     queryFn: async ({ signal }) => {
-      if (!api) return partitionMediaHints([]);
+      if (!api) return partitionSearchHints([], 10, !kid);
       try {
         const response = await getSearchApi(api).getSearchHints(
           {
             searchTerm: debouncedSearch,
             userId: user?.Id,
-            limit: 40,
-            includeItemTypes: [
-              BaseItemKind.Movie,
-              BaseItemKind.Series,
-              BaseItemKind.Episode,
-              BaseItemKind.BoxSet,
-            ],
+            limit: 50,
             includeMedia: true,
-            includePeople: false,
+            includePeople: !kid,
             includeGenres: false,
             includeStudios: false,
             includeArtists: false,
           },
           { signal },
         );
-        return partitionMediaHints(response.data.SearchHints ?? [], 10);
+        return partitionSearchHints(response.data.SearchHints ?? [], 10, !kid);
       } catch (error) {
-        if (isCancellation(error)) return partitionMediaHints([]);
+        if (isCancellation(error)) return partitionSearchHints([], 10, !kid);
         throw error;
       }
     },
     staleTime: Freshness.default,
     retry: false,
     enabled: useJellyfinHints && Boolean(api),
-  });
-
-  const {
-    data: peopleHints,
-    isFetching: hintsPeopleFetching,
-    isError: hintsPeopleError,
-    refetch: refetchPeopleHints,
-  } = useQuery({
-    queryKey: ["search", "hints", "people", user?.Id, debouncedSearch],
-    queryFn: async ({ signal }) => {
-      if (!api) return [];
-      try {
-        const response = await getSearchApi(api).getSearchHints(
-          {
-            searchTerm: debouncedSearch,
-            userId: user?.Id,
-            limit: 10,
-            includeMedia: false,
-            includePeople: true,
-            includeGenres: false,
-            includeStudios: false,
-            includeArtists: false,
-          },
-          { signal },
-        );
-        return (response.data.SearchHints ?? [])
-          .filter((hint) => hint.Type === BaseItemKind.Person)
-          .map(searchHintToBaseItemDto);
-      } catch (error) {
-        if (isCancellation(error)) return [];
-        throw error;
-      }
-    },
-    staleTime: Freshness.default,
-    retry: false,
-    enabled: useJellyfinHints && !kid && Boolean(api),
   });
 
   // Legacy per-category queries (Streamystats & Marlin search engines only).
@@ -580,13 +536,13 @@ function ActiveSearchResults({
   const { data: batchedIndexed, isFetching: indexedFetching } =
     useBatchedIndexedTitles(titleMatches, useJellyfinHints);
 
-  const serverMovies = useJellyfinHints ? mediaHints?.Movie : legacyMovies;
-  const serverSeries = useJellyfinHints ? mediaHints?.Series : legacySeries;
+  const serverMovies = useJellyfinHints ? searchHints?.Movie : legacyMovies;
+  const serverSeries = useJellyfinHints ? searchHints?.Series : legacySeries;
   const serverCollections = useJellyfinHints
-    ? mediaHints?.BoxSet
+    ? searchHints?.BoxSet
     : legacyCollections;
-  const episodes = useJellyfinHints ? mediaHints?.Episode : legacyEpisodes;
-  const actors = useJellyfinHints ? peopleHints : legacyActors;
+  const episodes = useJellyfinHints ? searchHints?.Episode : legacyEpisodes;
+  const actors = useJellyfinHints ? searchHints?.Person : legacyActors;
 
   const movies = useMemo(
     () => mergeSearchResults(batchedIndexed?.Movie, serverMovies),
@@ -612,7 +568,7 @@ function ActiveSearchResults({
   }, [episodes, movies, series, collections, actors]);
 
   const loading = useJellyfinHints
-    ? hintsMediaFetching || hintsPeopleFetching || indexedFetching
+    ? hintsFetching || indexedFetching
     : l1 || l2 || l3 || l7 || l8;
 
   /**
@@ -622,10 +578,7 @@ function ActiveSearchResults({
    */
   const failedRetries = useMemo(() => {
     const entries = useJellyfinHints
-      ? ([
-          [hintsMediaError, refetchMediaHints],
-          [hintsPeopleError, refetchPeopleHints],
-        ] as const)
+      ? ([[hintsError, refetchHints]] as const)
       : ([
           [e1, r1],
           [e2, r2],
@@ -636,10 +589,8 @@ function ActiveSearchResults({
     return entries.filter(([isError]) => isError).map(([, retry]) => retry);
   }, [
     useJellyfinHints,
-    hintsMediaError,
-    refetchMediaHints,
-    hintsPeopleError,
-    refetchPeopleHints,
+    hintsError,
+    refetchHints,
     e1,
     r1,
     e2,

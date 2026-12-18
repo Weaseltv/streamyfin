@@ -4,8 +4,10 @@ import type {
 } from "@jellyfin/sdk/lib/generated-client/models";
 
 export type MediaHintSection = "Movie" | "Series" | "Episode" | "BoxSet";
+export type SearchHintSection = MediaHintSection | "Person";
 
 export type PartitionedMediaHints = Record<MediaHintSection, BaseItemDto[]>;
+export type PartitionedSearchHints = Record<SearchHintSection, BaseItemDto[]>;
 
 type SearchHintDto = BaseItemDto & {
   PrimaryImageTag?: string;
@@ -127,6 +129,61 @@ export function partitionMediaHints(
     const norm = normalizeId(id);
     if (seen[hint.Type].has(norm)) continue;
     seen[hint.Type].add(norm);
+
+    bucket.push(searchHintToBaseItemDto(hint));
+  }
+
+  return result;
+}
+
+/**
+ * Partitions a single combined `/Search/Hints` response (`includeMedia: true`,
+ * `includePeople: includePeople`) into Movie, Series, Episode, BoxSet, and
+ * Person buckets so Jellyfin executes one SQLite scan instead of two contending
+ * scans.
+ */
+export function partitionSearchHints(
+  hints: readonly SearchHint[],
+  limitPerType = 10,
+  includePeople = true,
+): PartitionedSearchHints {
+  const result: PartitionedSearchHints = {
+    Movie: [],
+    Series: [],
+    Episode: [],
+    BoxSet: [],
+    Person: [],
+  };
+
+  if (limitPerType <= 0 || hints.length === 0) {
+    return result;
+  }
+
+  const seen: Record<SearchHintSection, Set<string>> = {
+    Movie: new Set(),
+    Series: new Set(),
+    Episode: new Set(),
+    BoxSet: new Set(),
+    Person: new Set(),
+  };
+
+  for (const hint of hints) {
+    const section: SearchHintSection | null = isMediaHintSection(hint.Type)
+      ? hint.Type
+      : includePeople && hint.Type === "Person"
+        ? "Person"
+        : null;
+    if (!section) continue;
+
+    const id = hint.Id ?? hint.ItemId;
+    if (!id) continue;
+
+    const bucket = result[section];
+    if (bucket.length >= limitPerType) continue;
+
+    const norm = normalizeId(id);
+    if (seen[section].has(norm)) continue;
+    seen[section].add(norm);
 
     bucket.push(searchHintToBaseItemDto(hint));
   }
