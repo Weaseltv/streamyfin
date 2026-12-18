@@ -18,6 +18,7 @@ import {
   userAtom,
 } from "@/providers/JellyfinProvider";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
+import { markNavStart } from "@/utils/navTiming";
 import {
   isPhoneKid,
   phoneProfilesEnabled,
@@ -142,7 +143,10 @@ const SessionsHeaderButton: React.FC = () => {
     <HeaderIconButton
       name='sessions'
       accessibilityLabel='Sessions'
-      onPress={() => router.push("/(auth)/(tabs)/(home)/sessions")}
+      onPress={() => {
+        markNavStart("sessions", "page");
+        router.push("/(auth)/(tabs)/(home)/sessions");
+      }}
     />
   );
 };
@@ -207,14 +211,20 @@ export const NeonHeader: React.FC<Props> = ({
             <HeaderIconButton
               name='downloads'
               accessibilityLabel='Downloads'
-              onPress={() => router.push("/(auth)/(tabs)/(home)/downloads")}
+              onPress={() => {
+                markNavStart("downloads", "page");
+                router.push("/(auth)/(tabs)/(home)/downloads");
+              }}
             />
           ) : null}
           {settings && !kid ? (
             <HeaderIconButton
               name='settings'
               accessibilityLabel='Settings'
-              onPress={() => router.push("/(auth)/settings")}
+              onPress={() => {
+                markNavStart("settings", "hub");
+                router.push("/(auth)/settings");
+              }}
             />
           ) : null}
           {profile && phoneProfilesEnabled && user?.Id && serverUrl ? (

@@ -4,6 +4,7 @@ import {
   type QueryKey,
   useQuery,
 } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { Button } from "@/components/Button";
@@ -43,6 +44,7 @@ interface Props extends ViewProps {
   hideIfEmpty?: boolean;
   scrollY?: number; // For lazy loading
   enableLazyLoading?: boolean; // Enable/disable lazy loading
+  onSettled?: () => void;
 }
 
 export const ScrollingCollectionList: React.FC<Props> = ({
@@ -61,6 +63,7 @@ export const ScrollingCollectionList: React.FC<Props> = ({
   hideIfEmpty = false,
   scrollY = 0,
   enableLazyLoading = false,
+  onSettled,
   ...props
 }) => {
   const layout = {
@@ -88,6 +91,14 @@ export const ScrollingCollectionList: React.FC<Props> = ({
     refetchInterval,
     enabled: enableLazyLoading ? isInView : true,
   });
+
+  const settledRef = useRef(false);
+  useEffect(() => {
+    if (!settledRef.current && !isLoading && (data !== undefined || isError)) {
+      settledRef.current = true;
+      onSettled?.();
+    }
+  }, [data, isError, isLoading, onSettled]);
 
   const { t } = useTranslation();
   const { settings } = useSettings();

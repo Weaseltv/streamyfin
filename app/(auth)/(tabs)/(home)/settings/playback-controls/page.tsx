@@ -6,6 +6,7 @@ import { MpvVoSettings } from "@/components/settings/MpvVoSettings";
 import { PlaybackControlsSettings } from "@/components/settings/PlaybackControlsSettings";
 import { SettingsScrollPage } from "@/components/settings/SettingsLook";
 import { VideoPlayerSelector } from "@/components/settings/VideoPlayerSelector";
+import { useNavTimingStage } from "@/utils/navTiming";
 
 /**
  * Settings → Playback & controls, laid out as the WeaselTV app's Settings:
@@ -13,6 +14,8 @@ import { VideoPlayerSelector } from "@/components/settings/VideoPlayerSelector";
  * label bringing its own top space.
  */
 export default function PlaybackControlsPage() {
+  useNavTimingStage("settings-playback", "page", "content", true);
+  useNavTimingStage("settings-playback", "page", "full", true);
   return (
     <SettingsScrollPage>
       <VideoPlayerSelector />

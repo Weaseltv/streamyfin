@@ -780,8 +780,23 @@ const Page = () => {
     );
   }, [data, groupedCollections, allCollections, group]);
 
+  const [recommendedReady, setRecommendedReady] = useState(false);
+  useEffect(() => {
+    setRecommendedReady(false);
+  }, [libraryId]);
+  const handleRecommendedReady = useCallback(() => {
+    setRecommendedReady(true);
+  }, []);
+
   useNavTimingStage("library", libraryId, "content", !!library);
-  useNavTimingStage("library", libraryId, "full", flatData.length > 0);
+  useNavTimingStage(
+    "library",
+    libraryId,
+    "full",
+    mainLibrary && view === "recommended"
+      ? recommendedReady
+      : flatData.length > 0,
+  );
 
   // RANDOM: one random title from the server with this page's filters,
   // opened (never played), as on the TV
@@ -1554,6 +1569,7 @@ const Page = () => {
           accent={accent}
           eyebrow={t("tabs.library")}
           onChangeView={setView}
+          onInitialRowsReady={handleRecommendedReady}
         />
       </View>
     );

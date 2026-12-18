@@ -90,3 +90,25 @@ test("a stage that arrives long after the tap is dropped", () => {
   timing.stage("library", "a", "full");
   expect(lines).toEqual([]);
 });
+
+test("supports tab, detail, and utility page kinds", () => {
+  const { timing, lines, advance } = setup();
+  timing.tap("home-cold", "cold");
+  advance(80);
+  timing.stage("home-cold", "cold", "content");
+  advance(220);
+  timing.stage("home-cold", "cold", "full");
+  timing.tap("favorites", "tab");
+  advance(140);
+  timing.stage("favorites", "tab", "full");
+  timing.tap("person", "p1");
+  advance(35);
+  timing.stage("person", "p1", "content");
+  advance(165);
+  timing.stage("person", "p1", "full");
+  expect(lines).toEqual([
+    "nav-timing home-cold content=80ms full=300ms",
+    "nav-timing favorites content=140ms full=140ms",
+    "nav-timing person content=35ms full=200ms",
+  ]);
+});

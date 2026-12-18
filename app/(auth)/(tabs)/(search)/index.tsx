@@ -51,6 +51,11 @@ import type {
   PersonResult,
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
+import {
+  markNavStart,
+  useFocusNavTimingStage,
+  useNavTimingStage,
+} from "@/utils/navTiming";
 import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import { createStreamystatsApi } from "@/utils/streamystats";
 import { matchTitles, mergeSearchResults } from "@/utils/titleSearch";
@@ -101,6 +106,8 @@ export default function SearchPage() {
     searchType === "Discover" ? "requests" : "search",
   );
   useSetPageAccent(Platform.isTV ? undefined : accent);
+  useFocusNavTimingStage("search", "tab", "content", true);
+  useFocusNavTimingStage("search", "tab", "full", true);
 
   const [api] = useAtom(apiAtom);
 
@@ -637,6 +644,27 @@ export default function SearchPage() {
     [router],
   );
 
+  const searchQueryReadyCount =
+    (movies?.length ?? 0) +
+    (series?.length ?? 0) +
+    (episodes?.length ?? 0) +
+    (collections?.length ?? 0) +
+    (actors?.length ?? 0);
+  const searchQueryMatches =
+    debouncedSearch.length > 0 && debouncedSearch === search.trim();
+  useNavTimingStage(
+    "search-query",
+    debouncedSearch || undefined,
+    "content",
+    searchQueryMatches && searchQueryReadyCount > 0,
+  );
+  useNavTimingStage(
+    "search-query",
+    debouncedSearch || undefined,
+    "full",
+    searchQueryMatches && !loading,
+  );
+
   // Render TV search page
   if (Platform.isTV) {
     return (
@@ -802,7 +830,14 @@ export default function SearchPage() {
               }}
             >
               {exampleSearches.map((e) => (
-                <Chip key={e} label={e} onPress={() => setSearch(e)} />
+                <Chip
+                  key={e}
+                  label={e}
+                  onPress={() => {
+                    markNavStart("search-query", e);
+                    setSearch(e);
+                  }}
+                />
               ))}
             </View>
           ) : null)}

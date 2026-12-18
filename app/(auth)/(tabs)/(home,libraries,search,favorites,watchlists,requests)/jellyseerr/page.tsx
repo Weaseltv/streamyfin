@@ -63,6 +63,7 @@ import type {
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
+import { useNavTimingStage } from "@/utils/navTiming";
 import {
   initialSeasonSelection,
   type RequestSeason,
@@ -126,6 +127,21 @@ const MobilePage: React.FC = () => {
         : jellyseerrApi?.tvDetails(result.id!);
     },
   });
+
+  const jellyseerrTimingId =
+    result.id !== undefined ? `${mediaType}:${result.id}` : undefined;
+  useNavTimingStage(
+    "jellyseerr",
+    jellyseerrTimingId,
+    "content",
+    Boolean(mediaTitle || details),
+  );
+  useNavTimingStage(
+    "jellyseerr",
+    jellyseerrTimingId,
+    "full",
+    Boolean(details && !isLoading && !isFetching),
+  );
 
   const [canRequest, hasAdvancedRequestPermission] =
     useJellyseerrCanRequest(details);

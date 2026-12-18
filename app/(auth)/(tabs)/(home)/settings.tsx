@@ -17,6 +17,7 @@ import { useRequestUpdatesSetting } from "@/hooks/useRequestStatus";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { notificationPermissionAtom } from "@/utils/atoms/requestPush";
 import { requestsTabVisibleAtom } from "@/utils/atoms/requestStatus";
+import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
 
 // TV-specific settings component
 const SettingsTV = Platform.isTV ? require("./settings.tv").default : null;
@@ -31,6 +32,8 @@ function SettingsMobile() {
   const [updatesEnabled, setUpdatesEnabled] = useRequestUpdatesSetting();
 
   useSetPageAccent(ACCENT);
+  useNavTimingStage("settings", "hub", "content", true);
+  useNavTimingStage("settings", "hub", "full", true);
 
   // The WeaselTV app's Settings (owner mockup, 2026-12-03): Help, Quick
   // Connect, the Status card, then the settings, Storage, About and Log out.
@@ -47,19 +50,28 @@ function SettingsMobile() {
 
       <ListGroup title={t("home.settings.categories.title")} accent={ACCENT}>
         <ListItem
-          onPress={() => router.push("/settings/playback-controls/page")}
+          onPress={() => {
+            markNavStart("settings-playback", "page");
+            router.push("/settings/playback-controls/page");
+          }}
           icon='play-circle-outline'
           showArrow
           title={t("home.settings.playback_controls.title")}
         />
         <ListItem
-          onPress={() => router.push("/settings/audio-subtitles/page")}
+          onPress={() => {
+            markNavStart("settings-audio", "page");
+            router.push("/settings/audio-subtitles/page");
+          }}
           icon='chatbox-ellipses-outline'
           showArrow
           title={t("home.settings.audio_subtitles.title")}
         />
         <ListItem
-          onPress={() => router.push("/settings/appearance/page")}
+          onPress={() => {
+            markNavStart("settings-appearance", "page");
+            router.push("/settings/appearance/page");
+          }}
           icon='text-outline'
           showArrow
           title={t("home.settings.appearance.title")}
@@ -69,7 +81,10 @@ function SettingsMobile() {
             deep-links straight to the Streamystats plugin page, and the
             first-launch intro still shows itself via hasShownIntro. */}
         <ListItem
-          onPress={() => router.push("/settings/logs/page")}
+          onPress={() => {
+            markNavStart("settings-logs", "page");
+            router.push("/settings/logs/page");
+          }}
           icon='list-outline'
           showArrow
           title={t("home.settings.logs.logs_title")}

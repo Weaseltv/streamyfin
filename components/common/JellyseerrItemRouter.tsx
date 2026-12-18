@@ -11,6 +11,7 @@ import type {
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
+import { markNavStart } from "@/utils/navTiming";
 
 interface Props extends TouchableOpacityProps {
   result?: MovieResult | TvResult | MovieDetails | TvDetails | PersonCreditCast;
@@ -46,6 +47,9 @@ export const TouchableJellyseerrRouter: React.FC<PropsWithChildren<Props>> = ({
       <TouchableOpacity
         onPress={() => {
           if (!result) return;
+          if (result.id !== undefined) {
+            markNavStart("jellyseerr", `${mediaType}:${result.id}`);
+          }
 
           router.push({
             pathname: `/(auth)/(tabs)/${from}/jellyseerr/page`,

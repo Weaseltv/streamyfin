@@ -79,6 +79,7 @@ import {
   loadRankedItems,
 } from "@/utils/justWatchLists";
 import { storage } from "@/utils/mmkv";
+import { useFocusNavTimingStage, useNavTimingStage } from "@/utils/navTiming";
 import { userViewsQuery } from "@/utils/query/userViews";
 import { serverHost } from "@/utils/serverHost";
 
@@ -175,6 +176,7 @@ const HomeMobile = () => {
   const [settledSections, setSettledSections] = useState<Set<string>>(
     new Set(),
   );
+  const [settledRecentCount, setSettledRecentCount] = useState(0);
   /**
    * Snapshot of the merged Continue/Next Up feed. Held outside the query so
    * client-side pages slice one fetch instead of re-merging the same two
@@ -669,6 +671,16 @@ const HomeMobile = () => {
     [],
   );
 
+  const homeHasContent = !l1 && sections.length > 0;
+  const homeFullReady =
+    homeHasContent &&
+    allHighPrioritySettled &&
+    (collections.length === 0 || settledRecentCount > 0);
+  useNavTimingStage("home-cold", "cold", "content", homeHasContent);
+  useNavTimingStage("home-cold", "cold", "full", homeFullReady);
+  useFocusNavTimingStage("home", "tab", "content", homeHasContent);
+  useFocusNavTimingStage("home", "tab", "full", homeFullReady);
+
   // Server unreachable with downloads on the phone: the offline notice row
   // and the downloaded items, instead of a dead end.
   if (
@@ -1002,7 +1014,9 @@ const HomeMobile = () => {
                   onSettled={
                     isHighPriority
                       ? () => markSectionSettled(section.queryKey)
-                      : undefined
+                      : section.recentlyAdded
+                        ? () => setSettledRecentCount((c) => c + 1)
+                        : undefined
                   }
                   onPressSeeAll={handleSeeAll}
                   recentlyAdded={section.recentlyAdded}

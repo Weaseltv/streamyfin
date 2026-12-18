@@ -7,7 +7,7 @@ import type {
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { type TouchableOpacityProps, View } from "react-native";
 import { Text } from "@/components/common/Text";
@@ -20,6 +20,7 @@ import { TouchableItemRouter } from "../common/TouchableItemRouter";
 
 interface Props extends TouchableOpacityProps {
   library: BaseItemDto;
+  onCountLoaded?: () => void;
 }
 
 type IconName = React.ComponentProps<typeof Feather>["name"];
@@ -47,7 +48,11 @@ const icons: Record<CollectionType, IconName> = {
  * magenta, Boxing pink, UFC azure, Live TV green; the 4K
  * libraries match their regular counterparts.
  */
-export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
+export const LibraryItemCard: React.FC<Props> = ({
+  library,
+  onCountLoaded,
+  ...props
+}) => {
   const [api] = useAtom(apiAtom);
   const [user] = useAtom(userAtom);
   const { settings } = useSettings();
@@ -116,6 +121,10 @@ export const LibraryItemCard: React.FC<Props> = ({ library, ...props }) => {
     enabled: showStats && !!api && !!user?.Id && !!library.Id,
     staleTime: Freshness.libraryCount,
   });
+
+  useEffect(() => {
+    if (itemsCount !== undefined) onCountLoaded?.();
+  }, [itemsCount, onCountLoaded]);
 
   return (
     <TouchableItemRouter

@@ -1,5 +1,27 @@
 /** Page types whose opening time is logged. */
-export type NavTimingKind = "series" | "item" | "collection" | "library";
+export type NavTimingKind =
+  | "home-cold"
+  | "home"
+  | "series"
+  | "item"
+  | "collection"
+  | "library"
+  | "libraries"
+  | "search"
+  | "search-query"
+  | "favorites"
+  | "requests"
+  | "jellyseerr"
+  | "person"
+  | "jellyseerr-person"
+  | "settings"
+  | "settings-playback"
+  | "settings-audio"
+  | "settings-appearance"
+  | "settings-logs"
+  | "downloads"
+  | "sessions"
+  | "livetv";
 
 /**
  * `content`: the page first shows something of its own (a title, a head).

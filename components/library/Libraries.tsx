@@ -1,7 +1,7 @@
 import { FlashList } from "@shopify/flash-list";
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,6 +14,7 @@ import { Freshness } from "@/constants/queryFreshness";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { useSettings } from "@/utils/atoms/settings";
+import { useFocusNavTimingStage } from "@/utils/navTiming";
 import { userViewsQuery } from "@/utils/query/userViews";
 
 const ACCENT = sectionAccent("library");
@@ -45,6 +46,24 @@ export const Libraries: React.FC = () => {
   );
 
   const insets = useSafeAreaInsets();
+  const showStats = settings?.libraryOptions?.showStats !== false;
+  const [loadedCountIds, setLoadedCountIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const handleCountLoaded = useCallback((id: string) => {
+    setLoadedCountIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
+  const expectedCounts = Math.min(libraries.length, 6);
+  const librariesFull =
+    libraries.length > 0 &&
+    (!showStats || loadedCountIds.size >= expectedCounts);
+  useFocusNavTimingStage("libraries", "tab", "content", libraries.length > 0);
+  useFocusNavTimingStage("libraries", "tab", "full", librariesFull);
 
   return (
     <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
@@ -73,7 +92,14 @@ export const Libraries: React.FC = () => {
           )
         }
         data={libraries}
-        renderItem={({ item }) => <LibraryItemCard library={item} />}
+        renderItem={({ item }) => (
+          <LibraryItemCard
+            library={item}
+            onCountLoaded={
+              item.Id ? () => handleCountLoaded(item.Id!) : undefined
+            }
+          />
+        )}
         keyExtractor={(item) => item.Id || ""}
       />
     </View>

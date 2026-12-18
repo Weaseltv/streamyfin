@@ -43,6 +43,7 @@ import {
   sortOrderOptions,
 } from "@/utils/atoms/filters";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import { useFocusNavTimingStage } from "@/utils/navTiming";
 import { favoriteScope } from "@/utils/query/favorites";
 import { loadRandomItem } from "@/utils/randomItem";
 
@@ -144,6 +145,13 @@ export function WatchlistGrid() {
     [data],
   );
   const total = data?.pages[0]?.total;
+  useFocusNavTimingStage("favorites", "tab", "content", data !== undefined);
+  useFocusNavTimingStage(
+    "favorites",
+    "tab",
+    "full",
+    !isLoading && data !== undefined,
+  );
   const { refreshing, onRefresh } = useManualRefresh(() =>
     refetch({ throwOnError: true }),
   );

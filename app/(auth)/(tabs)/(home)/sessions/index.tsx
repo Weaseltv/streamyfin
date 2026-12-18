@@ -27,11 +27,14 @@ import { apiAtom } from "@/providers/JellyfinProvider";
 import { formatBitrate } from "@/utils/bitrate";
 import { formatEpisodeNumber } from "@/utils/episodes";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
+import { useNavTimingStage } from "@/utils/navTiming";
 import { formatTimeString } from "@/utils/time";
 
 export default function SessionsPage() {
   const { sessions, isLoading } = useSessions({} as useSessionsProps);
   const { t } = useTranslation();
+  useNavTimingStage("sessions", "page", "content", !isLoading);
+  useNavTimingStage("sessions", "page", "full", !isLoading);
 
   if (isLoading) return <LoadingLine />;
 

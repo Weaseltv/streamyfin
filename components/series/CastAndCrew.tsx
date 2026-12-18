@@ -14,6 +14,7 @@ import useRouter from "@/hooks/useAppRouter";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import { ImageWidths } from "@/utils/imageSizes";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
+import { markNavStart } from "@/utils/navTiming";
 import { HorizontalScroll } from "../common/HorizontalScroll";
 import { SectionHeader } from "../common/SectionHeader";
 import { Text } from "../common/Text";
@@ -135,6 +136,7 @@ export const CastAndCrew: React.FC<Props> = ({ item, loading, ...props }) => {
             person={i}
             onPress={() => {
               if (i.Id) {
+                markNavStart("person", i.Id);
                 router.push({
                   pathname: "/persons/[personId]",
                   params: { personId: i.Id },

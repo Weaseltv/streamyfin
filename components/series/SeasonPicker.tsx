@@ -196,8 +196,13 @@ export const SeasonPicker: React.FC<Props> = ({
       : !!api && !!user?.Id && !!item.Id && !!selectedSeasonId,
   });
 
-  // The show page is complete once the visible season's episodes are here
-  useNavTimingStage("series", item.Id, "full", !!episodes);
+  // The show page is complete once both real show details and the visible season's episodes are here
+  useNavTimingStage(
+    "series",
+    item.Id,
+    "full",
+    Boolean(seasonActionsReady && episodes),
+  );
 
   const sortedSeasons: BaseItemDto[] = useMemo(
     () =>

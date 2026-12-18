@@ -55,6 +55,7 @@ import {
   writeToLog,
 } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
+import { markNavStart } from "@/utils/navTiming";
 import {
   createOfflinePersister,
   isOfflineCatalogKey,
@@ -130,6 +131,7 @@ if (!Platform.isTV) {
 
 // Keep the splash screen visible while we fetch resources
 SplashScreen.preventAutoHideAsync();
+markNavStart("home-cold", "cold");
 
 // Set the animation options. This is optional.
 SplashScreen.setOptions({

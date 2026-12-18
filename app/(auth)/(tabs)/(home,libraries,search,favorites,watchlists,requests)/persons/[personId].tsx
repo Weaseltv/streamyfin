@@ -23,6 +23,7 @@ import { Freshness } from "@/constants/queryFreshness";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
 import { getUserItemData } from "@/utils/jellyfin/user-library/getUserItemData";
+import { useNavTimingStage } from "@/utils/navTiming";
 
 const page: React.FC = () => {
   const local = useLocalSearchParams();
@@ -97,6 +98,17 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
   );
 
   const [failedBackdrop, setFailedBackdrop] = useState<string>();
+  const [filmographySettled, setFilmographySettled] = useState(false);
+  const handleFilmographySettled = useCallback(() => {
+    setFilmographySettled(true);
+  }, []);
+  useNavTimingStage("person", personId, "content", !!item?.Id);
+  useNavTimingStage(
+    "person",
+    personId,
+    "full",
+    Boolean(item?.Id && filmographySettled),
+  );
   const backdropUrl = useMemo(
     () =>
       getBackdropUrl({
@@ -179,6 +191,7 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
             </TouchableItemRouter>
           )}
           queryFn={fetchItems}
+          onSettled={handleFilmographySettled}
           queryKey={[
             "actor",
             "movies",

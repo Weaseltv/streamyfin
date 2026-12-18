@@ -26,6 +26,8 @@ import {
   requestBadgeCountAtom,
   requestsTabVisibleAtom,
 } from "@/utils/atoms/requestStatus";
+import { markNavStart } from "@/utils/navTiming";
+import type { NavTimingKind } from "@/utils/navTimingCore";
 import { badgeLabel } from "@/utils/requestStatus/journal";
 import { NavIcon, type NavIconName } from "./NavIcon";
 import { Text } from "./Text";
@@ -67,6 +69,14 @@ const TABS: Record<string, TabDesign> = {
   "(favorites)": { icon: "favorites", accent: sectionAccent("watchlist") },
   "(requests)": { icon: "requests", accent: sectionAccent("requests") },
   "(libraries)": { icon: "collections", accent: sectionAccent("library") },
+};
+
+const TAB_TIMING_KIND: Record<string, NavTimingKind> = {
+  "(home)": "home",
+  "(search)": "search",
+  "(favorites)": "favorites",
+  "(requests)": "requests",
+  "(libraries)": "libraries",
 };
 
 const IS_IOS = Platform.OS === "ios";
@@ -257,7 +267,11 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
                     Haptics.ImpactFeedbackStyle.Soft,
                   ).catch(() => {});
                 }
-                if (!focused) navigation.navigate(route.name, route.params);
+                if (!focused) {
+                  const timingKind = TAB_TIMING_KIND[route.name];
+                  if (timingKind) markNavStart(timingKind, "tab");
+                  navigation.navigate(route.name, route.params);
+                }
               }}
               onLongPress={() => {
                 navigation.emit({ type: "tabLongPress", target: route.key });

@@ -24,6 +24,7 @@ import {
 import { NeonBoard } from "@/constants/Colors";
 import { useGlobalModal } from "@/providers/GlobalModalProvider";
 import { LogLevel, useLog, writeErrorLog } from "@/utils/log";
+import { useNavTimingStage } from "@/utils/navTiming";
 
 const INK = NeonBoard.settings;
 
@@ -58,6 +59,8 @@ export default function Page() {
   const navigation = useNavigation();
   const { logs } = useLog();
   const { t } = useTranslation();
+  useNavTimingStage("settings-logs", "page", "content", true);
+  useNavTimingStage("settings-logs", "page", "full", logs !== undefined);
   const { showModal, hideModal } = useGlobalModal();
 
   const [loading, setLoading] = useState<boolean>(false);

@@ -2,7 +2,7 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList } from "@shopify/flash-list";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -92,7 +92,8 @@ export const LibraryRecommended: React.FC<{
   accent: string;
   eyebrow: string;
   onChangeView: (view: LibraryView) => void;
-}> = ({ library, accent, eyebrow, onChangeView }) => {
+  onInitialRowsReady?: () => void;
+}> = ({ library, accent, eyebrow, onChangeView, onInitialRowsReady }) => {
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
@@ -174,6 +175,29 @@ export const LibraryRecommended: React.FC<{
     return list.map((row, index) => ({ ...row, id: ids[index] }));
   }, [api, userId, libraryId, movies, services, t]);
 
+  const settledInitialRef = useRef(new Set<string>());
+  const reportedReadyRef = useRef(false);
+  useEffect(() => {
+    settledInitialRef.current.clear();
+    reportedReadyRef.current = false;
+  }, [libraryId]);
+
+  const handleRowSettled = useCallback(
+    (key: string) => {
+      if (key !== "released" && key !== "added") return;
+      settledInitialRef.current.add(key);
+      if (
+        !reportedReadyRef.current &&
+        settledInitialRef.current.has("released") &&
+        settledInitialRef.current.has("added")
+      ) {
+        reportedReadyRef.current = true;
+        onInitialRowsReady?.();
+      }
+    },
+    [onInitialRowsReady],
+  );
+
   const renderRow = useCallback(
     ({ item: row }: { item: RecommendedRow }) => (
       <ScrollingCollectionList
@@ -184,9 +208,14 @@ export const LibraryRecommended: React.FC<{
         queryFn={({ signal }) => row.load(signal)}
         hideIfEmpty
         style={ROW_STYLE}
+        onSettled={
+          row.key === "released" || row.key === "added"
+            ? () => handleRowSettled(row.key)
+            : undefined
+        }
       />
     ),
-    [accent, libraryId, userId],
+    [accent, libraryId, userId, handleRowSettled],
   );
 
   // An element, not a component, so the head is not remounted on a render.

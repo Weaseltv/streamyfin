@@ -42,6 +42,7 @@ interface HorizontalScrollProps
   loadingContainerStyle?: ViewStyle;
   height?: number;
   loading?: boolean;
+  onSettled?: () => void;
 }
 
 export function InfiniteHorizontalScroll({
@@ -54,6 +55,7 @@ export function InfiniteHorizontalScroll({
   loadingContainerStyle,
   loading = false,
   height = 164,
+  onSettled,
   ...props
 }: HorizontalScrollProps): React.ReactElement {
   const [api] = useAtom(apiAtom);
@@ -113,6 +115,14 @@ export function InfiniteHorizontalScroll({
       animatedOpacity.value = 1;
     }
   }, [data]);
+
+  const settledRef = React.useRef(false);
+  useEffect(() => {
+    if (!settledRef.current && (data !== undefined || isError)) {
+      settledRef.current = true;
+      onSettled?.();
+    }
+  }, [data, isError, onSettled]);
 
   if ((data === undefined || data === null) && isError) {
     return (

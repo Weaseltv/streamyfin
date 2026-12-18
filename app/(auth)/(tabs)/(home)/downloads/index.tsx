@@ -37,6 +37,7 @@ import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { queueAtom } from "@/utils/atoms/queue";
 import { writeToLog } from "@/utils/log";
+import { useNavTimingStage } from "@/utils/navTiming";
 
 export default function DownloadsPage() {
   useSetPageAccent(NeonBoard.volt);
@@ -78,6 +79,13 @@ export default function DownloadsPage() {
   };
 
   const downloadedFiles = useMemo(() => downloadedItems, [downloadedItems]);
+  useNavTimingStage(
+    "downloads",
+    "page",
+    "content",
+    downloadedFiles !== undefined,
+  );
+  useNavTimingStage("downloads", "page", "full", downloadedFiles !== undefined);
 
   const movies = useMemo(() => {
     try {

@@ -48,6 +48,7 @@ import {
   requestQueueVisibleAtom,
 } from "@/utils/atoms/requestStatus";
 import { eventBus } from "@/utils/eventBus";
+import { markNavStart, useFocusNavTimingStage } from "@/utils/navTiming";
 import type { ActivityRowView } from "@/utils/requestStatus/activityRow";
 import { canCancel, cancelPath } from "@/utils/requestStatus/cancel";
 import {
@@ -337,6 +338,9 @@ export function RequestsTabPage() {
       const request = view.item.request;
       setMessage(null);
       if (!view.watchable) {
+        if (request.media?.tmdbId) {
+          markNavStart("jellyseerr", `${request.type}:${request.media.tmdbId}`);
+        }
         router.push({
           pathname: "/(auth)/(tabs)/(requests)/jellyseerr/page",
           params: {
@@ -375,6 +379,7 @@ export function RequestsTabPage() {
         ) {
           throw new Error("changed");
         }
+        markNavStart(request.type === "tv" ? "series" : "item", id);
         router.push(
           request.type === "tv"
             ? {
@@ -394,6 +399,19 @@ export function RequestsTabPage() {
   );
 
   const searchAllowed = queue.phase === "ready" && queue.verified;
+  const requestsContent =
+    queue.phase === "ready" ||
+    queue.phase === "unavailable" ||
+    queue.phase === "connect" ||
+    queue.phase === "sign_in_again" ||
+    (queue.phase === "reconnecting" && queue.items.length > 0);
+  const requestsFull =
+    (queue.phase === "ready" && !queue.loading) ||
+    queue.phase === "unavailable" ||
+    queue.phase === "connect" ||
+    queue.phase === "sign_in_again";
+  useFocusNavTimingStage("requests", "tab", "content", requestsContent);
+  useFocusNavTimingStage("requests", "tab", "full", requestsFull);
 
   return (
     <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
