@@ -22,6 +22,7 @@ import {
   warmTitleIndexInMemory,
 } from "@/hooks/useTitleSearch";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { requestsTabVisibleAtom } from "@/utils/atoms/requestStatus";
 import { effectiveSettingsAtom } from "@/utils/atoms/settings";
 import {
   startupReadySessionAtom,
@@ -342,7 +343,7 @@ export function useHomeIdlePrefetch({
 
       if (!isStillValid()) return;
 
-      // 3) Preload persistent adult tabs (NEVER `(requests)` for kids or hidden requests).
+      // 3) Preload persistent adult tabs (`(requests)` ONLY when visible for this adult).
       const parent = navigation.getParent?.() as
         | { preload?: (name: string) => void }
         | undefined;
@@ -351,6 +352,9 @@ export function useHomeIdlePrefetch({
           parent.preload("(libraries)");
           parent.preload("(favorites)");
           parent.preload("(search)");
+          if (store.get(requestsTabVisibleAtom)) {
+            parent.preload("(requests)");
+          }
         } catch {
           // Navigator may not support preload in current state.
         }

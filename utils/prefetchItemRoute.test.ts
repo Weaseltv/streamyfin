@@ -14,6 +14,7 @@ import {
   prefetchBatchItemDetails,
   prefetchBatchPersonDetails,
   prefetchItemRoute,
+  regularCollectionPage0QueryOptions,
 } from "./prefetchItemRoute";
 import {
   DETAIL_ITEM_FIELDS,
@@ -448,5 +449,60 @@ describe("prefetchBatchPersonDetails", () => {
         "u-adult",
       ]),
     ).toEqual({ Id: "p-3", Name: "Actor 3", Overview: "Bio 3" });
+  });
+});
+
+describe("regular BoxSet prefetch", () => {
+  test("prefetches both collection metadata and page-0 collection-items for non-streaming BoxSet", async () => {
+    const { api, calls } = recordingApi(async (url) => {
+      if (url.includes("/Items/box-1")) {
+        return {
+          data: {
+            Id: "box-1",
+            Name: "007 Collection",
+            Type: "BoxSet",
+            DisplayOrder: "PremiereDate",
+          },
+        };
+      }
+      return {
+        data: {
+          Items: [{ Id: "m-007", Name: "Dr. No", Type: "Movie" }],
+          TotalRecordCount: 1,
+        },
+      };
+    });
+    const client = new QueryClient();
+    const boxSet: BaseItemDto = {
+      Id: "box-1",
+      Name: "007 Collection",
+      Type: "BoxSet",
+      DisplayOrder: "PremiereDate",
+    };
+
+    await prefetchItemRoute(client, api, { Id: "u-adult" }, boxSet, {
+      isOffline: false,
+      isTV: false,
+    });
+
+    expect(calls.length).toBe(2);
+    expect(
+      client.getQueryData([
+        "collection",
+        "https://media.theweasel.tv",
+        "u-adult",
+        "box-1",
+      ]),
+    ).toMatchObject({ Id: "box-1", Name: "007 Collection" });
+
+    const page0Key = regularCollectionPage0QueryOptions(
+      api,
+      "u-adult",
+      boxSet,
+    ).queryKey;
+    const cached = client.getQueryData<{
+      pages: Array<{ Items?: BaseItemDto[] }>;
+    }>(page0Key);
+    expect(cached?.pages[0]?.Items?.[0]?.Id).toBe("m-007");
   });
 });

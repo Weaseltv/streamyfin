@@ -12,7 +12,12 @@ import {
   getUserLibraryApi,
 } from "@jellyfin/sdk/lib/utils/api";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  onlineManager,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   useFocusEffect,
   useLocalSearchParams,
@@ -125,6 +130,8 @@ import {
 } from "@/utils/libraryStandIn";
 import { storage } from "@/utils/mmkv";
 import { markNavTap, useNavTimingStage } from "@/utils/navTiming";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import { FAVORITES_PREFIX } from "@/utils/query/favorites";
 import { libraryCountQueryOptions } from "@/utils/query/libraryCount";
 import {
@@ -296,6 +303,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   const { t } = useTranslation();
   const router = useRouter();
   const navigation = useNavigation();
+  const queryClient = useQueryClient();
   const { showModal, hideModal } = useGlobalModal();
 
   // Write-only setters keep MMKV & Jotai preference atoms in sync without
@@ -871,6 +879,74 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     "full",
     inRecommendedMode ? recommendedReady : flatData.length > 0 || gridSettled,
   );
+
+  // Adult phones: gently pre-warm the first visible row (top 3 BoxSets) once
+  // Collections settles so opening a top regular or streaming collection is instant.
+  // Never cancels an already-in-flight TanStack prefetch on blur so a tap adopts it.
+  const topVisibleBoxSetIds = useMemo(() => {
+    if (!groupedCollections || flatData.length === 0) return "";
+    return flatData
+      .slice(0, 3)
+      .map((item) => item.Id ?? "")
+      .join(",");
+  }, [groupedCollections, flatData]);
+
+  const flatDataRef = useRef(flatData);
+  flatDataRef.current = flatData;
+
+  useEffect(() => {
+    if (
+      !groupedCollections ||
+      !topVisibleBoxSetIds ||
+      Platform.isTV ||
+      !api ||
+      !user?.Id ||
+      isPhoneKid(user) ||
+      user.Policy?.MaxParentalRating != null ||
+      !onlineManager.isOnline()
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const targets = flatDataRef.current
+      .slice(0, 3)
+      .filter((item) => item.Type === "BoxSet" && !!item.Id);
+    if (targets.length === 0) return;
+
+    const unsubscribeBlur = navigation.addListener("blur", () => {
+      cancelled = true;
+    });
+
+    const timer = setTimeout(() => {
+      void (async () => {
+        for (const boxSet of targets) {
+          if (cancelled || !onlineManager.isOnline()) return;
+          try {
+            await prefetchItemRoute(queryClient, api, user, boxSet, {
+              isOffline: false,
+              isTV: false,
+            });
+          } catch {
+            // Ignore individual warm errors.
+          }
+        }
+      })();
+    }, 80);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      unsubscribeBlur();
+    };
+  }, [
+    groupedCollections,
+    topVisibleBoxSetIds,
+    api,
+    user,
+    queryClient,
+    navigation,
+  ]);
 
   // RANDOM: one random title from the server with this page's filters,
   // opened (never played), as on the TV

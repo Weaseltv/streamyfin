@@ -8,6 +8,7 @@ import {
   type PropsWithChildren,
   type ReactNode,
   useContext,
+  useMemo,
 } from "react";
 import {
   ActivityIndicator,
@@ -469,19 +470,27 @@ export const SettingsScrollPage: React.FC<
   // Streamystats page directly). The controls don't wait for this focus
   // effect: they take the yellow from the first frame (`settingsAwareAccent`).
   useSetPageAccent(INK);
+  const containerStyle = useMemo(
+    () => [
+      {
+        paddingLeft: insets.left + SETTINGS_PAGE_PADDING,
+        paddingRight: insets.right + SETTINGS_PAGE_PADDING,
+        paddingBottom: insets.bottom + 36,
+      },
+      contentContainerStyle,
+    ],
+    [insets.left, insets.right, insets.bottom, contentContainerStyle],
+  );
+  const scrollStyle = useMemo(
+    () => (style ? [styles.scrollPage, style] : styles.scrollPage),
+    [style],
+  );
   return (
     <ScrollView
       contentInsetAdjustmentBehavior='automatic'
       {...props}
-      style={[styles.scrollPage, style]}
-      contentContainerStyle={[
-        {
-          paddingLeft: insets.left + SETTINGS_PAGE_PADDING,
-          paddingRight: insets.right + SETTINGS_PAGE_PADDING,
-          paddingBottom: insets.bottom + 36,
-        },
-        contentContainerStyle,
-      ]}
+      style={scrollStyle}
+      contentContainerStyle={containerStyle}
     >
       <SettingsPageContext.Provider value={true}>
         {children}

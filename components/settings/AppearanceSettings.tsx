@@ -1,6 +1,5 @@
 import { useAtomValue } from "jotai";
-import type React from "react";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
@@ -19,7 +18,7 @@ import { ListItem } from "../list/ListItem";
  * panel per section (Home page, Downloads on iPhone, Libraries), switch rows
  * with grey subtitles and a navigation row to Hide libraries.
  */
-export const AppearanceSettings: React.FC = () => {
+export const AppearanceSettings: React.FC = memo(() => {
   const router = useRouter();
   const settings = useAtomValue(effectiveSettingsAtom);
   const pluginSettings = useAtomValue(pluginSettingsAtom);
@@ -104,4 +103,4 @@ export const AppearanceSettings: React.FC = () => {
       </ListGroup>
     </DisabledSetting>
   );
-};
+});

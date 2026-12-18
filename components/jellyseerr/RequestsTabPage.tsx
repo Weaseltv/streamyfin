@@ -3,7 +3,7 @@ import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { useAtomValue } from "jotai";
 import { selectAtom } from "jotai/utils";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Keyboard,
@@ -90,6 +90,18 @@ import {
 const ACCENT = sectionAccent("requests");
 const progressProofAtom = selectAtom(requestProgressAtom, (p) => p.proof);
 
+const RequestsTabTimingProbe = memo(function RequestsTabTimingProbe({
+  content,
+  full,
+}: {
+  content: boolean;
+  full: boolean;
+}) {
+  useFocusNavTimingStage("requests", "tab", "content", content);
+  useFocusNavTimingStage("requests", "tab", "full", full);
+  return null;
+});
+
 /**
  * The phone's Requests tab (plan 5.6): the request search box on top (sticky), the member's queue
  * below. Typing shows request search results; clearing shows the queue again.
@@ -123,7 +135,10 @@ export function RequestsTabPage() {
 
   const scrollRef = useRef<ScrollView>(null);
   const searchFieldRef = useRef<TextInput>(null);
-  const [focused, setFocused] = useState(false);
+  const focusedRef = useRef(false);
+  const typingRef = useRef(typing);
+  typingRef.current = typing;
+  const [intentFocusTick, setIntentFocusTick] = useState(0);
   const [readyCount, setReadyCount] = useState(READY_PAGE);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -219,40 +234,51 @@ export function RequestsTabPage() {
     [isCancellable, showActionSheetWithOptions, t],
   );
 
+  // Sync queue visibility & live gate atoms without re-rendering the entire
+  // 650-line RequestsTabPage on every tab focus/blur transition.
+  const syncFocusAtoms = useCallback(
+    (isFocusedNow: boolean, isTypingNow: boolean) => {
+      store.set(requestQueueVisibleAtom, isFocusedNow && !isTypingNow);
+      const nextSearchText = isTypingNow ? "1" : "";
+      store.set(requestLiveGateAtom, (g) =>
+        g.indexFocused === isFocusedNow && g.searchText === nextSearchText
+          ? g
+          : {
+              ...g,
+              indexFocused: isFocusedNow,
+              searchText: nextSearchText,
+            },
+      );
+    },
+    [],
+  );
+
   // Focus is reported from focus callbacks: the tabs freeze on blur.
   // Throttle focus sync wakes to >15s so fast tab switches skip redundant full syncs.
   useFocusEffect(
     useCallback(() => {
-      setFocused(true);
+      focusedRef.current = true;
+      syncFocusAtoms(true, typingRef.current);
       wakeRequestSyncIfStale();
-      return () => setFocused(false);
-    }, []),
+      if (store.get(requestOpenIntentAtom) !== null) {
+        setIntentFocusTick((n) => n + 1);
+      }
+      return () => {
+        focusedRef.current = false;
+        syncFocusAtoms(false, typingRef.current);
+      };
+    }, [syncFocusAtoms]),
   );
-
-  // The queue on screen: no unread is added, and unread is cleared.
-  const queueVisible = focused && !typing;
-  useEffect(() => {
-    store.set(requestQueueVisibleAtom, queueVisible);
-  }, [queueVisible]);
-  useEffect(() => () => store.set(requestQueueVisibleAtom, false), []);
 
   // The page's part of the live gate (plan 5.5): write boolean `hasSearchText`
   // state ("1" | "") so typing never triggers per-keystroke global re-renders.
   const hasSearchText = typing;
   useEffect(() => {
-    const nextSearchText = hasSearchText ? "1" : "";
-    store.set(requestLiveGateAtom, (g) =>
-      g.indexFocused === focused && g.searchText === nextSearchText
-        ? g
-        : {
-            ...g,
-            indexFocused: focused,
-            searchText: nextSearchText,
-          },
-    );
-  }, [focused, hasSearchText]);
+    syncFocusAtoms(focusedRef.current, hasSearchText);
+  }, [hasSearchText, syncFocusAtoms]);
   useEffect(
-    () => () =>
+    () => () => {
+      store.set(requestQueueVisibleAtom, false);
       store.set(requestLiveGateAtom, (g) =>
         !g.indexFocused && g.searchText === ""
           ? g
@@ -261,7 +287,8 @@ export function RequestsTabPage() {
               indexFocused: false,
               searchText: "",
             },
-      ),
+      );
+    },
     [],
   );
 
@@ -299,7 +326,7 @@ export function RequestsTabPage() {
 
   // "Open Requests on this row": handled on focus and when a new one arrives while focused.
   useEffect(() => {
-    if (!intent || !focused) return;
+    if (!intent || !focusedRef.current) return;
     Keyboard.dismiss();
     if (search) {
       setSearch("");
@@ -337,7 +364,7 @@ export function RequestsTabPage() {
     store.set(requestOpenIntentAtom, null);
   }, [
     intent,
-    focused,
+    intentFocusTick,
     search,
     rows,
     queue.verified,
@@ -562,11 +589,9 @@ export function RequestsTabPage() {
     queue.phase === "unavailable" ||
     queue.phase === "connect" ||
     queue.phase === "sign_in_again";
-  useFocusNavTimingStage("requests", "tab", "content", requestsContent);
-  useFocusNavTimingStage("requests", "tab", "full", requestsFull);
-
   return (
     <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+      <RequestsTabTimingProbe content={requestsContent} full={requestsFull} />
       <ScrollView
         ref={scrollRef}
         keyboardDismissMode='on-drag'

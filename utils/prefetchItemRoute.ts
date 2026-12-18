@@ -4,10 +4,20 @@ import {
   type BaseItemDtoQueryResult,
   ImageType,
   ItemFields,
+  type ItemSortBy,
+  type SortOrder,
   type UserDto,
 } from "@jellyfin/sdk/lib/generated-client/models";
-import { getItemsApi, getTvShowsApi } from "@jellyfin/sdk/lib/utils/api";
-import { onlineManager, type QueryClient } from "@tanstack/react-query";
+import {
+  getItemsApi,
+  getTvShowsApi,
+  getUserLibraryApi,
+} from "@jellyfin/sdk/lib/utils/api";
+import {
+  infiniteQueryOptions,
+  onlineManager,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { Freshness } from "@/constants/queryFreshness";
 import { startupSessionKey } from "@/utils/atoms/startupReady";
 import { isKidContentFiltered } from "@/utils/jellyfin/kidContentGuard";
@@ -33,6 +43,97 @@ import {
 
 const KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
 const DEFAULT_SCREEN_WIDTH = 390;
+const REGULAR_COLLECTION_PAGE_SIZE = 18;
+const COLLECTION_META_STALE_MS = 5 * 60 * 1000;
+
+const VALID_COLLECTION_SORT_BY: ReadonlySet<string> = new Set([
+  "Default",
+  "SortName",
+  "CommunityRating",
+  "CriticRating",
+  "DateCreated",
+  "DatePlayed",
+  "PlayCount",
+  "ProductionYear",
+  "PremiereDate",
+  "Runtime",
+  "OfficialRating",
+  "Random",
+]);
+
+function resolveRegularCollectionDefaultSortBy(
+  collection: Pick<BaseItemDto, "DisplayOrder">,
+): ItemSortBy {
+  const order = collection.DisplayOrder;
+  if (order && VALID_COLLECTION_SORT_BY.has(order)) {
+    return order as ItemSortBy;
+  }
+  return "PremiereDate";
+}
+
+/**
+ * Page-0 infiniteQueryOptions for a non-streaming BoxSet collection, matching
+ * `collections/[collectionId].tsx`'s exact 12-element `collection-items` key.
+ */
+export function regularCollectionPage0QueryOptions(
+  api: Api,
+  userId: string,
+  collection: Pick<BaseItemDto, "Id" | "DisplayOrder">,
+) {
+  const collectionId = collection.Id ?? "";
+  const defaultSortBy = resolveRegularCollectionDefaultSortBy(collection);
+  const sortOrder: SortOrder = "Ascending";
+  return infiniteQueryOptions<BaseItemDtoQueryResult | null>({
+    queryKey: [
+      "collection-items",
+      api.basePath,
+      userId,
+      collectionId,
+      false,
+      "All",
+      [],
+      [],
+      [],
+      [defaultSortBy],
+      [sortOrder],
+      0,
+    ] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const response = await getItemsApi(api).getItems(
+        {
+          userId,
+          parentId: collectionId,
+          limit: REGULAR_COLLECTION_PAGE_SIZE,
+          startIndex: typeof pageParam === "number" ? pageParam : 0,
+          sortBy: [defaultSortBy],
+          sortOrder: [sortOrder],
+          fields: ["PrimaryImageAspectRatio"],
+          enableImageTypes: ["Primary", "Backdrop"],
+          imageTypeLimit: 1,
+          recursive: false,
+          genres: [],
+          tags: [],
+          years: [],
+          includeItemTypes: undefined,
+        },
+        { signal },
+      );
+      return response.data || null;
+    },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastPageParam) => {
+      const count = lastPage?.Items?.length ?? 0;
+      if (count === 0) return undefined;
+      const next =
+        (typeof lastPageParam === "number" ? lastPageParam : 0) + count;
+      if (lastPage?.TotalRecordCount && lastPage.TotalRecordCount > 0) {
+        return next >= lastPage.TotalRecordCount ? undefined : next;
+      }
+      return count < REGULAR_COLLECTION_PAGE_SIZE ? undefined : next;
+    },
+    staleTime: Freshness.catalog,
+  });
+}
 
 export const PERSON_FILMOGRAPHY_PAGE_SIZE = 16;
 
@@ -628,15 +729,48 @@ export function prefetchItemRoute(
     ]).then(() => undefined);
   }
 
-  if (item.Type === "BoxSet" && Array.isArray(item.Tags)) {
-    if (item.Tags.includes(STREAMING_COLLECTION_TAG)) {
+  if (item.Type === "BoxSet") {
+    if (
+      Array.isArray(item.Tags) &&
+      item.Tags.includes(STREAMING_COLLECTION_TAG)
+    ) {
       return queryClient
         .prefetchInfiniteQuery(
           streamingCollectionPage0QueryOptions(api, userId, item.Id),
         )
         .then(() => undefined);
     }
-    return Promise.resolve();
+    const collectionId = item.Id;
+    const tasks: Promise<unknown>[] = [];
+    const metaKey = ["collection", api.basePath, userId, collectionId] as const;
+    if (
+      !isQueryFreshOrFetching(queryClient, metaKey, COLLECTION_META_STALE_MS)
+    ) {
+      tasks.push(
+        queryClient.prefetchQuery({
+          queryKey: metaKey,
+          queryFn: async ({ signal }) => {
+            const response = await getUserLibraryApi(api).getItem(
+              { itemId: collectionId, userId },
+              { signal },
+            );
+            return response.data;
+          },
+          staleTime: COLLECTION_META_STALE_MS,
+        }),
+      );
+    }
+    const page0Options = regularCollectionPage0QueryOptions(api, userId, item);
+    if (
+      !isQueryFreshOrFetching(
+        queryClient,
+        page0Options.queryKey,
+        Freshness.catalog,
+      )
+    ) {
+      tasks.push(queryClient.prefetchInfiniteQuery(page0Options));
+    }
+    return Promise.all(tasks).then(() => undefined);
   }
 
   if (item.Type === "CollectionFolder" || item.Type === "Playlist") {

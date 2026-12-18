@@ -614,16 +614,25 @@ const SeriesPage: React.FC = () => {
     ],
   );
 
+  // Defer below-the-fold SimilarItems by 1 rAF on phones so initial Series
+  // mount commits faster (warm tap <20ms) with zero visible pop-in.
+  const [showSimilar, setShowSimilar] = useState(() => Platform.isTV);
+  useEffect(() => {
+    if (Platform.isTV) return;
+    const raf = requestAnimationFrame(() => setShowSimilar(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   const pageFooter = useMemo(
     () =>
-      isOffline || !item ? null : (
+      isOffline || !item || !showSimilar ? null : (
         <SimilarItems
           itemId={seriesId}
           accent={NeonBoard.show}
           style={SIMILAR_STYLE}
         />
       ),
-    [isOffline, item, seriesId],
+    [isOffline, item, showSimilar, seriesId],
   );
 
   // For offline mode, we can show the page even without backdropUrl
