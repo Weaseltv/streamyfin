@@ -5,7 +5,7 @@ import { type Href, useLocalSearchParams, useNavigation } from "expo-router";
 import { atom, useAtomValue } from "jotai";
 import { selectAtom } from "jotai/utils";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { toast } from "sonner-native";
@@ -502,18 +502,13 @@ const SeriesPage: React.FC = () => {
     !!item &&
     (hasLoadedAllEpisodes || (episodeCount ?? 0) > 0);
 
+  const hadHeaderRef = useRef(false);
   useEffect(() => {
-    // Don't show header buttons in offline mode
-    if (isOffline) {
+    if (Platform.isTV) return;
+    if (canDownloadSeries) {
+      hadHeaderRef.current = true;
       navigation.setOptions({
-        headerRight: () => null,
-      });
-      return;
-    }
-
-    navigation.setOptions({
-      headerRight: () =>
-        canDownloadSeries ? (
+        headerRight: () => (
           // ADD TO WATCHLIST is one of the page's buttons now, as on the TV
           <HeaderButtonGroup>
             {hasLoadedAllEpisodes ? (
@@ -535,11 +530,14 @@ const SeriesPage: React.FC = () => {
               />
             )}
           </HeaderButtonGroup>
-        ) : null,
-    });
+        ),
+      });
+    } else if (hadHeaderRef.current) {
+      hadHeaderRef.current = false;
+      navigation.setOptions({ headerRight: () => null });
+    }
   }, [
     navigation,
-    isOffline,
     canDownloadSeries,
     hasLoadedAllEpisodes,
     allEpisodes,

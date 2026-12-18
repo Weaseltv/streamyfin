@@ -22,7 +22,7 @@ import Poster from "@/components/posters/Poster";
 import { NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { useInterval } from "@/hooks/useInterval";
-import { useSessions, type useSessionsProps } from "@/hooks/useSessions";
+import { useSessions } from "@/hooks/useSessions";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import { formatBitrate } from "@/utils/bitrate";
 import { formatEpisodeNumber } from "@/utils/episodes";
@@ -77,6 +77,16 @@ const LIST_CONTENT_STYLE = {
   paddingTop: Platform.OS === "android" ? 10 : 0,
   paddingHorizontal: Sizes.gutter,
   paddingBottom: 150,
+};
+
+const SESSION_CARD_STYLE = {
+  borderBottomWidth: 1,
+  borderBottomColor: NeonBoard.line,
+};
+
+const TRANSCODING_CONTAINER_STYLE = {
+  borderTopWidth: 1,
+  borderTopColor: NeonBoard.line,
 };
 
 const sessionKeyExtractor = (item: SessionInfoDto) => item.Id || "";
@@ -140,7 +150,7 @@ function computeRemainingTicks(
 }
 
 export default function SessionsPage() {
-  const { sessions, isLoading } = useSessions({} as useSessionsProps);
+  const { sessions, isLoading } = useSessions();
   const { t } = useTranslation();
   useNavTimingStage("sessions", "page", "content", !isLoading);
   useNavTimingStage("sessions", "page", "full", !isLoading);
@@ -434,10 +444,7 @@ const SessionCard = memo(function SessionCard({ session }: SessionCardProps) {
   );
 
   return (
-    <View
-      className='flex flex-col mb-4'
-      style={{ borderBottomWidth: 1, borderBottomColor: NeonBoard.line }}
-    >
+    <View className='flex flex-col mb-4' style={SESSION_CARD_STYLE}>
       <View className='flex flex-row py-3'>
         <View className='w-20 pr-4'>
           <Poster id={session.NowPlayingItem?.Id} url={posterUrl} />
@@ -725,54 +732,90 @@ const TranscodingView = memo(function TranscodingView({
   );
 
   const videoStreamTitle = videoStream?.DisplayTitle?.split(" ")[0];
+  const isVideoTranscoding = Boolean(
+    isTranscoding && !session.TranscodingInfo?.IsVideoDirect,
+  );
+
+  const videoProperties = useMemo<StreamProps>(
+    () => ({
+      resolution: videoStreamTitle,
+      bitrate: videoStream?.BitRate,
+      codec: videoStream?.Codec,
+    }),
+    [videoStreamTitle, videoStream?.BitRate, videoStream?.Codec],
+  );
+
+  const videoTranscodeProperties = useMemo<StreamProps>(
+    () => ({
+      hwType: session.TranscodingInfo?.HardwareAccelerationType,
+      bitrate: session.TranscodingInfo?.Bitrate,
+      codec: session.TranscodingInfo?.VideoCodec,
+    }),
+    [
+      session.TranscodingInfo?.HardwareAccelerationType,
+      session.TranscodingInfo?.Bitrate,
+      session.TranscodingInfo?.VideoCodec,
+    ],
+  );
+
+  const audioProperties = useMemo<StreamProps>(
+    () => ({
+      language: audioStream?.Language,
+      bitrate: audioStream?.BitRate,
+      codec: audioStream?.Codec,
+      audioChannels: audioStream?.ChannelLayout,
+    }),
+    [
+      audioStream?.Language,
+      audioStream?.BitRate,
+      audioStream?.Codec,
+      audioStream?.ChannelLayout,
+    ],
+  );
+
+  const audioTranscodeProperties = useMemo<StreamProps>(
+    () => ({
+      codec: session.TranscodingInfo?.AudioCodec,
+      audioChannels: session.TranscodingInfo?.AudioChannels?.toString(),
+    }),
+    [
+      session.TranscodingInfo?.AudioCodec,
+      session.TranscodingInfo?.AudioChannels,
+    ],
+  );
+
+  const subtitleProperties = useMemo<StreamProps>(
+    () => ({
+      language: subtitleStream?.Language,
+      codec: subtitleStream?.Codec,
+    }),
+    [subtitleStream?.Language, subtitleStream?.Codec],
+  );
 
   return (
     <View
       className='flex flex-col pb-3 pt-2'
-      style={{ borderTopWidth: 1, borderTopColor: NeonBoard.line }}
+      style={TRANSCODING_CONTAINER_STYLE}
     >
       <TranscodingStreamView
         title={t("common.video")}
-        properties={{
-          resolution: videoStreamTitle,
-          bitrate: videoStream?.BitRate,
-          codec: videoStream?.Codec,
-        }}
-        transcodeProperties={{
-          hwType: session.TranscodingInfo?.HardwareAccelerationType,
-          bitrate: session.TranscodingInfo?.Bitrate,
-          codec: session.TranscodingInfo?.VideoCodec,
-        }}
-        isTranscoding={
-          !!(isTranscoding && !session.TranscodingInfo?.IsVideoDirect)
-        }
+        properties={videoProperties}
+        transcodeProperties={videoTranscodeProperties}
+        isTranscoding={isVideoTranscoding}
       />
 
       <TranscodingStreamView
         title={t("common.audio")}
-        properties={{
-          language: audioStream?.Language,
-          bitrate: audioStream?.BitRate,
-          codec: audioStream?.Codec,
-          audioChannels: audioStream?.ChannelLayout,
-        }}
-        transcodeProperties={{
-          codec: session.TranscodingInfo?.AudioCodec,
-          audioChannels: session.TranscodingInfo?.AudioChannels?.toString(),
-        }}
-        isTranscoding={
-          !!(isTranscoding && !session.TranscodingInfo?.IsVideoDirect)
-        }
+        properties={audioProperties}
+        transcodeProperties={audioTranscodeProperties}
+        isTranscoding={isVideoTranscoding}
       />
 
       {subtitleStream && (
         <TranscodingStreamView
           title={t("common.subtitle")}
           isTranscoding={false}
-          properties={{
-            language: subtitleStream?.Language,
-            codec: subtitleStream?.Codec,
-          }}
+          properties={subtitleProperties}
           transcodeValue={null}
         />
       )}

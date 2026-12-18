@@ -1,18 +1,18 @@
 import type { Api } from "@jellyfin/sdk";
-import type {
-  BaseItemDto,
+import {
+  type BaseItemDto,
   BaseItemKind,
-  BaseItemPerson,
-  ImageType,
+  type BaseItemPerson,
+  type ImageType,
 } from "@jellyfin/sdk/lib/generated-client/models";
-import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getItemsApi, getSearchApi } from "@jellyfin/sdk/lib/utils/api";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useLocalSearchParams, useSegments } from "expo-router";
 import { useAtomValue } from "jotai";
 import orderBy from "lodash/orderBy";
 import uniqBy from "lodash/uniqBy";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Dimensions,
@@ -47,7 +47,9 @@ import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
 import { useJellyseerr } from "@/hooks/useJellyseerr";
 import { useSearchQuery } from "@/hooks/useSearchQuery";
+import { useSearchResultPrefetch } from "@/hooks/useSearchResultPrefetch";
 import {
+  prefetchTitleIndexIfStale,
   useBatchedIndexedTitles,
   useIndexedTitles,
   useTitleIndex,
@@ -63,6 +65,10 @@ import { BACKDROP_QUALITY, imageWidthFor } from "@/utils/imageSizes";
 import { isCancellation } from "@/utils/isCancellation";
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
+import {
+  partitionMediaHints,
+  searchHintToBaseItemDto,
+} from "@/utils/jellyfin/searchHints";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type {
   MovieResult,
@@ -170,6 +176,8 @@ async function runCategorySearch({
           recursive: true,
           userId,
           enableTotalRecordCount: false,
+          enableUserData:
+            types.length === 1 && types[0] === "Person" ? false : undefined,
           imageTypeLimit: 1,
           enableImageTypes: imageTypesForSearch(types),
         },
@@ -278,50 +286,91 @@ export default function SearchPage() {
   return <MobileSearchPage />;
 }
 
-function MobileSearchPage() {
-  const params = useLocalSearchParams();
-  const insets = useSafeAreaInsets();
+function SearchTabTimingProbe() {
+  useFocusNavTimingStage("search", "tab", "content", true);
+  useFocusNavTimingStage("search", "tab", "full", true);
+  return null;
+}
+
+/**
+ * Hydrates the title index off-render and refreshes it in the background when
+ * missing or >6h stale without mounting a `useQuery` observer on empty Search.
+ */
+function TitleIndexHydrator({ enabled }: { enabled: boolean }) {
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (!enabled || !api || !user?.Id) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void prefetchTitleIndexIfStale(
+        queryClient,
+        api,
+        user,
+        controller.signal,
+      ).catch(() => undefined);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [enabled, api, user, queryClient]);
+
+  return null;
+}
+
+const ExampleSearchChips = memo(function ExampleSearchChips({
+  accent,
+  onSelect,
+}: {
+  accent: string;
+  onSelect: (example: string) => void;
+}) {
+  return (
+    <View style={EXAMPLES_STYLE}>
+      {exampleSearches.map((example) => (
+        <Chip
+          key={example}
+          label={example}
+          accent={accent}
+          onPress={() => onSelect(example)}
+        />
+      ))}
+    </View>
+  );
+});
+
+interface ActiveSearchResultsProps {
+  debouncedSearch: string;
+  search: string;
+  searchEngine: "Jellyfin" | "Marlin" | "Streamystats";
+  kid: boolean;
+  accent: string;
+  onStatusChange: (query: string, loading: boolean, count: number) => void;
+}
+
+function ActiveSearchResults({
+  debouncedSearch,
+  search,
+  searchEngine,
+  kid,
+  accent,
+  onStatusChange,
+}: ActiveSearchResultsProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const isOffline = useOfflineMode();
-
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
-  const kid = isPhoneKid(user);
-
   const { t } = useTranslation();
 
-  const { q } = params as { q?: string };
-
-  const [search, setSearch] = useState<string>("");
-
-  const {
-    query: debouncedSearch,
-    submit: submitSearch,
-    submitImmediate,
-  } = useSearchQuery(search, {
-    delay: 175,
-    // A one-letter route search is an explicit request, like Search.
-    minimumLength: q?.trim().length === 1 && search.trim() === q.trim() ? 1 : 2,
-  });
-
-  const accent = sectionAccent("search");
-  useSetPageAccent(accent);
-  useFocusNavTimingStage("search", "tab", "content", true);
-  useFocusNavTimingStage("search", "tab", "full", true);
-
-  const configuredSearchEngine = useSetting("searchEngine");
   const streamyStatsServerUrl = useSetting("streamyStatsServerUrl");
   const marlinServerUrl = useSetting("marlinServerUrl");
 
-  const searchEngine = kid ? "Jellyfin" : configuredSearchEngine || "Jellyfin";
-
-  useEffect(() => {
-    if (q && q.length > 0) {
-      setSearch(q);
-      submitImmediate(q);
-    }
-  }, [q, submitImmediate]);
+  const useJellyfinHints = searchEngine === "Jellyfin";
+  const legacySearchEnabled = !useJellyfinHints;
 
   const searchFn = useCallback(
     ({
@@ -346,40 +395,87 @@ function MobileSearchPage() {
     [api, user?.Id, searchEngine, streamyStatsServerUrl, marlinServerUrl],
   );
 
-  // The phone search strip (`SearchField`) under the page head.
-  const searchFieldRef = useRef<TextInput>(null);
-
-  const onChangeSearch = useCallback(
-    (text: string) => {
-      if (q && text !== q) router.setParams({ q: "" });
-      setSearch(text);
-    },
-    [q, router],
-  );
-
-  const onSubmitEditing = useCallback(() => {
-    const trimmed = search.trim();
-    if (trimmed) markNavStart("search-query", trimmed);
-    submitSearch();
-  }, [search, submitSearch]);
-
-  useEffect(() => {
-    const unsubscribe = eventBus.on("searchTabPressed", () => {
-      if (!searchFieldRef.current) {
-        return;
+  // Fast 2-query `/Search/Hints` path for Jellyfin (media + people), replacing
+  // 5 separate `/Items?searchTerm=` calls while preserving index merging below.
+  const {
+    data: mediaHints,
+    isFetching: hintsMediaFetching,
+    isError: hintsMediaError,
+    refetch: refetchMediaHints,
+  } = useQuery({
+    queryKey: ["search", "hints", "media", user?.Id, debouncedSearch],
+    queryFn: async ({ signal }) => {
+      if (!api) return partitionMediaHints([]);
+      try {
+        const response = await getSearchApi(api).getSearchHints(
+          {
+            searchTerm: debouncedSearch,
+            userId: user?.Id,
+            limit: 40,
+            includeItemTypes: [
+              BaseItemKind.Movie,
+              BaseItemKind.Series,
+              BaseItemKind.Episode,
+              BaseItemKind.BoxSet,
+            ],
+            includeMedia: true,
+            includePeople: false,
+            includeGenres: false,
+            includeStudios: false,
+            includeArtists: false,
+          },
+          { signal },
+        );
+        return partitionMediaHints(response.data.SearchHints ?? [], 10);
+      } catch (error) {
+        if (isCancellation(error)) return partitionMediaHints([]);
+        throw error;
       }
-      searchFieldRef.current?.focus();
-    });
-
-    return () => {
-      unsubscribe();
-    };
-  }, []);
-
-  const librarySearchEnabled = debouncedSearch.length > 0;
+    },
+    staleTime: Freshness.default,
+    retry: false,
+    enabled: useJellyfinHints && Boolean(api),
+  });
 
   const {
-    data: serverMovies,
+    data: peopleHints,
+    isFetching: hintsPeopleFetching,
+    isError: hintsPeopleError,
+    refetch: refetchPeopleHints,
+  } = useQuery({
+    queryKey: ["search", "hints", "people", user?.Id, debouncedSearch],
+    queryFn: async ({ signal }) => {
+      if (!api) return [];
+      try {
+        const response = await getSearchApi(api).getSearchHints(
+          {
+            searchTerm: debouncedSearch,
+            userId: user?.Id,
+            limit: 10,
+            includeMedia: false,
+            includePeople: true,
+            includeGenres: false,
+            includeStudios: false,
+            includeArtists: false,
+          },
+          { signal },
+        );
+        return (response.data.SearchHints ?? [])
+          .filter((hint) => hint.Type === BaseItemKind.Person)
+          .map(searchHintToBaseItemDto);
+      } catch (error) {
+        if (isCancellation(error)) return [];
+        throw error;
+      }
+    },
+    staleTime: Freshness.default,
+    retry: false,
+    enabled: useJellyfinHints && !kid && Boolean(api),
+  });
+
+  // Legacy per-category queries (Streamystats & Marlin search engines only).
+  const {
+    data: legacyMovies,
     isFetching: l1,
     isError: e1,
     refetch: r1,
@@ -392,11 +488,11 @@ function MobileSearchPage() {
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: librarySearchEnabled,
+    enabled: legacySearchEnabled,
   });
 
   const {
-    data: serverSeries,
+    data: legacySeries,
     isFetching: l2,
     isError: e2,
     refetch: r2,
@@ -409,11 +505,11 @@ function MobileSearchPage() {
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: librarySearchEnabled,
+    enabled: legacySearchEnabled,
   });
 
   const {
-    data: episodes,
+    data: legacyEpisodes,
     isFetching: l3,
     isError: e3,
     refetch: r3,
@@ -426,11 +522,11 @@ function MobileSearchPage() {
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: librarySearchEnabled,
+    enabled: legacySearchEnabled,
   });
 
   const {
-    data: serverCollections,
+    data: legacyCollections,
     isFetching: l7,
     isError: e7,
     refetch: r7,
@@ -449,26 +545,48 @@ function MobileSearchPage() {
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: librarySearchEnabled,
+    enabled: legacySearchEnabled,
+  });
+
+  const {
+    data: legacyActors,
+    isFetching: l8,
+    isError: e8,
+    refetch: r8,
+  } = useQuery({
+    queryKey: ["search", "actors", user?.Id, searchEngine, debouncedSearch],
+    queryFn: ({ signal }) =>
+      searchFn({
+        query: debouncedSearch,
+        types: ["Person"],
+        signal,
+      }),
+    staleTime: Freshness.default,
+    enabled: legacySearchEnabled && !kid,
   });
 
   // Fuzzy title search, as on WeaselPlex TV (owner, 2026-10-16): the
   // member's own index of titles finds M*A*S*H for "MASH" and MobLand for
   // "mob land", which the server's search misses. One batched request fetches
-  // Movie, Series, and BoxSet index matches together.
-  const titleIndex = useTitleIndex(searchEngine === "Jellyfin");
+  // Movie, Series, and BoxSet index matches together with full BaseItemDtos.
+  const titleIndex = useTitleIndex(useJellyfinHints);
   const titleMatches = useMemo(
     () =>
-      titleIndex && librarySearchEnabled && searchEngine === "Jellyfin"
+      titleIndex && useJellyfinHints
         ? matchTitles(titleIndex.titles, debouncedSearch)
         : undefined,
-    [titleIndex, librarySearchEnabled, searchEngine, debouncedSearch],
+    [titleIndex, useJellyfinHints, debouncedSearch],
   );
   const { data: batchedIndexed, isFetching: indexedFetching } =
-    useBatchedIndexedTitles(
-      titleMatches,
-      librarySearchEnabled && searchEngine === "Jellyfin",
-    );
+    useBatchedIndexedTitles(titleMatches, useJellyfinHints);
+
+  const serverMovies = useJellyfinHints ? mediaHints?.Movie : legacyMovies;
+  const serverSeries = useJellyfinHints ? mediaHints?.Series : legacySeries;
+  const serverCollections = useJellyfinHints
+    ? mediaHints?.BoxSet
+    : legacyCollections;
+  const episodes = useJellyfinHints ? mediaHints?.Episode : legacyEpisodes;
+  const actors = useJellyfinHints ? peopleHints : legacyActors;
 
   const movies = useMemo(
     () => mergeSearchResults(batchedIndexed?.Movie, serverMovies),
@@ -483,23 +601,6 @@ function MobileSearchPage() {
     [batchedIndexed?.BoxSet, serverCollections],
   );
 
-  const {
-    data: actors,
-    isFetching: l8,
-    isError: e8,
-    refetch: r8,
-  } = useQuery({
-    queryKey: ["search", "actors", user?.Id, searchEngine, debouncedSearch],
-    queryFn: ({ signal }) =>
-      searchFn({
-        query: debouncedSearch,
-        types: ["Person"],
-        signal,
-      }),
-    staleTime: Freshness.default,
-    enabled: librarySearchEnabled && !kid,
-  });
-
   const noResults = useMemo(() => {
     return !(
       movies?.length ||
@@ -510,7 +611,9 @@ function MobileSearchPage() {
     );
   }, [episodes, movies, series, collections, actors]);
 
-  const loading = l1 || l2 || l3 || l7 || l8 || indexedFetching;
+  const loading = useJellyfinHints
+    ? hintsMediaFetching || hintsPeopleFetching || indexedFetching
+    : l1 || l2 || l3 || l7 || l8;
 
   /**
    * Retry handlers for whichever categories failed. Categories resolve
@@ -518,23 +621,56 @@ function MobileSearchPage() {
    * nothing else.
    */
   const failedRetries = useMemo(() => {
-    return (
-      [
-        [e1, r1],
-        [e2, r2],
-        [e3, r3],
-        [e7, r7],
-        [e8, r8],
-      ] as const
-    )
-      .filter(([isError]) => isError)
-      .map(([, retry]) => retry);
-  }, [e1, r1, e2, r2, e3, r3, e7, r7, e8, r8]);
+    const entries = useJellyfinHints
+      ? ([
+          [hintsMediaError, refetchMediaHints],
+          [hintsPeopleError, refetchPeopleHints],
+        ] as const)
+      : ([
+          [e1, r1],
+          [e2, r2],
+          [e3, r3],
+          [e7, r7],
+          [e8, r8],
+        ] as const);
+    return entries.filter(([isError]) => isError).map(([, retry]) => retry);
+  }, [
+    useJellyfinHints,
+    hintsMediaError,
+    refetchMediaHints,
+    hintsPeopleError,
+    refetchPeopleHints,
+    e1,
+    r1,
+    e2,
+    r2,
+    e3,
+    r3,
+    e7,
+    r7,
+    e8,
+    r8,
+  ]);
 
-  /**
-   * Only cover the window where there is genuinely nothing to show yet.
-   */
   const showInitialSkeleton = loading && noResults;
+
+  const handleActorPressIn = useCallback(
+    (item: BaseItemDto) => {
+      if (
+        isOffline ||
+        kid ||
+        user?.Policy?.MaxParentalRating != null ||
+        !onlineManager.isOnline()
+      ) {
+        return;
+      }
+      void prefetchItemRoute(queryClient, api, user, item, {
+        isOffline: false,
+        isTV: false,
+      });
+    },
+    [api, isOffline, kid, queryClient, user],
+  );
 
   const handleActorPress = useCallback(
     (item: BaseItemDto) => {
@@ -543,7 +679,7 @@ function MobileSearchPage() {
       markNavStart("person", personId);
       const card = isOffline ? undefined : holdTappedPerson(item);
       if (!isOffline) {
-        prefetchItemRoute(queryClient, api, user, item, {
+        void prefetchItemRoute(queryClient, api, user, item, {
           isOffline,
           isTV: false,
         });
@@ -608,10 +744,11 @@ function MobileSearchPage() {
     (item: BaseItemDto) => (
       <PersonAvatar
         person={item as BaseItemPerson}
+        onPressIn={() => handleActorPressIn(item)}
         onPress={() => handleActorPress(item)}
       />
     ),
-    [handleActorPress],
+    [handleActorPress, handleActorPressIn],
   );
 
   const resultCount =
@@ -636,7 +773,180 @@ function MobileSearchPage() {
     searchQueryMatches && !loading,
   );
 
-  const showCount = debouncedSearch.length > 0 && !loading;
+  useSearchResultPrefetch({
+    searchQueryMatches,
+    loading,
+    movies,
+    series,
+    episodes,
+    actors,
+  });
+
+  useEffect(() => {
+    onStatusChange(debouncedSearch, loading, resultCount);
+  }, [debouncedSearch, loading, resultCount, onStatusChange]);
+
+  return (
+    <>
+      <View style={SKELETON_WRAPPER_STYLE}>
+        <LoadingSkeleton isLoading={showInitialSkeleton} />
+      </View>
+
+      <View>
+        <SearchItemWrapper
+          header={t("search.movies")}
+          accent={NeonBoard.movie}
+          items={movies}
+          renderItem={renderMovieResult}
+        />
+        <SearchItemWrapper
+          items={series}
+          header={t("search.series")}
+          accent={NeonBoard.show}
+          renderItem={renderSeriesResult}
+        />
+        <SearchItemWrapper
+          items={episodes}
+          header={t("search.episodes")}
+          accent={NeonBoard.show}
+          renderItem={renderEpisodeResult}
+        />
+        <SearchItemWrapper
+          items={collections}
+          header={t("search.collections")}
+          accent={accent}
+          renderItem={renderCollectionResult}
+        />
+        <SearchItemWrapper
+          items={actors}
+          header={t("search.actors")}
+          accent={accent}
+          renderItem={renderActorResult}
+        />
+      </View>
+
+      {failedRetries.length > 0 && (
+        <View style={RETRY_STYLE}>
+          <Text variant='meta' muted>
+            {t("search.some_categories_failed")}
+          </Text>
+          <Button
+            variant='border'
+            onPress={() => {
+              for (const retry of failedRetries) retry();
+            }}
+          >
+            {t("home.retry")}
+          </Button>
+        </View>
+      )}
+
+      {!loading && noResults && failedRetries.length === 0 ? (
+        <SearchEmpty query={debouncedSearch} />
+      ) : null}
+    </>
+  );
+}
+
+function MobileSearchPage() {
+  const params = useLocalSearchParams();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+
+  const user = useAtomValue(userAtom);
+  const kid = isPhoneKid(user);
+
+  const { t } = useTranslation();
+
+  const { q } = params as { q?: string };
+
+  const [search, setSearch] = useState<string>("");
+
+  const {
+    query: debouncedSearch,
+    submit: submitSearch,
+    submitImmediate,
+  } = useSearchQuery(search, {
+    delay: 250,
+    // A one-letter route search is an explicit request, like Search.
+    minimumLength: q?.trim().length === 1 && search.trim() === q.trim() ? 1 : 2,
+  });
+
+  const accent = sectionAccent("search");
+  useSetPageAccent(accent);
+
+  const configuredSearchEngine = useSetting("searchEngine");
+  const searchEngine = kid ? "Jellyfin" : configuredSearchEngine || "Jellyfin";
+
+  useEffect(() => {
+    if (q && q.length > 0) {
+      setSearch(q);
+      submitImmediate(q);
+    }
+  }, [q, submitImmediate]);
+
+  // The phone search strip (`SearchField`) under the page head.
+  const searchFieldRef = useRef<TextInput>(null);
+
+  const onChangeSearch = useCallback(
+    (text: string) => {
+      if (q && text !== q) router.setParams({ q: "" });
+      setSearch(text);
+    },
+    [q, router],
+  );
+
+  const onSubmitEditing = useCallback(() => {
+    const trimmed = search.trim();
+    if (trimmed) markNavStart("search-query", trimmed);
+    submitSearch();
+  }, [search, submitSearch]);
+
+  const handleSelectExample = useCallback(
+    (example: string) => {
+      markNavStart("search-query", example);
+      setSearch(example);
+      submitImmediate(example);
+    },
+    [submitImmediate],
+  );
+
+  useEffect(() => {
+    const unsubscribe = eventBus.on("searchTabPressed", () => {
+      if (!searchFieldRef.current) {
+        return;
+      }
+      searchFieldRef.current?.focus();
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  const [searchStatus, setSearchStatus] = useState<{
+    query: string;
+    loading: boolean;
+    count: number;
+  }>({ query: "", loading: false, count: 0 });
+
+  const handleStatusChange = useCallback(
+    (query: string, loading: boolean, count: number) => {
+      setSearchStatus((prev) =>
+        prev.query === query && prev.loading === loading && prev.count === count
+          ? prev
+          : { query, loading, count },
+      );
+    },
+    [],
+  );
+
+  const isSearching = debouncedSearch.length > 0;
+  const activeStatus =
+    isSearching && searchStatus.query === debouncedSearch ? searchStatus : null;
+  const showLoadingLine = isSearching && (activeStatus?.loading ?? false);
+  const showCount =
+    isSearching && activeStatus !== null && !activeStatus.loading;
 
   const contentContainerStyle = useMemo(
     () => ({
@@ -649,7 +959,9 @@ function MobileSearchPage() {
 
   return (
     <View style={STAGE_STYLE}>
-      <LoadingLine accent={accent} active={loading} />
+      <SearchTabTimingProbe />
+      <TitleIndexHydrator enabled={searchEngine === "Jellyfin" && !kid} />
+      {showLoadingLine && <LoadingLine accent={accent} active />}
       <ScrollView
         keyboardDismissMode='on-drag'
         keyboardShouldPersistTaps='handled'
@@ -663,7 +975,7 @@ function MobileSearchPage() {
           accent={accent}
           trailing={
             showCount
-              ? t("search.n_results", { count: resultCount })
+              ? t("search.n_results", { count: activeStatus.count })
               : undefined
           }
         />
@@ -676,78 +988,17 @@ function MobileSearchPage() {
           accent={accent}
         />
 
-        <View style={SKELETON_WRAPPER_STYLE}>
-          <LoadingSkeleton isLoading={showInitialSkeleton} />
-        </View>
-
-        <View>
-          <SearchItemWrapper
-            header={t("search.movies")}
-            accent={NeonBoard.movie}
-            items={movies}
-            renderItem={renderMovieResult}
-          />
-          <SearchItemWrapper
-            items={series}
-            header={t("search.series")}
-            accent={NeonBoard.show}
-            renderItem={renderSeriesResult}
-          />
-          <SearchItemWrapper
-            items={episodes}
-            header={t("search.episodes")}
-            accent={NeonBoard.show}
-            renderItem={renderEpisodeResult}
-          />
-          <SearchItemWrapper
-            items={collections}
-            header={t("search.collections")}
+        {isSearching ? (
+          <ActiveSearchResults
+            debouncedSearch={debouncedSearch}
+            search={search}
+            searchEngine={searchEngine}
+            kid={kid}
             accent={accent}
-            renderItem={renderCollectionResult}
+            onStatusChange={handleStatusChange}
           />
-          <SearchItemWrapper
-            items={actors}
-            header={t("search.actors")}
-            accent={accent}
-            renderItem={renderActorResult}
-          />
-        </View>
-
-        {debouncedSearch.length > 0 && failedRetries.length > 0 && (
-          <View style={RETRY_STYLE}>
-            <Text variant='meta' muted>
-              {t("search.some_categories_failed")}
-            </Text>
-            <Button
-              variant='border'
-              onPress={() => {
-                for (const retry of failedRetries) retry();
-              }}
-            >
-              {t("home.retry")}
-            </Button>
-          </View>
-        )}
-
-        {!loading &&
-        noResults &&
-        failedRetries.length === 0 &&
-        debouncedSearch.length > 0 ? (
-          <SearchEmpty query={debouncedSearch} />
-        ) : debouncedSearch.length === 0 && !kid ? (
-          <View style={EXAMPLES_STYLE}>
-            {exampleSearches.map((e) => (
-              <Chip
-                key={e}
-                label={e}
-                onPress={() => {
-                  markNavStart("search-query", e);
-                  setSearch(e);
-                  submitImmediate(e);
-                }}
-              />
-            ))}
-          </View>
+        ) : !kid ? (
+          <ExampleSearchChips accent={accent} onSelect={handleSelectExample} />
         ) : null}
       </ScrollView>
     </View>

@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PageHead } from "@/components/common/PageHead";
+import { Image } from "@/components/common/ServerImage";
 import {
   ActivityQueue,
   useActivityRows,
@@ -34,12 +35,17 @@ import { SearchField } from "@/components/search/SearchField";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
+import { hasAnyCustomHeadersAtom } from "@/hooks/useHeadersForUrl";
 import {
   jellyseerrApiAtom,
   jellyseerrUserAtom,
   SEERR_IMAGE_SIZES,
 } from "@/hooks/useJellyseerr";
-import { useRequestQueue, wakeRequestSync } from "@/hooks/useRequestStatus";
+import {
+  useRequestQueue,
+  wakeRequestSync,
+  wakeRequestSyncIfStale,
+} from "@/hooks/useRequestStatus";
 import { useSearchQuery } from "@/hooks/useSearchQuery";
 import {
   currentProgressTransport,
@@ -54,10 +60,18 @@ import {
   requestQueueAtom,
   requestQueueVisibleAtom,
 } from "@/utils/atoms/requestStatus";
+import {
+  getHeadersForUrl,
+  optionsWithOptionalHeaders,
+} from "@/utils/customHeaders";
 import { eventBus } from "@/utils/eventBus";
 import type { MovieDetails } from "@/utils/jellyseerr/server/models/Movie";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
 import { markNavStart, useFocusNavTimingStage } from "@/utils/navTiming";
+import {
+  jellyseerrDetailQueryKey,
+  prefetchJellyseerrDetail,
+} from "@/utils/query/jellyseerrDetail";
 import type { ActivityRowView } from "@/utils/requestStatus/activityRow";
 import { canCancel, cancelPath } from "@/utils/requestStatus/cancel";
 import {
@@ -74,7 +88,6 @@ import {
 } from "@/utils/tappedSeerrCard";
 
 const ACCENT = sectionAccent("requests");
-const FOCUS_SYNC_THROTTLE_MS = 15_000;
 const progressProofAtom = selectAtom(requestProgressAtom, (p) => p.proof);
 
 /**
@@ -211,13 +224,7 @@ export function RequestsTabPage() {
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
-      const lastSettled = store.get(requestQueueAtom).lastSyncSettledAt;
-      if (
-        lastSettled === null ||
-        Date.now() - lastSettled > FOCUS_SYNC_THROTTLE_MS
-      ) {
-        wakeRequestSync();
-      }
+      wakeRequestSyncIfStale();
       return () => setFocused(false);
     }, []),
   );
@@ -380,14 +387,15 @@ export function RequestsTabPage() {
               SEERR_IMAGE_SIZES.poster.width,
             )
           : undefined;
+        const detailMediaType =
+          request.type === "movie" || request.type === "tv"
+            ? request.type
+            : undefined;
         const cachedDetails =
-          tmdbId != null
-            ? queryClient.getQueryData<MovieDetails | TvDetails>([
-                "jellyseerr",
-                "detail",
-                request.type,
-                Number(tmdbId),
-              ])
+          tmdbId != null && detailMediaType
+            ? queryClient.getQueryData<MovieDetails | TvDetails>(
+                jellyseerrDetailQueryKey(detailMediaType, Number(tmdbId)),
+              )
             : undefined;
         const card =
           !Platform.isTV && tmdbId != null && onlineManager.isOnline()
@@ -417,6 +425,15 @@ export function RequestsTabPage() {
         if (tmdbId != null) {
           markNavStart("jellyseerr", `${request.type}:${tmdbId}`);
         }
+        if (tmdbId != null && detailMediaType) {
+          void prefetchJellyseerrDetail(
+            queryClient,
+            client,
+            detailMediaType,
+            Number(tmdbId),
+            { includeRatings: true, isTV: Platform.isTV },
+          );
+        }
         router.push({
           pathname: "/(auth)/(tabs)/(requests)/jellyseerr/page",
           params: {
@@ -429,6 +446,29 @@ export function RequestsTabPage() {
             canRequest: "false",
           },
         });
+        if (
+          cachedDetails?.backdropPath &&
+          !Platform.isTV &&
+          onlineManager.isOnline()
+        ) {
+          const backdropUri = client.imageProxy(
+            cachedDetails.backdropPath,
+            SEERR_IMAGE_SIZES.backdrop.filter,
+            SEERR_IMAGE_SIZES.backdrop.width,
+          );
+          const headers = store.get(hasAnyCustomHeadersAtom)
+            ? getHeadersForUrl(backdropUri, {
+                jellyseerrBaseUrl: client.axios.defaults.baseURL,
+              })
+            : undefined;
+          void Image.prefetch(
+            backdropUri,
+            optionsWithOptionalHeaders(
+              { cachePolicy: "memory-disk" as const },
+              headers,
+            ),
+          ).catch(() => undefined);
+        }
         return;
       }
       try {
@@ -518,8 +558,7 @@ export function RequestsTabPage() {
   const requestsFull =
     (queue.phase === "ready" &&
       queue.verified &&
-      !queue.loading &&
-      (rows.length > 0 || queue.lastUpdated !== null)) ||
+      queue.lastSyncSettledAt !== null) ||
     queue.phase === "unavailable" ||
     queue.phase === "connect" ||
     queue.phase === "sign_in_again";

@@ -9,13 +9,17 @@ import {
   getSystemApi,
   getUserApi,
 } from "@jellyfin/sdk/lib/utils/api";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue, useStore } from "jotai";
 import { useCallback, useEffect, useRef } from "react";
 import { Platform } from "react-native";
-import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { type Settings, useSettings } from "@/utils/atoms/settings";
+import {
+  effectiveSettingsAtom,
+  pluginSettingsAtom,
+  type Settings,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import {
   ORIGINAL_LANGUAGE,
   supportsOriginalAudioLanguage,
@@ -24,6 +28,7 @@ import {
   buildUserConfigurationPayload,
   subtitleModeFromProfile,
 } from "@/utils/jellyfin/userConfiguration";
+import { invalidateQueriesWhenOnline } from "@/utils/query/networkAwareInvalidate";
 import { phoneSignal } from "@/utils/query/phoneSignal";
 
 /**
@@ -78,10 +83,12 @@ export interface MediaPreferences {
  * from a preference the phone had already set on the server.
  */
 export function useMediaPreferences(): MediaPreferences {
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const settings = useAtomValue(effectiveSettingsAtom);
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
+  const updateSettings = useUpdateSettings();
   const api = useAtomValue(apiAtom);
   const store = useStore();
-  const queryClient = useNetworkAwareQueryClient();
+  const queryClient = useQueryClient();
 
   const { data: user } = useQuery<UserDto | undefined>({
     queryKey: ["authUser"],
@@ -174,11 +181,13 @@ export function useMediaPreferences(): MediaPreferences {
           userConfiguration: merged,
         });
         serverConfigRef.current = merged;
-        queryClient.invalidateQueries({ queryKey: ["authUser"] });
+        void invalidateQueriesWhenOnline(queryClient, {
+          queryKey: ["authUser"],
+        });
         if (invalidateItems) {
           // Audio/subtitle preferences feed the server-computed
           // DefaultAudio/SubtitleStreamIndex carried by each item's MediaSources.
-          queryClient.invalidateQueries({ queryKey: ["item"] });
+          void invalidateQueriesWhenOnline(queryClient, { queryKey: ["item"] });
         }
         return true;
       } catch {
@@ -297,6 +306,7 @@ export function useMediaPreferences(): MediaPreferences {
     if (seededForUserId.current !== user.Id) {
       seededForUserId.current = user.Id;
 
+      const currentSettings = store.get(effectiveSettingsAtom);
       // Only keys the server actually sent. Spreading an absent field in as
       // `undefined` would blank a perfectly good local value — and a toggle
       // whose value is `undefined` renders off and refuses to stay on.
@@ -307,17 +317,29 @@ export function useMediaPreferences(): MediaPreferences {
       // Only a chosen subtitle language is taken. Mode is resolved separately
       // so phones with an untouched profile adopt the new None default.
       if (config?.SubtitleLanguagePreference) {
-        seed.defaultSubtitleLanguage = findCulture(
+        const nextSubtitleLanguage = findCulture(
           config.SubtitleLanguagePreference,
         );
+        if (
+          nextSubtitleLanguage?.ThreeLetterISOLanguageName !==
+          currentSettings?.defaultSubtitleLanguage?.ThreeLetterISOLanguageName
+        ) {
+          seed.defaultSubtitleLanguage = nextSubtitleLanguage;
+        }
       }
       if (userAudioPreference !== undefined) {
         // The original-language sentinel is not an ISO code and so is absent
         // from the cultures list — it has to be carried through as-is.
-        seed.defaultAudioLanguage =
+        const nextAudioLanguage =
           userAudioPreference === ORIGINAL_LANGUAGE && supportsOriginalLanguage
             ? ({ ThreeLetterISOLanguageName: ORIGINAL_LANGUAGE } as CultureDto)
             : findCulture(userAudioPreference);
+        if (
+          nextAudioLanguage?.ThreeLetterISOLanguageName !==
+          currentSettings?.defaultAudioLanguage?.ThreeLetterISOLanguageName
+        ) {
+          seed.defaultAudioLanguage = nextAudioLanguage;
+        }
       }
       const subtitleMode = subtitleModeFromProfile(
         config?.SubtitleMode,
@@ -363,14 +385,14 @@ export function useMediaPreferences(): MediaPreferences {
         if (!ok) correctedForUserId.current = null;
       });
     }
-    // updateSettings is intentionally omitted: it is recreated on every settings
-    // write, and depending on it would re-run this effect on our own writes.
   }, [
     user,
     isReady,
     cultures,
+    store,
     supportsOriginalLanguage,
     playDefaultAudioTrackLocked,
+    updateSettings,
     updateUserConfiguration,
   ]);
 

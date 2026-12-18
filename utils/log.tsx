@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { atomWithStorage, createJSONStorage } from "jotai/utils";
 import type React from "react";
 import {
@@ -7,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { AppState } from "react-native";
@@ -15,7 +15,7 @@ import { storage } from "./mmkv";
 
 export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG";
 
-interface LogEntry {
+export interface LogEntry {
   timestamp: string;
   level: LogLevel;
   message: string;
@@ -29,33 +29,7 @@ const mmkvStorage = createJSONStorage(() => ({
 }));
 const logsAtom = atomWithStorage("logs", [], mmkvStorage);
 
-const LogContext = createContext<ReturnType<typeof useLogProvider> | null>(
-  null,
-);
-const _DownloadContext = createContext<ReturnType<
-  typeof useLogProvider
-> | null>(null);
-
-function useLogProvider() {
-  // LogProvider is mounted at the root but the only consumer is the diagnostics
-  // screen, so this used to read and JSON.parse the log store once a second for
-  // the entire life of the app. Poll only while something is actually reading.
-  const [subscriberCount, setSubscriberCount] = useState(0);
-
-  const subscribe = useCallback(() => {
-    setSubscriberCount((count) => count + 1);
-    return () => setSubscriberCount((count) => Math.max(0, count - 1));
-  }, []);
-
-  const { data: logs } = useQuery({
-    queryKey: ["logs"],
-    queryFn: async () => readFromLog(),
-    refetchInterval: 1000,
-    enabled: subscriberCount > 0,
-  });
-
-  return useMemo(() => ({ logs, subscribe }), [logs, subscribe]);
-}
+const LogContext = createContext<boolean>(false);
 
 const logStore = createBatchedLogStore<LogEntry>({
   read: () => storage.getString("logs"),
@@ -95,19 +69,39 @@ export const writeDebugLog = (message: string, data?: any) => {
 export const readFromLog = (): LogEntry[] => logStore.read();
 
 export function useLog() {
-  const context = useContext(LogContext);
-  if (context === null) {
+  const inProvider = useContext(LogContext);
+  if (!inProvider) {
     throw new Error("useLog must be used within a LogProvider");
   }
-  // `subscribe` is stable, so this registers once per consumer rather than
-  // re-running every time fresh logs arrive.
-  const { subscribe } = context;
-  useEffect(() => subscribe(), [subscribe]);
-  return context;
+
+  // Initialize synchronously from the in-memory ring so the logs screen has
+  // data on Frame 1 with zero root-provider state updates or query round-trip.
+  const [logs, setLogs] = useState<LogEntry[]>(() => readFromLog());
+  const versionRef = useRef<number>(logStore.version());
+
+  useEffect(() => {
+    const sync = () => {
+      const nextVersion = logStore.version();
+      if (nextVersion !== versionRef.current) {
+        versionRef.current = nextVersion;
+        setLogs(readFromLog());
+      }
+    };
+    sync();
+    const interval = setInterval(sync, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const clearLogs = useCallback(() => {
+    logStore.clear(true);
+    versionRef.current = logStore.version();
+    setLogs(readFromLog());
+  }, []);
+
+  return useMemo(() => ({ logs, clearLogs }), [logs, clearLogs]);
 }
 
 export function LogProvider({ children }: { children: React.ReactNode }) {
-  const provider = useLogProvider();
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") logStore.flush();
@@ -118,7 +112,7 @@ export function LogProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  return <LogContext.Provider value={provider}>{children}</LogContext.Provider>;
+  return <LogContext.Provider value={true}>{children}</LogContext.Provider>;
 }
 
 export default logsAtom;

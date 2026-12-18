@@ -259,30 +259,37 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
         : undefined,
     [details?.Id, details?.Type, details?.Name],
   );
-  const headerReady = !!itemWithSources;
+  const showRemoteSessionButton =
+    !!headerItem &&
+    headerItem.Type !== "Program" &&
+    !settings.hideRemoteSessionButton;
+  const showWatchlistButton =
+    !!headerItem &&
+    headerItem.Type !== "Program" &&
+    Boolean(settings.streamyStatsServerUrl) &&
+    !settings.hideWatchlistsTab;
+  const hasHeaderActions = showRemoteSessionButton || showWatchlistButton;
+  const headerReady = !!itemWithSources && hasHeaderActions;
   const headerActions = useMemo(
     () =>
-      headerItem && (
+      headerItem && hasHeaderActions ? (
         <HeaderButtonGroup>
-          {headerItem.Type !== "Program" &&
-            !settings.hideRemoteSessionButton && (
-              <PlayInRemoteSessionButton
-                item={headerItem}
-                selectedOptions={selectedOptions}
-                size='large'
-              />
-            )}
-          {headerItem.Type !== "Program" &&
-            settings.streamyStatsServerUrl &&
-            !settings.hideWatchlistsTab && <AddToWatchlist item={headerItem} />}
+          {showRemoteSessionButton && (
+            <PlayInRemoteSessionButton
+              item={headerItem}
+              selectedOptions={selectedOptions}
+              size='large'
+            />
+          )}
+          {showWatchlistButton && <AddToWatchlist item={headerItem} />}
         </HeaderButtonGroup>
-      ),
+      ) : null,
     [
       headerItem,
+      hasHeaderActions,
+      showRemoteSessionButton,
+      showWatchlistButton,
       selectedOptions,
-      settings.hideRemoteSessionButton,
-      settings.streamyStatsServerUrl,
-      settings.hideWatchlistsTab,
     ],
   );
   // Bare glyphs over the backdrop — iOS 26 wraps the group in its glass pill.

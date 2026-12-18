@@ -1,10 +1,21 @@
-import { onlineManager, useInfiniteQuery } from "@tanstack/react-query";
+import {
+  onlineManager,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useIsFocused } from "expo-router";
 import { useAtomValue } from "jotai";
 import orderBy from "lodash/orderBy";
 import type React from "react";
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, TouchableOpacity, View, type ViewProps } from "react-native";
+import {
+  InteractionManager,
+  Platform,
+  TouchableOpacity,
+  View,
+  type ViewProps,
+} from "react-native";
 import { Button } from "@/components/Button";
 import { LoadingLine } from "@/components/common/LoadingLine";
 import { Image } from "@/components/common/ServerImage";
@@ -27,6 +38,10 @@ import type {
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
 import { markNavTap } from "@/utils/navTiming";
+import {
+  pickJellyseerrWarmTargets,
+  prefetchJellyseerrDetail,
+} from "@/utils/query/jellyseerrDetail";
 import {
   requestSearchOptions,
   requestSearchResults,
@@ -166,6 +181,8 @@ export const JellyserrIndexPage: React.FC<Props> = ({
 }) => {
   const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
   const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
+  const isFocused = useIsFocused();
+  const queryClient = useQueryClient();
   const { t } = useTranslation();
 
   const {
@@ -254,6 +271,85 @@ export const JellyserrIndexPage: React.FC<Props> = ({
   const showMovies = mediaTypeFilter !== MediaType.TV;
   const showTv = mediaTypeFilter !== MediaType.MOVIE;
   const showPeople = mediaTypeFilter === undefined;
+
+  const warmTargets = useMemo(
+    () =>
+      pickJellyseerrWarmTargets(
+        showMovies ? jellyseerrMovieResults : [],
+        showTv ? jellyseerrTvResults : [],
+        4,
+      ),
+    [showMovies, jellyseerrMovieResults, showTv, jellyseerrTvResults],
+  );
+
+  // Bounded idle top-4 detail warmer for settled mobile search results.
+  // Gated strictly on adult confirmed `jellyseerrApi` (Plan 5.3 Rule 8).
+  useEffect(() => {
+    if (
+      Platform.isTV ||
+      !isFocused ||
+      !onlineManager.isOnline() ||
+      !jellyseerrApi ||
+      searchQuery.trim().length < 2 ||
+      l2 ||
+      f2 ||
+      isError ||
+      warmTargets.length === 0
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let interactionHandle: ReturnType<
+      typeof InteractionManager.runAfterInteractions
+    > | null = null;
+
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      interactionHandle = InteractionManager.runAfterInteractions(() => {
+        if (cancelled || !onlineManager.isOnline()) return;
+        let nextIndex = 0;
+        const worker = async () => {
+          while (!cancelled && nextIndex < warmTargets.length) {
+            const target = warmTargets[nextIndex++];
+            if (!target || !onlineManager.isOnline()) return;
+            // Never abort an already-in-flight prefetchQuery on blur/tap so
+            // tapping a result mid-warm adopts the in-flight promise seamlessly.
+            try {
+              await prefetchJellyseerrDetail(
+                queryClient,
+                jellyseerrApi,
+                target.mediaType,
+                target.id,
+                { isTV: false },
+              );
+            } catch {
+              // Best-effort idle detail warm.
+            }
+          }
+        };
+        const workerCount = Math.min(2, warmTargets.length);
+        for (let i = 0; i < workerCount; i++) {
+          void worker();
+        }
+      });
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      interactionHandle?.cancel();
+    };
+  }, [
+    isFocused,
+    jellyseerrApi,
+    searchQuery,
+    l2,
+    f2,
+    isError,
+    warmTargets,
+    queryClient,
+  ]);
 
   const progressFor = useTitleProgress(
     searchQuery.length

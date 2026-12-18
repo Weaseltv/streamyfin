@@ -1,12 +1,14 @@
+import { useAtomValue } from "jotai";
 import type React from "react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  DropdownTrigger,
-  PlatformDropdown,
-} from "@/components/PlatformDropdown";
+import { PlatformDropdown } from "@/components/PlatformDropdown";
 import { stepPickerValues } from "@/components/settings/MediaToggles";
-import { type MpvCacheMode, useSettings } from "@/utils/atoms/settings";
+import {
+  effectiveSettingsAtom,
+  type MpvCacheMode,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
@@ -17,37 +19,37 @@ const CACHE_MODE_OPTIONS: { key: string; value: MpvCacheMode }[] = [
 ];
 
 export const MpvBufferSettings: React.FC = () => {
-  const { settings, updateSettings } = useSettings();
+  const settings = useAtomValue(effectiveSettingsAtom);
+  const updateSettings = useUpdateSettings();
   const { t } = useTranslation();
 
-  const cacheModeOptions = useMemo(
+  const cacheMode = settings.mpvCacheEnabled ?? "auto";
+  const bufferSeconds = settings.mpvCacheSeconds ?? 10;
+  const maxBytes = settings.mpvDemuxerMaxBytes ?? 150;
+  const maxBackBytes = settings.mpvDemuxerMaxBackBytes ?? 50;
+
+  const getCacheModeGroups = useCallback(
     () => [
       {
         options: CACHE_MODE_OPTIONS.map((option) => ({
           type: "radio" as const,
           label: t(option.key),
           value: option.value,
-          selected: option.value === (settings?.mpvCacheEnabled ?? "auto"),
+          selected: option.value === cacheMode,
           onPress: () => updateSettings({ mpvCacheEnabled: option.value }),
         })),
       },
     ],
-    [settings?.mpvCacheEnabled, t, updateSettings],
+    [cacheMode, t, updateSettings],
   );
 
   const currentCacheModeLabel = useMemo(() => {
-    const option = CACHE_MODE_OPTIONS.find(
-      (o) => o.value === (settings?.mpvCacheEnabled ?? "auto"),
-    );
+    const option = CACHE_MODE_OPTIONS.find((o) => o.value === cacheMode);
     return option ? t(option.key) : t("home.settings.buffer.cache_auto");
-  }, [settings?.mpvCacheEnabled, t]);
-
-  const bufferSeconds = settings?.mpvCacheSeconds ?? 10;
-  const maxBytes = settings?.mpvDemuxerMaxBytes ?? 150;
-  const maxBackBytes = settings?.mpvDemuxerMaxBackBytes ?? 50;
+  }, [cacheMode, t]);
 
   // Pickers in place of the −/+ steppers, over the same ranges and steps.
-  const bufferSecondsOptions = useMemo(
+  const getBufferSecondsGroups = useCallback(
     () => [
       {
         options: stepPickerValues(5, 120, 5, bufferSeconds).map((seconds) => ({
@@ -64,7 +66,7 @@ export const MpvBufferSettings: React.FC = () => {
     [bufferSeconds, t, updateSettings],
   );
 
-  const maxBytesOptions = useMemo(
+  const getMaxBytesGroups = useCallback(
     () => [
       {
         options: stepPickerValues(50, 500, 25, maxBytes).map((mb) => ({
@@ -79,7 +81,7 @@ export const MpvBufferSettings: React.FC = () => {
     [maxBytes, updateSettings],
   );
 
-  const maxBackBytesOptions = useMemo(
+  const getMaxBackBytesGroups = useCallback(
     () => [
       {
         options: stepPickerValues(25, 200, 25, maxBackBytes).map((mb) => ({
@@ -94,8 +96,6 @@ export const MpvBufferSettings: React.FC = () => {
     [maxBackBytes, updateSettings],
   );
 
-  if (!settings) return null;
-
   return (
     <ListGroup title={t("home.settings.buffer.title")}>
       <ListItem
@@ -103,8 +103,8 @@ export const MpvBufferSettings: React.FC = () => {
         title={t("home.settings.buffer.cache_mode")}
       >
         <PlatformDropdown
-          groups={cacheModeOptions}
-          trigger={<DropdownTrigger value={currentCacheModeLabel} />}
+          getGroups={getCacheModeGroups}
+          triggerLabel={currentCacheModeLabel}
           title={t("home.settings.buffer.cache_mode")}
         />
       </ListItem>
@@ -114,14 +114,10 @@ export const MpvBufferSettings: React.FC = () => {
         title={t("home.settings.buffer.buffer_duration")}
       >
         <PlatformDropdown
-          groups={bufferSecondsOptions}
-          trigger={
-            <DropdownTrigger
-              value={t("home.settings.media_controls.seconds_count", {
-                count: bufferSeconds,
-              })}
-            />
-          }
+          getGroups={getBufferSecondsGroups}
+          triggerLabel={t("home.settings.media_controls.seconds_count", {
+            count: bufferSeconds,
+          })}
           title={t("home.settings.buffer.buffer_duration")}
         />
       </ListItem>
@@ -131,8 +127,8 @@ export const MpvBufferSettings: React.FC = () => {
         title={t("home.settings.buffer.max_cache_size")}
       >
         <PlatformDropdown
-          groups={maxBytesOptions}
-          trigger={<DropdownTrigger value={`${maxBytes} MB`} />}
+          getGroups={getMaxBytesGroups}
+          triggerLabel={`${maxBytes} MB`}
           title={t("home.settings.buffer.max_cache_size")}
         />
       </ListItem>
@@ -142,8 +138,8 @@ export const MpvBufferSettings: React.FC = () => {
         title={t("home.settings.buffer.max_backward_cache")}
       >
         <PlatformDropdown
-          groups={maxBackBytesOptions}
-          trigger={<DropdownTrigger value={`${maxBackBytes} MB`} />}
+          getGroups={getMaxBackBytesGroups}
+          triggerLabel={`${maxBackBytes} MB`}
           title={t("home.settings.buffer.max_backward_cache")}
         />
       </ListItem>

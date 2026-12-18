@@ -3,16 +3,26 @@ import type {
   BaseItemDto,
   CollectionType,
 } from "@jellyfin/sdk/lib/generated-client/models";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { memo, useEffect, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { type TouchableOpacityProps, View } from "react-native";
+import {
+  Dimensions,
+  type GestureResponderEvent,
+  Platform,
+  type TouchableOpacityProps,
+  View,
+} from "react-native";
 import { Text } from "@/components/common/Text";
 import { libraryAccent, NeonBoard } from "@/constants/Colors";
 import { glyphGlow, Sizes } from "@/constants/neon";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { useSetting } from "@/utils/atoms/settings";
+import { storage } from "@/utils/mmkv";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import { libraryCountQueryOptions } from "@/utils/query/libraryCount";
 import { TouchableItemRouter } from "../common/TouchableItemRouter";
 
@@ -73,14 +83,40 @@ const META_STYLE = { marginTop: 2 } as const;
 export const LibraryItemCard: React.FC<Props> = memo(function LibraryItemCard({
   library,
   onCountLoaded,
+  onPressIn,
+  delayPressIn = 40,
   ...props
 }) {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
+  const queryClient = useQueryClient();
+  const isOffline = useOfflineMode();
   const libraryOptions = useSetting("libraryOptions");
 
   const { t } = useTranslation();
   const accent = libraryAccent(library.CollectionType, library.Name);
+
+  const handlePressIn = useCallback(
+    (event: GestureResponderEvent) => {
+      if (
+        !isOffline &&
+        !Platform.isTV &&
+        api &&
+        user &&
+        !isPhoneKid(user) &&
+        user.Policy?.MaxParentalRating == null
+      ) {
+        void prefetchItemRoute(queryClient, api, user, library, {
+          isOffline,
+          isTV: Platform.isTV,
+          screenWidth: Dimensions.get("window").width,
+          storage,
+        });
+      }
+      onPressIn?.(event);
+    },
+    [isOffline, api, user, queryClient, library, onPressIn],
+  );
 
   const itemTypeName = useMemo(() => {
     if (library.CollectionType === "movies") {
@@ -117,7 +153,13 @@ export const LibraryItemCard: React.FC<Props> = memo(function LibraryItemCard({
   const chevronStyle = useMemo(() => glyphGlow(accent), [accent]);
 
   return (
-    <TouchableItemRouter item={library} style={ROW_STYLE} {...props}>
+    <TouchableItemRouter
+      item={library}
+      style={ROW_STYLE}
+      delayPressIn={delayPressIn}
+      onPressIn={handlePressIn}
+      {...props}
+    >
       <View style={iconBoxStyle}>
         <Feather
           name={icons[library.CollectionType!] || "folder"}

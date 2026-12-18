@@ -4,7 +4,7 @@ import { File, Paths } from "expo-file-system";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { useNavigation } from "expo-router";
 import type * as SharingType from "expo-sharing";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -49,23 +49,59 @@ type FlatLogRow =
       kind: "log";
       key: string;
       log: Log;
-      timeLabel: string;
       isFirst: boolean;
       isLast: boolean;
     };
 
-// Conditionally import expo-sharing only on non-TV platforms
-const Sharing = Platform.isTV
-  ? null
-  : (require("expo-sharing") as typeof SharingType);
+type LogDateFormatters = {
+  locale: string | undefined;
+  dayFmt: Intl.DateTimeFormat;
+  timeFmt: Intl.DateTimeFormat;
+  dayCache: Map<number, string>;
+};
 
-const dayOf = (timestamp: Log["timestamp"]) =>
-  new Date(timestamp).toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+let cachedFormatters: LogDateFormatters | null = null;
+
+function getLogDateFormatters(locale: string | undefined): LogDateFormatters {
+  if (cachedFormatters && cachedFormatters.locale === locale) {
+    return cachedFormatters;
+  }
+  const createFmt = (options?: Intl.DateTimeFormatOptions) => {
+    try {
+      return new Intl.DateTimeFormat(locale, options);
+    } catch {
+      return new Intl.DateTimeFormat(undefined, options);
+    }
+  };
+  cachedFormatters = {
+    locale,
+    dayFmt: createFmt({
+      weekday: "short",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }),
+    timeFmt: createFmt({
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    }),
+    dayCache: new Map(),
+  };
+  return cachedFormatters;
+}
+
+const dayOf = (timestamp: Log["timestamp"], formatters: LogDateFormatters) => {
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return String(timestamp);
+  const key = d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
+  let label = formatters.dayCache.get(key);
+  if (label === undefined) {
+    label = formatters.dayFmt.format(d);
+    formatters.dayCache.set(key, label);
+  }
+  return label;
+};
 
 const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.settingsStage };
 const FILTER_ROW_STYLE = {
@@ -136,7 +172,8 @@ export default function Page() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { logs } = useLog();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const formatters = getLogDateFormatters(i18n.language || undefined);
   useSetPageAccent(INK);
   useNavTimingStage("settings-logs", "page", "content", true);
   useNavTimingStage("settings-logs", "page", "full", logs !== undefined);
@@ -158,14 +195,16 @@ export default function Page() {
     [logs, order, levels],
   );
 
-  // Flatten day sections + log rows once in useMemo, formatting time labels
-  // upfront so FlashList virtualizes individual log entries instead of
-  // mounting every collapsed entry in a ScrollView.
+  const filteredLogsRef = useRef(filteredLogs);
+  filteredLogsRef.current = filteredLogs;
+
+  // Flatten day sections + log rows once in useMemo; time labels are formatted
+  // lazily inside mounted LogRow cells instead of upfront for every entry.
   const rows = useMemo<FlatLogRow[]>(() => {
     if (!filteredLogs?.length) return [];
     const groups: { day: string; logs: Log[] }[] = [];
     for (const log of filteredLogs) {
-      const day = dayOf(log.timestamp);
+      const day = dayOf(log.timestamp, formatters);
       const last = groups[groups.length - 1];
       if (last?.day === day) last.logs.push(log);
       else groups.push({ day, logs: [log] });
@@ -179,24 +218,24 @@ export default function Page() {
           kind: "log",
           key: `log-${log.timestamp}-${index}`,
           log,
-          timeLabel: new Date(log.timestamp).toLocaleTimeString(),
           isFirst: index === 0,
           isLast: index === dayLogs.length - 1,
         });
       }
     }
     return flat;
-  }, [filteredLogs]);
+  }, [filteredLogs, formatters]);
 
   // Sharing it as txt while its formatted allows us to share it with many more applications
   const share = useCallback(async () => {
-    if (!Sharing) return;
+    if (Platform.isTV) return;
+    const Sharing = require("expo-sharing") as typeof SharingType;
 
     const logsFile = new File(Paths.document, "logs.txt");
 
     setLoading(true);
     try {
-      logsFile.write(JSON.stringify(filteredLogs));
+      logsFile.write(JSON.stringify(filteredLogsRef.current));
       await Sharing.shareAsync(logsFile.uri, {
         mimeType: "text/plain",
         UTI: "public.plain-text",
@@ -206,7 +245,7 @@ export default function Page() {
     } finally {
       setLoading(false);
     }
-  }, [filteredLogs]);
+  }, []);
 
   const copyLog = useCallback(
     async (log: Log) => {
@@ -385,7 +424,7 @@ export default function Page() {
           {!item.isFirst ? <SettingsDivider /> : null}
           <LogRow
             log={item.log}
-            timeLabel={item.timeLabel}
+            timeFmt={formatters.timeFmt}
             expanded={!!expandedMap[item.log.timestamp]}
             onToggle={toggleLog}
             onCopy={copyLog}
@@ -395,7 +434,7 @@ export default function Page() {
         </View>
       );
     },
-    [expandedMap, toggleLog, copyLog, copyLabel, moreLabel],
+    [expandedMap, formatters.timeFmt, toggleLog, copyLog, copyLabel, moreLabel],
   );
 
   return (
@@ -494,7 +533,7 @@ const ExpandedLogPayload: React.FC<{
  */
 const LogRow: React.FC<{
   log: Log;
-  timeLabel: string;
+  timeFmt: Intl.DateTimeFormat;
   expanded: boolean;
   onToggle: (timestamp: Log["timestamp"]) => void;
   onCopy: (log: Log) => void;
@@ -502,13 +541,19 @@ const LogRow: React.FC<{
   moreLabel: string;
 }> = memo(function LogRow({
   log,
-  timeLabel,
+  timeFmt,
   expanded,
   onToggle,
   onCopy,
   copyLabel,
   moreLabel,
 }) {
+  const timeLabel = useMemo(() => {
+    const d = new Date(log.timestamp);
+    return Number.isNaN(d.getTime())
+      ? String(log.timestamp)
+      : timeFmt.format(d);
+  }, [log.timestamp, timeFmt]);
   const handlePress = useCallback(
     () => onToggle(log.timestamp),
     [onToggle, log.timestamp],

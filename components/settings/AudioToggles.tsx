@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useAtomValue } from "jotai";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
-import { AudioTranscodeMode, useSettings } from "@/utils/atoms/settings";
+import { AudioTranscodeMode, pluginSettingsAtom } from "@/utils/atoms/settings";
 import { ORIGINAL_LANGUAGE } from "@/utils/jellyfin/serverVersion";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
@@ -10,19 +11,27 @@ import { DropdownTrigger, PlatformDropdown } from "../PlatformDropdown";
 import { useMedia } from "./MediaContext";
 import { SettingsNote } from "./SettingsLook";
 
+const AUDIO_TRANSCODE_MODE_KEYS: Record<AudioTranscodeMode, string> = {
+  [AudioTranscodeMode.Auto]: "home.settings.audio.transcode_mode.auto",
+  [AudioTranscodeMode.ForceStereo]: "home.settings.audio.transcode_mode.stereo",
+  [AudioTranscodeMode.Allow51]: "home.settings.audio.transcode_mode.5_1",
+  [AudioTranscodeMode.AllowAll]:
+    "home.settings.audio.transcode_mode.passthrough",
+};
+
 interface Props extends ViewProps {}
 
 export const AudioToggles: React.FC<Props> = ({ ...props }) => {
   const isTv = Platform.isTV;
 
   const media = useMedia();
-  const { pluginSettings } = useSettings();
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
   const { settings, supportsOriginalAudioLanguage, updateSettings, isReady } =
     media;
   const cultures = media.cultures;
   const { t } = useTranslation();
 
-  const optionGroups = useMemo(() => {
+  const getAudioLanguageGroups = useCallback(() => {
     const options = [
       {
         type: "radio" as const,
@@ -100,22 +109,13 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
     !pluginSettings?.defaultAudioLanguage?.locked &&
     !pluginSettings?.playDefaultAudioTrack?.locked;
 
-  const audioTranscodeModeLabels: Record<AudioTranscodeMode, string> = {
-    [AudioTranscodeMode.Auto]: t("home.settings.audio.transcode_mode.auto"),
-    [AudioTranscodeMode.ForceStereo]: t(
-      "home.settings.audio.transcode_mode.stereo",
-    ),
-    [AudioTranscodeMode.Allow51]: t("home.settings.audio.transcode_mode.5_1"),
-    [AudioTranscodeMode.AllowAll]: t(
-      "home.settings.audio.transcode_mode.passthrough",
-    ),
-  };
-  const audioTranscodeModeLabel =
-    audioTranscodeModeLabels[
+  const audioTranscodeModeLabel = t(
+    AUDIO_TRANSCODE_MODE_KEYS[
       settings?.audioTranscodeMode || AudioTranscodeMode.Auto
-    ];
+    ],
+  );
 
-  const audioTranscodeModeOptions = useMemo(
+  const getAudioTranscodeModeGroups = useCallback(
     () => [
       {
         options: [
@@ -189,7 +189,7 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
               never mounts 200+ SwiftUI menu buttons eagerly on page open. */}
           {canChangeAudioLanguage ? (
             <PlatformDropdown
-              groups={optionGroups}
+              getGroups={getAudioLanguageGroups}
               presentation='sheet'
               triggerLabel={audioLanguageLabel}
               triggerDisabled={!canChangeAudioLanguage}
@@ -207,7 +207,7 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
           title={t("home.settings.audio.transcode_mode.title")}
         >
           <PlatformDropdown
-            groups={audioTranscodeModeOptions}
+            getGroups={getAudioTranscodeModeGroups}
             triggerLabel={audioTranscodeModeLabel}
             title={t("home.settings.audio.transcode_mode.title")}
           />

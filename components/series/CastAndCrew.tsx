@@ -2,7 +2,7 @@ import type {
   BaseItemDto,
   BaseItemPerson,
 } from "@jellyfin/sdk/lib/generated-client/models";
-import { useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue, useStore } from "jotai";
 import type React from "react";
 import { memo, useCallback, useMemo } from "react";
@@ -28,6 +28,7 @@ import {
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
 import { markNavStart } from "@/utils/navTiming";
 import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import { holdTappedPerson } from "@/utils/tappedCard";
 import { HorizontalScroll } from "../common/HorizontalScroll";
 import { SectionHeader } from "../common/SectionHeader";
@@ -78,7 +79,8 @@ const initials = (name?: string | null) =>
 export const PersonAvatar: React.FC<{
   person: BaseItemPerson;
   onPress?: () => void;
-}> = memo(function PersonAvatar({ person, onPress }) {
+  onPressIn?: () => void;
+}> = memo(function PersonAvatar({ person, onPress, onPressIn }) {
   const api = useAtomValue(apiAtom);
   const url = useMemo(
     () =>
@@ -90,7 +92,13 @@ export const PersonAvatar: React.FC<{
     [api, person],
   );
   return (
-    <TouchableOpacity onPress={onPress} style={AVATAR_TOUCH_STYLE}>
+    <TouchableOpacity
+      accessibilityRole='button'
+      accessibilityLabel={person.Name ?? undefined}
+      onPress={onPress}
+      onPressIn={onPressIn}
+      style={AVATAR_TOUCH_STYLE}
+    >
       <View style={AVATAR_CIRCLE_STYLE}>
         {url ? (
           <Image
@@ -141,6 +149,40 @@ export const CastAndCrew: React.FC<Props> = ({ item, loading, ...props }) => {
     return Object.values(people);
   }, [item?.People]);
 
+  const leadPersonId = destinctPeople[0]?.Id;
+
+  const handlePersonPressIn = useCallback(
+    (person: BaseItemPerson) => {
+      if (
+        !person.Id ||
+        person.Id === leadPersonId ||
+        isOffline ||
+        Platform.isTV ||
+        !onlineManager.isOnline()
+      ) {
+        return;
+      }
+      const api = store.get(apiAtom);
+      const user = store.get(userAtom);
+      if (
+        !api ||
+        !user?.Id ||
+        isPhoneKid(user) ||
+        user.Policy?.MaxParentalRating != null
+      ) {
+        return;
+      }
+      void prefetchItemRoute(
+        queryClient,
+        api,
+        user,
+        { Id: person.Id, Name: person.Name, Type: "Person" } as BaseItemDto,
+        { isOffline: false, isTV: false },
+      );
+    },
+    [isOffline, leadPersonId, queryClient, store],
+  );
+
   const handlePersonPress = useCallback(
     (person: BaseItemPerson) => {
       if (!person.Id) return;
@@ -150,7 +192,7 @@ export const CastAndCrew: React.FC<Props> = ({ item, loading, ...props }) => {
       const api = store.get(apiAtom);
       const user = store.get(userAtom);
       if (!isOffline && !Platform.isTV) {
-        prefetchItemRoute(
+        void prefetchItemRoute(
           queryClient,
           api,
           user,
@@ -181,9 +223,17 @@ export const CastAndCrew: React.FC<Props> = ({ item, loading, ...props }) => {
 
   const renderPerson = useCallback(
     (person: BaseItemPerson) => (
-      <PersonAvatar person={person} onPress={() => handlePersonPress(person)} />
+      <PersonAvatar
+        person={person}
+        onPressIn={
+          person.Id && person.Id !== leadPersonId
+            ? () => handlePersonPressIn(person)
+            : undefined
+        }
+        onPress={() => handlePersonPress(person)}
+      />
     ),
-    [handlePersonPress],
+    [handlePersonPress, handlePersonPressIn, leadPersonId],
   );
 
   if (!from) return null;

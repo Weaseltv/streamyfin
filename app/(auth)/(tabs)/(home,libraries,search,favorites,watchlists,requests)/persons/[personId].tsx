@@ -42,9 +42,11 @@ import {
 } from "@/utils/imageSizes";
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
-import { getUserItemData } from "@/utils/jellyfin/user-library/getUserItemData";
 import { useNavTimingStage } from "@/utils/navTiming";
-import { fetchPersonFilmographyPage } from "@/utils/prefetchItemRoute";
+import {
+  fetchPersonDetail,
+  fetchPersonFilmographyPage,
+} from "@/utils/prefetchItemRoute";
 import { phoneSignal } from "@/utils/query/phoneSignal";
 
 const TVActorPage = Platform.isTV
@@ -97,13 +99,15 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
     refetch,
   } = useQuery({
     queryKey: ["item", personId, api?.basePath, user?.Id],
-    queryFn: async (context) =>
-      await getUserItemData({
+    queryFn: async (context) => {
+      if (!api || !user?.Id) return null;
+      return fetchPersonDetail(
         api,
-        userId: user?.Id,
-        itemId: personId,
-        signal: phoneSignal(context, Platform.isTV),
-      }),
+        user.Id,
+        personId,
+        phoneSignal(context, Platform.isTV),
+      );
+    },
     enabled: !!personId && !!api && !!user?.Id,
     staleTime: Freshness.person,
   });
@@ -293,6 +297,61 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
     [],
   );
 
+  const heroSource = useMemo(
+    () => (heroUrl ? { uri: heroUrl } : undefined),
+    [heroUrl],
+  );
+  const avatarPreviewSource = useMemo(
+    () => (avatarPreviewUrl ? { uri: avatarPreviewUrl } : undefined),
+    [avatarPreviewUrl],
+  );
+
+  const headerImage = useMemo(() => {
+    if (!shown?.Id) {
+      return <View style={FULL_STYLE} />;
+    }
+    if (heroSource && heroUrl && failedBackdrop !== heroUrl) {
+      return (
+        <View style={FULL_STYLE}>
+          {avatarPreviewSource && loadedHeroUrl !== heroUrl ? (
+            <Image
+              source={avatarPreviewSource}
+              transition={0}
+              contentFit='cover'
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
+          <Image
+            source={heroSource}
+            transition={0}
+            contentFit='cover'
+            onLoad={handleHeroLoad}
+            onError={handleHeroError}
+            style={FULL_STYLE}
+          />
+        </View>
+      );
+    }
+    return (
+      <ItemImage
+        item={shown}
+        variant='Primary'
+        width={heroWidth}
+        quality={BACKDROP_QUALITY}
+      />
+    );
+  }, [
+    shown,
+    heroSource,
+    heroUrl,
+    failedBackdrop,
+    avatarPreviewSource,
+    loadedHeroUrl,
+    handleHeroLoad,
+    handleHeroError,
+    heroWidth,
+  ]);
+
   if (!shown?.Id && l1) {
     return (
       <View className='justify-center items-center h-full'>
@@ -313,35 +372,6 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
       </View>
     );
   }
-
-  const headerImage =
-    heroUrl && failedBackdrop !== heroUrl ? (
-      <View style={FULL_STYLE}>
-        {avatarPreviewUrl && loadedHeroUrl !== heroUrl ? (
-          <Image
-            source={{ uri: avatarPreviewUrl }}
-            transition={0}
-            contentFit='cover'
-            style={StyleSheet.absoluteFill}
-          />
-        ) : null}
-        <Image
-          source={{ uri: heroUrl }}
-          transition={0}
-          contentFit='cover'
-          onLoad={handleHeroLoad}
-          onError={handleHeroError}
-          style={FULL_STYLE}
-        />
-      </View>
-    ) : (
-      <ItemImage
-        item={shown}
-        variant='Primary'
-        width={heroWidth}
-        quality={BACKDROP_QUALITY}
-      />
-    );
 
   return (
     <ParallaxScrollView headerImage={headerImage}>

@@ -11,10 +11,11 @@ import {
 import { useNavigation } from "expo-router";
 import { useAtomValue, useStore } from "jotai";
 import { useEffect, useRef } from "react";
-import { InteractionManager, Platform } from "react-native";
+import { Dimensions, InteractionManager, Platform } from "react-native";
 import { prefetchServerImage } from "@/components/common/ServerImage";
 import { Freshness } from "@/constants/queryFreshness";
 import { DETAIL_ITEM_FIELDS, itemDetailQueryKey } from "@/hooks/useItemQuery";
+import { sessionsQueryOptions } from "@/hooks/useSessions";
 import {
   prefetchTitleIndexIfStale,
   titleIndexOwner,
@@ -30,9 +31,14 @@ import {
   cachedJustWatchLists,
   JUSTWATCH_STREAMING_PREFS,
 } from "@/utils/justWatchLists";
+import { storage } from "@/utils/mmkv";
 import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import { watchlistGridQueryOptions } from "@/utils/query/favorites";
 import { libraryCountQueryOptions } from "@/utils/query/libraryCount";
+import {
+  prefetchLibraryLanding,
+  prioritizeLibrariesForWarm,
+} from "@/utils/query/libraryQueries";
 import { streamingCollectionPage0QueryOptions } from "@/utils/streamingCollections";
 import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
 
@@ -122,7 +128,8 @@ export function useHomeIdlePrefetch({
     const controller = new AbortController();
     const { signal } = controller;
     const timers: ReturnType<typeof setTimeout>[] = [];
-    const kidMode = isKid || isPhoneKid(user);
+    const kidMode =
+      isKid || isPhoneKid(user) || user.Policy?.MaxParentalRating != null;
 
     const isStillValid = (): boolean =>
       !signal.aborted &&
@@ -270,7 +277,12 @@ export function useHomeIdlePrefetch({
         }
       }
 
-      // 4) Visible library counts (concurrency 2, only when showStats !== false).
+      // 4) Pre-warm active Sessions (adult-only).
+      void queryClient
+        .prefetchQuery(sessionsQueryOptions(api, user))
+        .catch(() => undefined);
+
+      // 5) Visible library counts (concurrency 2, only when showStats !== false).
       const views = userViewsRef.current;
       if (settings.libraryOptions?.showStats !== false && views?.length) {
         const queue = views.filter((library) => Boolean(library.Id));
@@ -338,6 +350,49 @@ export function useHomeIdlePrefetch({
         try {
           parent.preload("(libraries)");
           parent.preload("(favorites)");
+          parent.preload("(search)");
+        } catch {
+          // Navigator may not support preload in current state.
+        }
+      }
+
+      if (!isStillValid()) return;
+
+      // 4) Serialized warm of top 4 everyday library landings (concurrency 1).
+      const viewsToWarm = prioritizeLibrariesForWarm(
+        userViewsRef.current ?? [],
+      );
+      const screenWidth = Dimensions.get("window").width;
+      for (const library of viewsToWarm) {
+        if (!isStillValid()) return;
+        try {
+          await prefetchLibraryLanding(
+            queryClient,
+            api,
+            userId,
+            library,
+            screenWidth,
+            {
+              sequential: true,
+              storage,
+              shouldContinue: isStillValid,
+            },
+          );
+        } catch {
+          // Ignore individual library warm errors.
+        }
+      }
+    };
+
+    const runKidTabPreload = () => {
+      if (!isStillValid()) return;
+      const parent = navigation.getParent?.() as
+        | { preload?: (name: string) => void }
+        | undefined;
+      if (typeof parent?.preload === "function") {
+        try {
+          // Only `(search)` is kid-visible; never preload adult tabs.
+          parent.preload("(search)");
         } catch {
           // Navigator may not support preload in current state.
         }
@@ -349,6 +404,9 @@ export function useHomeIdlePrefetch({
       if (kidMode) {
         scheduleTimer(TIER_1_DELAY_MS, () => {
           void runKidTier1();
+        });
+        scheduleTimer(TIER_3_DELAY_MS, () => {
+          runKidTabPreload();
         });
         return;
       }

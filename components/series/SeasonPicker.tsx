@@ -34,7 +34,6 @@ import {
   EpisodeRow,
   getEpisodePillLabel,
 } from "@/components/series/EpisodeRow";
-import type { SeasonIndexState } from "@/components/series/SeasonDropdown";
 import { NeonBoard } from "@/constants/Colors";
 import { Scrims, Sizes } from "@/constants/neon";
 import { Freshness } from "@/constants/queryFreshness";
@@ -46,6 +45,7 @@ import {
 import { useGlobalModal } from "@/providers/GlobalModalProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
+import { seasonIndexAtom } from "@/utils/atoms/seasonIndex";
 import { getDownloadedEpisodesForSeason } from "@/utils/downloads/offline-series";
 import { getEpisodePillColumnWidth } from "@/utils/episodePill";
 import { useNavTimingStage } from "@/utils/navTiming";
@@ -96,7 +96,7 @@ const AnimatedEpisodes = Animated.createAnimatedComponent(
   FlashList<BaseItemDto>,
 );
 
-export const seasonIndexAtom = atom<SeasonIndexState>({});
+export { seasonIndexAtom };
 
 const zeroRevisionAtom = atom(0);
 const episodeKeyExtractor = (episode: BaseItemDto) => episode.Id!;

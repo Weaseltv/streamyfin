@@ -1,5 +1,10 @@
 import type { Api } from "@jellyfin/sdk";
-import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import type {
+  BaseItemDto,
+  ImageType,
+  ItemSortBy,
+  SortOrder,
+} from "@jellyfin/sdk/lib/generated-client/models";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import { shuffle } from "./shuffle";
 
@@ -9,8 +14,11 @@ import { shuffle } from "./shuffle";
  * TV Shows list episodes in Just Released and Just Added, as the TV does.
  */
 const ROW_SIZE = 25;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MOVIES_RELEASE_WINDOW_DAYS = 180;
+const EPISODES_RELEASE_WINDOW_DAYS = 30;
 const FIELDS = ["PrimaryImageAspectRatio"] as const;
-const IMAGE_TYPES = ["Primary", "Backdrop"] as const;
+const IMAGE_TYPES: readonly ImageType[] = ["Primary", "Backdrop"];
 
 type Library = { id: string; movies: boolean };
 
@@ -22,6 +30,19 @@ export function maxPremiereDateForHour(now: Date = new Date()): string {
   const endOfHour = new Date(now.getTime());
   endOfHour.setMinutes(59, 59, 999);
   return endOfHour.toISOString();
+}
+
+/**
+ * Round `minPremiereDate` down to the start of the hour `days` ago so query
+ * strings stay stable for an hour while bounding Jellyfin's PremiereDate scan.
+ */
+export function minPremiereDateForWindow(
+  days: number,
+  now: Date = new Date(),
+): string {
+  const startOfHour = new Date(now.getTime() - days * DAY_MS);
+  startOfHour.setUTCMinutes(0, 0, 0);
+  return startOfHour.toISOString();
 }
 
 /**
@@ -45,29 +66,51 @@ export async function loadJustReleased(
   library: Library,
   signal?: AbortSignal,
 ): Promise<BaseItemDto[]> {
-  const response = await getItemsApi(api).getItems(
+  const baseParams = {
+    userId,
+    parentId: library.id,
+    recursive: true,
+    includeItemTypes: [library.movies ? "Movie" : "Episode"] as (
+      | "Movie"
+      | "Episode"
+    )[],
+    sortBy: (library.movies
+      ? ["PremiereDate", "SortName"]
+      : [
+          "PremiereDate",
+          "SeriesSortName",
+          "AiredEpisodeOrder",
+        ]) as ItemSortBy[],
+    sortOrder: (library.movies
+      ? ["Descending", "Ascending"]
+      : ["Descending", "Ascending", "Descending"]) as SortOrder[],
+    maxPremiereDate: maxPremiereDateForHour(),
+    ...(library.movies ? {} : { isUnaired: false }),
+    fields: [...FIELDS],
+    enableImageTypes: library.movies
+      ? [...IMAGE_TYPES]
+      : (["Primary"] as ImageType[]),
+    imageTypeLimit: 1,
+    limit: ROW_SIZE,
+    enableTotalRecordCount: false,
+  };
+
+  const windowed = await getItemsApi(api).getItems(
     {
-      userId,
-      parentId: library.id,
-      recursive: true,
-      includeItemTypes: [library.movies ? "Movie" : "Episode"],
-      sortBy: library.movies
-        ? ["PremiereDate", "SortName"]
-        : ["PremiereDate", "SeriesSortName", "AiredEpisodeOrder"],
-      sortOrder: library.movies
-        ? ["Descending", "Ascending"]
-        : ["Descending", "Ascending", "Descending"],
-      maxPremiereDate: maxPremiereDateForHour(),
-      ...(library.movies ? {} : { isUnaired: false }),
-      fields: [...FIELDS],
-      enableImageTypes: [...IMAGE_TYPES],
-      imageTypeLimit: 1,
-      limit: ROW_SIZE,
-      enableTotalRecordCount: false,
+      ...baseParams,
+      minPremiereDate: minPremiereDateForWindow(
+        library.movies
+          ? MOVIES_RELEASE_WINDOW_DAYS
+          : EPISODES_RELEASE_WINDOW_DAYS,
+      ),
     },
     { signal },
   );
-  return response.data.Items ?? [];
+  const items = windowed.data.Items ?? [];
+  if (items.length >= ROW_SIZE) return items;
+
+  const fallback = await getItemsApi(api).getItems(baseParams, { signal });
+  return fallback.data.Items ?? items;
 }
 
 /** Newest additions to the library. */
@@ -86,7 +129,7 @@ export async function loadJustAdded(
       sortBy: ["DateCreated"],
       sortOrder: ["Descending"],
       fields: [...FIELDS],
-      enableImageTypes: [...IMAGE_TYPES],
+      enableImageTypes: library.movies ? [...IMAGE_TYPES] : ["Primary"],
       imageTypeLimit: 1,
       limit: ROW_SIZE,
       enableTotalRecordCount: false,

@@ -6,6 +6,7 @@ import {
   loadJustReleased,
   loadSuggestions,
   maxPremiereDateForHour,
+  minPremiereDateForWindow,
   uniqueRowIds,
 } from "./libraryRecommended";
 
@@ -48,32 +49,116 @@ describe("uniqueRowIds", () => {
   });
 });
 
-describe("maxPremiereDateForHour", () => {
-  test("rounds up to the end of the current hour for cache stability", () => {
+describe("maxPremiereDateForHour & minPremiereDateForWindow", () => {
+  test("rounds maxPremiereDate up to the end of the current hour for cache stability", () => {
     const early = maxPremiereDateForHour(new Date("2026-12-18T14:01:05.123Z"));
     const late = maxPremiereDateForHour(new Date("2026-12-18T14:58:42.890Z"));
     expect(early).toBe("2026-12-18T14:59:59.999Z");
     expect(late).toBe(early);
   });
+
+  test("rounds minPremiereDate down to start of hour N days ago", () => {
+    const early = minPremiereDateForWindow(
+      30,
+      new Date("2026-12-18T14:01:05.123Z"),
+    );
+    const late = minPremiereDateForWindow(
+      30,
+      new Date("2026-12-18T14:58:42.890Z"),
+    );
+    expect(early).toBe("2026-11-18T14:00:00.000Z");
+    expect(late).toBe(early);
+    expect(
+      minPremiereDateForWindow(180, new Date("2026-12-18T14:37:12.456Z")),
+    ).toBe("2026-06-21T14:00:00.000Z");
+  });
 });
 
 describe("libraryRecommended loaders", () => {
-  test("loadJustReleased and loadJustAdded bound image types and round maxPremiereDate", async () => {
+  const fullRow = (prefix: string): BaseItemDto[] =>
+    Array.from({ length: 25 }, (_, i) => ({ Id: `${prefix}-${i}` }));
+
+  test("loadJustReleased and loadJustAdded bound image types, use PremiereDate window on movies, and avoid fallback on full rows", async () => {
     const seen: URLSearchParams[] = [];
     const api = mockApi((_url, params) => {
       seen.push(params);
-      return [{ Id: "m1" }];
+      return fullRow("m");
     });
 
-    await loadJustReleased(api, "u1", { id: "movies", movies: true });
+    const released = await loadJustReleased(api, "u1", {
+      id: "movies",
+      movies: true,
+    });
     await loadJustAdded(api, "u1", { id: "movies", movies: true });
 
+    expect(released).toHaveLength(25);
     expect(seen).toHaveLength(2);
     expect(seen[0].getAll("enableImageTypes")).toEqual(["Primary", "Backdrop"]);
     expect(seen[0].get("imageTypeLimit")).toBe("1");
     expect(seen[0].get("maxPremiereDate")).toMatch(/:59:59\.999Z$/);
+    expect(seen[0].get("minPremiereDate")).toMatch(/:00:00\.000Z$/);
+    // Movies use a 180-day window
+    const diffDays =
+      (Date.parse(seen[0].get("maxPremiereDate")!) -
+        Date.parse(seen[0].get("minPremiereDate")!)) /
+      (24 * 60 * 60 * 1000);
+    expect(diffDays).toBeGreaterThan(179);
+    expect(diffDays).toBeLessThan(181);
     expect(seen[1].getAll("enableImageTypes")).toEqual(["Primary", "Backdrop"]);
     expect(seen[1].get("imageTypeLimit")).toBe("1");
+  });
+
+  test("loadJustReleased and loadJustAdded request Primary-only images and 30-day window on TV episodes", async () => {
+    const seen: URLSearchParams[] = [];
+    const api = mockApi((_url, params) => {
+      seen.push(params);
+      return fullRow("ep");
+    });
+
+    await loadJustReleased(api, "u1", { id: "tv", movies: false });
+    await loadJustAdded(api, "u1", { id: "tv", movies: false });
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0].getAll("enableImageTypes")).toEqual(["Primary"]);
+    expect(seen[1].getAll("enableImageTypes")).toEqual(["Primary"]);
+    const diffDays =
+      (Date.parse(seen[0].get("maxPremiereDate")!) -
+        Date.parse(seen[0].get("minPremiereDate")!)) /
+      (24 * 60 * 60 * 1000);
+    expect(diffDays).toBeGreaterThan(29);
+    expect(diffDays).toBeLessThan(31);
+  });
+
+  test("loadJustReleased falls back to an unbounded query when windowed results have fewer than 25 items", async () => {
+    const seen: URLSearchParams[] = [];
+    const api = mockApi((_url, params) => {
+      seen.push(params);
+      if (params.get("minPremiereDate")) {
+        return [{ Id: "recent-1" }, { Id: "recent-2" }];
+      }
+      return [
+        { Id: "recent-1" },
+        { Id: "recent-2" },
+        { Id: "archive-1" },
+        { Id: "archive-2" },
+      ];
+    });
+
+    const result = await loadJustReleased(api, "u1", {
+      id: "classic-movies",
+      movies: true,
+    });
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0].get("minPremiereDate")).toMatch(/:00:00\.000Z$/);
+    expect(seen[1].get("minPremiereDate")).toBeNull();
+    expect(seen[1].get("maxPremiereDate")).toMatch(/:59:59\.999Z$/);
+    expect(result.map((i) => i.Id)).toEqual([
+      "recent-1",
+      "recent-2",
+      "archive-1",
+      "archive-2",
+    ]);
   });
 
   test("loadSuggestions launches newest and random in parallel with watched and strips seed images/userData", async () => {

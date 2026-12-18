@@ -28,6 +28,7 @@ const LIBRARY_ROOTS = new Set([
   "library-items",
   "library-recommended",
   "library-count",
+  "collection-counts",
   "collection-items",
   "actor",
   "nextUp-all",

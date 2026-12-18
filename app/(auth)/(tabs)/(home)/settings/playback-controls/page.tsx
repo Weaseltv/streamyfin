@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { GestureControls } from "@/components/settings/GestureControls";
 import { MediaToggles } from "@/components/settings/MediaToggles";
 import { MpvBufferSettings } from "@/components/settings/MpvBufferSettings";
@@ -15,14 +17,26 @@ import { useNavTimingStage } from "@/utils/navTiming";
 export default function PlaybackControlsPage() {
   useNavTimingStage("settings-playback", "page", "content", true);
   useNavTimingStage("settings-playback", "page", "full", true);
+  const [showBelowFold, setShowBelowFold] = useState(() => Platform.isTV);
+
+  useEffect(() => {
+    if (showBelowFold) return;
+    const raf = requestAnimationFrame(() => setShowBelowFold(true));
+    return () => cancelAnimationFrame(raf);
+  }, [showBelowFold]);
+
   return (
     <SettingsScrollPage>
       <VideoPlayerSelector />
       <MediaToggles />
       <GestureControls />
-      <PlaybackControlsSettings />
-      <MpvBufferSettings />
-      <MpvVoSettings />
+      {showBelowFold && (
+        <>
+          <PlaybackControlsSettings />
+          <MpvBufferSettings />
+          {Platform.OS === "android" && <MpvVoSettings />}
+        </>
+      )}
     </SettingsScrollPage>
   );
 }

@@ -193,6 +193,38 @@ describe("navigation from an arbitrary library page", () => {
     expect(getPreviousLibraryPage(0, 36)).toBeUndefined();
   });
 
+  test("continues pagination when TotalRecordCount is 0 (enableTotalRecordCount: false) and stops on a short or empty page", () => {
+    const fullPage = Array.from({ length: 24 }, (_, i) =>
+      item(i, `Title ${i}`),
+    );
+    const shortPage = Array.from({ length: 11 }, (_, i) =>
+      item(i, `Short ${i}`),
+    );
+    expect(
+      getNextLibraryPage({ Items: fullPage, TotalRecordCount: 0 }, 0, 24),
+    ).toBe(24);
+    expect(
+      getNextLibraryPage({ Items: fullPage, TotalRecordCount: 0 }, 24, 24),
+    ).toBe(48);
+    expect(
+      getNextLibraryPage({ Items: shortPage, TotalRecordCount: 0 }, 48, 24),
+    ).toBeUndefined();
+    expect(
+      getNextLibraryPage({ Items: [], TotalRecordCount: 0 }, 48, 24),
+    ).toBeUndefined();
+    // Without pageSize, a non-empty page with TotalRecordCount: 0 still advances
+    expect(
+      getNextLibraryPage({ Items: shortPage, TotalRecordCount: 0 }, 0),
+    ).toBe(11);
+    // When TotalRecordCount > 0, it remains authoritative even if count === pageSize
+    expect(
+      getNextLibraryPage({ Items: fullPage, TotalRecordCount: 24 }, 0, 24),
+    ).toBeUndefined();
+    expect(
+      getNextLibraryPage({ Items: fullPage, TotalRecordCount: 48 }, 0, 24),
+    ).toBe(24);
+  });
+
   test("React Query loads both sides of a jump without gaps, duplicates or losing its origin", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },

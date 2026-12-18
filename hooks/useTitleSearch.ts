@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Freshness } from "@/constants/queryFreshness";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { storage } from "@/utils/mmkv";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import {
   loadBatchedIndexedTitles,
   loadIndexedTitles,
@@ -30,11 +31,23 @@ const REFRESH_AFTER_MS = 6 * 60 * 60 * 1000;
 let restored: TitleIndex | undefined;
 let cancelPendingWrite: (() => void) | undefined;
 
+function isRestrictedTitleUser(
+  user: Pick<UserDto, "Policy"> | null | undefined,
+): boolean {
+  return (
+    isPhoneKid(user as UserDto | null | undefined) ||
+    user?.Policy?.MaxParentalRating != null
+  );
+}
+
 export function titleIndexOwner(
   api: Pick<Api, "basePath"> | null | undefined,
-  user: Pick<UserDto, "Id" | "ServerId"> | null | undefined,
+  user: Pick<UserDto, "Id" | "ServerId" | "Policy"> | null | undefined,
 ): string | null {
-  return user?.Id ? `${user.ServerId ?? api?.basePath ?? ""}:${user.Id}` : null;
+  if (!user?.Id) return null;
+  const rating = user.Policy?.MaxParentalRating;
+  const ceiling = rating != null ? `:r${rating}` : "";
+  return `${user.ServerId ?? api?.basePath ?? ""}:${user.Id}${ceiling}`;
 }
 
 /** O(1) in-memory check; never reads or JSON-parses MMKV during render. */
@@ -86,9 +99,10 @@ export function scheduleTitleIndexWrite(index: TitleIndex): void {
 export async function prefetchTitleIndexIfStale(
   queryClient: QueryClient,
   api: Api | null | undefined,
-  user: Pick<UserDto, "Id" | "ServerId"> | null | undefined,
+  user: Pick<UserDto, "Id" | "ServerId" | "Policy"> | null | undefined,
   signal?: AbortSignal,
 ): Promise<TitleIndex | undefined> {
+  if (isRestrictedTitleUser(user)) return undefined;
   const owner = titleIndexOwner(api, user);
   if (!api || !user?.Id || !owner) return undefined;
   const cached = warmTitleIndexInMemory(owner);
@@ -128,18 +142,20 @@ export function useTitleIndex(enabled: boolean) {
   const user = useAtomValue(userAtom);
   const queryClient = useQueryClient();
   const owner = titleIndexOwner(api, user);
+  const restricted = isRestrictedTitleUser(user);
 
   // Track whether MMKV has been checked off-render for the current owner so a
   // cold Search open neither blocks render nor starts a redundant network fetch
-  // before checking disk.
+  // before checking disk. Kid/restricted profiles never read or write MMKV.
   const [hydratedOwner, setHydratedOwner] = useState<string | null>(() =>
-    owner && getWarmTitleIndex(owner) ? owner : null,
+    !restricted && owner && getWarmTitleIndex(owner) ? owner : null,
   );
   const readyForOwner =
-    !!owner && (hydratedOwner === owner || !!getWarmTitleIndex(owner));
+    !!owner &&
+    (restricted || hydratedOwner === owner || !!getWarmTitleIndex(owner));
 
   useEffect(() => {
-    if (!enabled || !owner) return;
+    if (!enabled || !owner || restricted) return;
     const warm = getWarmTitleIndex(owner);
     if (warm) {
       if (hydratedOwner !== owner) setHydratedOwner(owner);
@@ -161,7 +177,7 @@ export function useTitleIndex(enabled: boolean) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [enabled, owner, hydratedOwner, queryClient]);
+  }, [enabled, owner, restricted, hydratedOwner, queryClient]);
 
   const query = useQuery({
     queryKey: ["search-title-index", owner],
@@ -172,16 +188,19 @@ export function useTitleIndex(enabled: boolean) {
         at: Date.now(),
         titles: await loadTitleIndex(api, user.Id, signal),
       };
-      restored = index;
-      scheduleTitleIndexWrite(index);
+      if (!restricted) {
+        restored = index;
+        scheduleTitleIndexWrite(index);
+      }
       return index;
     },
-    initialData: () => (owner ? getWarmTitleIndex(owner) : undefined),
+    initialData: () =>
+      !restricted && owner ? getWarmTitleIndex(owner) : undefined,
     initialDataUpdatedAt: () =>
-      owner ? getWarmTitleIndex(owner)?.at : undefined,
+      !restricted && owner ? getWarmTitleIndex(owner)?.at : undefined,
     staleTime: REFRESH_AFTER_MS,
-    // Kept in memory for the session; the disk copy is the app-start cache
-    gcTime: Number.POSITIVE_INFINITY,
+    // Kept in memory for the session for adults; kid profiles never persist or retain past unmount
+    gcTime: restricted ? 0 : Number.POSITIVE_INFINITY,
     structuralSharing: false,
     enabled: enabled && !!api && !!owner && readyForOwner,
   });

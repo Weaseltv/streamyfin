@@ -13,7 +13,7 @@ import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/showCards";
 export const OFFLINE_CACHE_KEY = "REACT_QUERY_OFFLINE_CACHE";
 export const OFFLINE_CACHE_LIMITS = {
   characters: 1_000_000,
-  queries: 40,
+  queries: 80,
   pages: 2,
   ageMs: 24 * 60 * 60 * 1000,
 } as const;
@@ -113,6 +113,52 @@ function isCollectionJump(key: QueryKey) {
 }
 
 /**
+ * Library alphabet indices and alphabet-jumped pages (startIndex > 0 at key[11])
+ * are transient navigation state, not landing views to persist offline.
+ */
+function isNonLandingLibraryKey(key: QueryKey) {
+  return (
+    key[0] === "library-items" &&
+    (key[2] === "alphabet" || (typeof key[11] === "number" && key[11] > 0))
+  );
+}
+
+/**
+ * Landing `library-items` views promoted to Priority 2 on phones:
+ * - Collections (`all-collections` `"plain"`)
+ * - Unfiltered page-0 mobile grids (14-element key, empty filters/search, jumpStart 0, no group)
+ */
+function isLandingLibraryKey(key: QueryKey) {
+  if (key[0] !== "library-items") return false;
+  if (key[2] === "all-collections" && key[6] === "plain") return true;
+  if (key.length !== 14) return false;
+  const genres = key[4];
+  const years = key[5];
+  const tags = key[6];
+  const filterBy = key[9];
+  const searchTerm = key[10];
+  const jumpStart = key[11];
+  const group = key[13];
+  return (
+    Array.isArray(genres) &&
+    genres.length === 0 &&
+    Array.isArray(years) &&
+    years.length === 0 &&
+    Array.isArray(tags) &&
+    tags.length === 0 &&
+    Array.isArray(filterBy) &&
+    filterBy.length === 0 &&
+    searchTerm === "" &&
+    jumpStart === 0 &&
+    (group === null || group === undefined)
+  );
+}
+
+function isExcludedOfflineKey(key: QueryKey) {
+  return isCollectionJump(key) || isNonLandingLibraryKey(key);
+}
+
+/**
  * Filter applied during `dehydrate()` of a live `QueryClient`.
  * Enforces `gcTime !== 0` so no kid title/item/series query (`gcTime: 0`) can
  * ever enter a persisted snapshot.
@@ -126,7 +172,7 @@ export function shouldDehydrateOfflineQuery(query: {
   if (query.gcTime === 0 || query.options?.gcTime === 0) return false;
   return (
     isOfflineCatalogKey(query.queryKey) &&
-    !isCollectionJump(query.queryKey) &&
+    !isExcludedOfflineKey(query.queryKey) &&
     query.state.status === "success"
   );
 }
@@ -141,7 +187,10 @@ export function shouldMarkOfflineCacheDirty(
 ): boolean {
   const query = event.query;
   if (query.gcTime === 0 || query.options?.gcTime === 0) return false;
-  if (!isOfflineCatalogKey(query.queryKey) || isCollectionJump(query.queryKey))
+  if (
+    !isOfflineCatalogKey(query.queryKey) ||
+    isExcludedOfflineKey(query.queryKey)
+  )
     return false;
   if (event.type === "added") return query.state.status === "success";
   if (event.type === "removed") return true;
@@ -160,7 +209,7 @@ function eligible(query: Query, now: number) {
   return (
     query.gcTime !== 0 &&
     isOfflineCatalogKey(query.queryKey) &&
-    !isCollectionJump(query.queryKey) &&
+    !isExcludedOfflineKey(query.queryKey) &&
     query.state.status === "success" &&
     now - query.state.dataUpdatedAt <= OFFLINE_CACHE_LIMITS.ageMs
   );
@@ -176,8 +225,9 @@ function eligible(query: Query, now: number) {
  *     `userViews`) and `kidHome`
  *   - `1`: Other `home` rows, `library-count` (<1 KB total), and
  *     `recentlyAddedNewCount` (`NEW_EPISODE_COUNT_ROOT`)
- *   - `2`: Visited titles (`item`, `series`), `library-recommended`, and
- *     `collection-items`
+ *   - `2`: Visited titles (`item`, `series`), `library-recommended`,
+ *     `collection-items`, and landing `library-items` (`all-collections`
+ *     `"plain"` and unfiltered page-0 grids)
  *   - `3`: Everything else
  * - `visitedFirst`: visited titles before the rest of Home, the order before
  *   that change. The TV build keeps it untouched.
@@ -205,7 +255,8 @@ function priority(query: Query, order: OfflineCacheOrder) {
       root === "item" ||
       root === "series" ||
       root === "library-recommended" ||
-      root === "collection-items"
+      root === "collection-items" ||
+      isLandingLibraryKey(query.queryKey)
     )
       return 2;
   } else {
@@ -240,7 +291,10 @@ function boundedQuery(query: Query): Query {
   // pages hold 300 titles each, and the page itself keeps only the first
   // when it is closed.
   const pages =
-    query.queryKey[0] === "collection-items" ? 1 : OFFLINE_CACHE_LIMITS.pages;
+    query.queryKey[0] === "collection-items" ||
+    query.queryKey[0] === "library-items"
+      ? 1
+      : OFFLINE_CACHE_LIMITS.pages;
   return {
     ...query,
     state: {

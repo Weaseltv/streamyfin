@@ -1,16 +1,21 @@
 import type { Api } from "@jellyfin/sdk";
-import type {
-  BaseItemDto,
-  BaseItemDtoQueryResult,
+import {
+  type BaseItemDto,
+  type BaseItemDtoQueryResult,
+  ImageType,
   ItemFields,
-  UserDto,
+  type UserDto,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { getItemsApi, getTvShowsApi } from "@jellyfin/sdk/lib/utils/api";
 import { onlineManager, type QueryClient } from "@tanstack/react-query";
 import { Freshness } from "@/constants/queryFreshness";
 import { startupSessionKey } from "@/utils/atoms/startupReady";
+import { isKidContentFiltered } from "@/utils/jellyfin/kidContentGuard";
 import { getUserItemData } from "@/utils/jellyfin/user-library/getUserItemData";
-import { loadJustAdded, loadJustReleased } from "@/utils/libraryRecommended";
+import {
+  type LibraryFilterStorage,
+  prefetchLibraryLanding,
+} from "@/utils/query/libraryQueries";
 import {
   DETAIL_ITEM_FIELDS,
   fetchItemDetail,
@@ -27,6 +32,28 @@ import {
 } from "@/utils/streamingCollections";
 
 const KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
+const DEFAULT_SCREEN_WIDTH = 390;
+
+export const PERSON_FILMOGRAPHY_PAGE_SIZE = 16;
+
+function normalizeId(id: string): string {
+  return id.replace(/-/g, "").toLowerCase();
+}
+
+function isQueryFreshOrFetching(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  staleTime: number,
+): boolean {
+  const state = queryClient.getQueryState(queryKey);
+  if (!state) return false;
+  if (state.fetchStatus === "fetching") return true;
+  return (
+    state.status === "success" &&
+    !state.isInvalidated &&
+    Date.now() - state.dataUpdatedAt < staleTime
+  );
+}
 
 /** Slim series metadata fields required by the mobile Series page. */
 export const SERIES_DETAIL_FIELDS: ItemFields[] = [
@@ -62,7 +89,7 @@ export async function fetchSeriesDetail(
       userId,
       ids: [seriesId],
       fields: SERIES_DETAIL_FIELDS,
-      enableImageTypes: ["Primary", "Backdrop"],
+      enableImageTypes: [ImageType.Primary, ImageType.Backdrop],
       imageTypeLimit: 1,
       enableTotalRecordCount: false,
     },
@@ -117,7 +144,11 @@ export async function fetchNextUpForSeries(
         ? {}
         : {
             imageTypeLimit: 1,
-            enableImageTypes: ["Primary", "Thumb", "Backdrop"],
+            enableImageTypes: [
+              ImageType.Primary,
+              ImageType.Thumb,
+              ImageType.Backdrop,
+            ],
             enableTotalRecordCount: false,
           }),
     },
@@ -126,7 +157,32 @@ export async function fetchNextUpForSeries(
   return response.data.Items ?? [];
 }
 
-/** Fetch one page of an actor/person's filmography (Movies + Series). */
+/** Fetch a person's slim metadata & overview for mobile Person pages. */
+export async function fetchPersonDetail(
+  api: Api,
+  userId: string,
+  personId: string,
+  signal?: AbortSignal,
+): Promise<BaseItemDto | null> {
+  const response = await getItemsApi(api).getItems(
+    {
+      userId,
+      ids: [personId],
+      fields: [ItemFields.Overview],
+      enableTotalRecordCount: false,
+      imageTypeLimit: 1,
+      enableImageTypes: [ImageType.Primary, ImageType.Backdrop],
+    },
+    { signal },
+  );
+  return response.data.Items?.[0] ?? null;
+}
+
+/**
+ * Fetch one page of an actor/person's filmography (Movies + Series).
+ * Requests `pageSize + 1` with `enableTotalRecordCount: false` to avoid
+ * Jellyfin's SQLite `COUNT(*)` join while preserving infinite pagination.
+ */
 export async function fetchPersonFilmographyPage(
   api: Api,
   userId: string,
@@ -139,19 +195,208 @@ export async function fetchPersonFilmographyPage(
       userId,
       personIds: [personId],
       startIndex: pageParam,
-      limit: 16,
+      limit: PERSON_FILMOGRAPHY_PAGE_SIZE + 1,
       sortOrder: ["Descending", "Descending", "Ascending"],
       includeItemTypes: ["Movie", "Series"],
       recursive: true,
       fields: ["ParentId", "PrimaryImageAspectRatio"],
       sortBy: ["PremiereDate", "ProductionYear", "SortName"],
       collapseBoxSetItems: false,
+      enableTotalRecordCount: false,
       imageTypeLimit: 1,
-      enableImageTypes: ["Primary", "Backdrop"],
+      enableImageTypes: [ImageType.Primary, ImageType.Backdrop],
     },
     { signal },
   );
-  return response.data;
+  const raw = response.data.Items ?? [];
+  const hasMore = raw.length > PERSON_FILMOGRAPHY_PAGE_SIZE;
+  const items = hasMore ? raw.slice(0, PERSON_FILMOGRAPHY_PAGE_SIZE) : raw;
+  return {
+    ...response.data,
+    Items: items,
+    StartIndex: pageParam,
+    TotalRecordCount: hasMore
+      ? pageParam + PERSON_FILMOGRAPHY_PAGE_SIZE + 1
+      : pageParam + items.length,
+  };
+}
+
+/**
+ * Adult/online-only batched item-detail prefetch.
+ * Registers an individual `itemDetailQueryKey` query per ID backed by ONE shared
+ * `/Items?ids=...` Promise so tapping any item mid-batch adopts its exact
+ * in-flight query with zero duplicate HTTP request.
+ */
+export async function prefetchBatchItemDetails(
+  queryClient: QueryClient,
+  api: Api | null | undefined,
+  userId: string | null | undefined,
+  ids: readonly string[],
+): Promise<void> {
+  if (!api || !userId || !onlineManager.isOnline() || isKidContentFiltered(api))
+    return;
+
+  const seen = new Set<string>();
+  const uncached: string[] = [];
+  for (const rawId of ids) {
+    if (!rawId) continue;
+    const norm = normalizeId(rawId);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    if (
+      isQueryFreshOrFetching(
+        queryClient,
+        itemDetailQueryKey(rawId, DETAIL_ITEM_FIELDS),
+        Freshness.detail,
+      )
+    ) {
+      continue;
+    }
+    uncached.push(rawId);
+  }
+
+  if (uncached.length === 0) return;
+
+  if (uncached.length === 1) {
+    const id = uncached[0];
+    await queryClient.prefetchQuery({
+      queryKey: itemDetailQueryKey(id, DETAIL_ITEM_FIELDS),
+      queryFn: ({ signal }) =>
+        fetchItemDetail(api, userId, id, signal, DETAIL_ITEM_FIELDS, false),
+      staleTime: Freshness.detail,
+    });
+    return;
+  }
+
+  let sharedBatchPromise: Promise<Map<string, BaseItemDto>> | undefined;
+  const getBatch = (): Promise<Map<string, BaseItemDto>> => {
+    if (!sharedBatchPromise) {
+      sharedBatchPromise = getItemsApi(api)
+        .getItems({
+          userId,
+          ids: uncached,
+          fields: DETAIL_ITEM_FIELDS,
+          enableTotalRecordCount: false,
+          imageTypeLimit: 1,
+          enableImageTypes: [ImageType.Primary, ImageType.Backdrop],
+        })
+        .then((response) => {
+          const map = new Map<string, BaseItemDto>();
+          for (const item of response.data.Items ?? []) {
+            if (item.Id) map.set(normalizeId(item.Id), item);
+          }
+          return map;
+        });
+    }
+    return sharedBatchPromise;
+  };
+
+  await Promise.all(
+    uncached.map((id) =>
+      queryClient.prefetchQuery({
+        queryKey: itemDetailQueryKey(id, DETAIL_ITEM_FIELDS),
+        queryFn: async (ctx) => {
+          const map = await getBatch();
+          const found = map.get(normalizeId(id));
+          return (
+            found ??
+            fetchItemDetail(
+              api,
+              userId,
+              id,
+              ctx.signal,
+              DETAIL_ITEM_FIELDS,
+              false,
+            )
+          );
+        },
+        staleTime: Freshness.detail,
+      }),
+    ),
+  );
+}
+
+/**
+ * Adult/online-only batched person-detail prefetch.
+ * Shares ONE `/Items?ids=...` Promise across all uncached person IDs while
+ * populating each `["item", id, api.basePath, userId]` query entry directly.
+ */
+export async function prefetchBatchPersonDetails(
+  queryClient: QueryClient,
+  api: Api | null | undefined,
+  userId: string | null | undefined,
+  ids: readonly string[],
+): Promise<void> {
+  if (!api || !userId || !onlineManager.isOnline() || isKidContentFiltered(api))
+    return;
+
+  const seen = new Set<string>();
+  const uncached: string[] = [];
+  for (const rawId of ids) {
+    if (!rawId) continue;
+    const norm = normalizeId(rawId);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    if (
+      isQueryFreshOrFetching(
+        queryClient,
+        ["item", rawId, api.basePath, userId],
+        Freshness.person,
+      )
+    ) {
+      continue;
+    }
+    uncached.push(rawId);
+  }
+
+  if (uncached.length === 0) return;
+
+  if (uncached.length === 1) {
+    const id = uncached[0];
+    await queryClient.prefetchQuery({
+      queryKey: ["item", id, api.basePath, userId],
+      queryFn: ({ signal }) => fetchPersonDetail(api, userId, id, signal),
+      staleTime: Freshness.person,
+    });
+    return;
+  }
+
+  let sharedBatchPromise: Promise<Map<string, BaseItemDto>> | undefined;
+  const getBatch = (): Promise<Map<string, BaseItemDto>> => {
+    if (!sharedBatchPromise) {
+      sharedBatchPromise = getItemsApi(api)
+        .getItems({
+          userId,
+          ids: uncached,
+          fields: [ItemFields.Overview],
+          enableTotalRecordCount: false,
+          imageTypeLimit: 1,
+          enableImageTypes: [ImageType.Primary, ImageType.Backdrop],
+        })
+        .then((response) => {
+          const map = new Map<string, BaseItemDto>();
+          for (const item of response.data.Items ?? []) {
+            if (item.Id) map.set(normalizeId(item.Id), item);
+          }
+          return map;
+        });
+    }
+    return sharedBatchPromise;
+  };
+
+  await Promise.all(
+    uncached.map((id) =>
+      queryClient.prefetchQuery({
+        queryKey: ["item", id, api.basePath, userId],
+        queryFn: async (ctx) => {
+          const map = await getBatch();
+          const found = map.get(normalizeId(id));
+          return found ?? fetchPersonDetail(api, userId, id, ctx.signal);
+        },
+        staleTime: Freshness.person,
+      }),
+    ),
+  );
 }
 
 export interface PrefetchItemRouteOptions {
@@ -159,6 +404,10 @@ export interface PrefetchItemRouteOptions {
   isTV?: boolean;
   /** Remembered season index for a series (from `seasonIndexAtom`). */
   rememberedSeasonIndex?: number;
+  /** Window width for library landing grid sizing (default 390). */
+  screenWidth?: number;
+  /** Optional saved filter storage for library landing prefetch parity. */
+  storage?: LibraryFilterStorage;
 }
 
 /**
@@ -174,88 +423,96 @@ export function prefetchItemRoute(
   user: UserDto | null | undefined,
   item: BaseItemDto,
   options: PrefetchItemRouteOptions = {},
-): void {
+): Promise<void> {
   const isOffline = options.isOffline ?? false;
   const isTV = options.isTV ?? false;
-  if (isOffline || isTV || !api || !user?.Id || !item?.Id) return;
-  if (!onlineManager.isOnline()) return;
+  if (isOffline || isTV || !api || !user?.Id || !item?.Id) {
+    return Promise.resolve();
+  }
+  if (!onlineManager.isOnline()) return Promise.resolve();
 
   const userId = user.Id;
 
   // Kid profile branch: strictly kid-scoped keys with gcTime: 0
   if (user.Policy?.MaxParentalRating != null) {
     const scope = startupSessionKey(api.basePath, userId);
-    if (!scope) return;
+    if (!scope) return Promise.resolve();
 
     if (item.Type === "Series" || (item.Type === "Season" && item.SeriesId)) {
       const seriesId = item.Type === "Season" ? item.SeriesId! : item.Id;
-      void queryClient.prefetchQuery({
-        queryKey: itemDetailQueryKey(seriesId, KID_TITLE_FIELDS, scope),
-        queryFn: ({ signal }) =>
-          fetchItemDetail(
-            api,
-            userId,
-            seriesId,
-            signal,
-            KID_TITLE_FIELDS,
-            false,
-          ),
-        staleTime: Freshness.detail,
-        gcTime: 0,
-      });
-      void queryClient.prefetchQuery({
-        queryKey: ["seasons", seriesId, "kid", scope],
-        queryFn: ({ signal }) =>
-          getTvShowsApi(api)
-            .getSeasons(
-              { userId, seriesId, fields: ["Overview", "ItemCounts"] },
-              { signal },
-            )
-            .then((r) => r.data.Items ?? []),
-        staleTime: Freshness.detail,
-        gcTime: 0,
-      });
-      if (item.Type === "Season" && item.Id) {
-        void queryClient.prefetchQuery({
-          queryKey: ["kid-episodes", seriesId, item.Id, scope],
+      const tasks: Promise<unknown>[] = [
+        queryClient.prefetchQuery({
+          queryKey: itemDetailQueryKey(seriesId, KID_TITLE_FIELDS, scope),
+          queryFn: ({ signal }) =>
+            fetchItemDetail(
+              api,
+              userId,
+              seriesId,
+              signal,
+              KID_TITLE_FIELDS,
+              false,
+            ),
+          staleTime: Freshness.detail,
+          gcTime: 0,
+        }),
+        queryClient.prefetchQuery({
+          queryKey: ["seasons", seriesId, "kid", scope],
           queryFn: ({ signal }) =>
             getTvShowsApi(api)
-              .getEpisodes(
-                {
-                  userId,
-                  seriesId,
-                  seasonId: item.Id,
-                  fields: ["Overview"],
-                  imageTypeLimit: 1,
-                  enableImageTypes: ["Primary"],
-                },
+              .getSeasons(
+                { userId, seriesId, fields: ["Overview", "ItemCounts"] },
                 { signal },
               )
               .then((r) => r.data.Items ?? []),
           staleTime: Freshness.detail,
           gcTime: 0,
-        });
+        }),
+      ];
+      if (item.Type === "Season" && item.Id) {
+        tasks.push(
+          queryClient.prefetchQuery({
+            queryKey: ["kid-episodes", seriesId, item.Id, scope],
+            queryFn: ({ signal }) =>
+              getTvShowsApi(api)
+                .getEpisodes(
+                  {
+                    userId,
+                    seriesId,
+                    seasonId: item.Id,
+                    fields: ["Overview"],
+                    imageTypeLimit: 1,
+                    enableImageTypes: [ImageType.Primary],
+                  },
+                  { signal },
+                )
+                .then((r) => r.data.Items ?? []),
+            staleTime: Freshness.detail,
+            gcTime: 0,
+          }),
+        );
       }
-      return;
+      return Promise.all(tasks).then(() => undefined);
     }
 
     if (item.Type === "Movie" || item.Type === "Episode") {
-      void queryClient.prefetchQuery({
-        queryKey: itemDetailQueryKey(item.Id, KID_TITLE_FIELDS, scope),
-        queryFn: ({ signal }) =>
-          fetchItemDetail(
-            api,
-            userId,
-            item.Id!,
-            signal,
-            KID_TITLE_FIELDS,
-            false,
-          ),
-        staleTime: Freshness.detail,
-        gcTime: 0,
-      });
+      return queryClient
+        .prefetchQuery({
+          queryKey: itemDetailQueryKey(item.Id, KID_TITLE_FIELDS, scope),
+          queryFn: ({ signal }) =>
+            fetchItemDetail(
+              api,
+              userId,
+              item.Id!,
+              signal,
+              KID_TITLE_FIELDS,
+              false,
+            ),
+          staleTime: Freshness.detail,
+          gcTime: 0,
+        })
+        .then(() => undefined);
     }
-    return;
+    return Promise.resolve();
   }
 
   // Adult mobile branch
@@ -267,134 +524,130 @@ export function prefetchItemRoute(
         ? options.rememberedSeasonIndex
         : 1;
 
-    void queryClient.prefetchQuery({
-      queryKey: ["series", seriesId, false, 0],
-      queryFn: ({ signal }) =>
-        fetchSeriesDetail(api, userId, seriesId, signal, false),
-      staleTime: Freshness.detail,
-    });
-    void queryClient.prefetchQuery({
-      queryKey: ["seasons", seriesId, false, 0],
-      queryFn: ({ signal }) =>
-        fetchSeriesSeasons(api, userId, seriesId, signal, false),
-      staleTime: Freshness.detail,
-    });
-    void queryClient.prefetchQuery({
-      queryKey: ["nextUp", seriesId],
-      queryFn: ({ signal }) =>
-        fetchNextUpForSeries(api, userId, seriesId, signal, false),
-      staleTime: Freshness.default,
-    });
-    // Collapse the 2-RTT seasons -> episodes waterfall into RTT 1 and seed the
-    // canonical seasonId cache key immediately so SeasonPicker never fires a 2nd RTT.
-    void queryClient.prefetchQuery({
-      queryKey: seasonNumberEpisodesQueryKey(seriesId, targetSeason),
-      queryFn: async ({ signal }) => {
-        const items = await fetchSeasonEpisodes({
-          api,
-          userId,
-          seriesId,
-          season: targetSeason,
-          signal,
-          isTV: false,
-        });
-        const resolvedSeasonId = items[0]?.SeasonId;
-        if (resolvedSeasonId) {
-          queryClient.setQueryData(
-            seasonEpisodesQueryKey(seriesId, resolvedSeasonId),
-            items,
-          );
-        }
-        return items;
-      },
-      staleTime: Freshness.detail,
-    });
-    return;
+    return Promise.all([
+      queryClient.prefetchQuery({
+        queryKey: ["series", seriesId, false, 0],
+        queryFn: ({ signal }) =>
+          fetchSeriesDetail(api, userId, seriesId, signal, false),
+        staleTime: Freshness.detail,
+      }),
+      queryClient.prefetchQuery({
+        queryKey: ["seasons", seriesId, false, 0],
+        queryFn: ({ signal }) =>
+          fetchSeriesSeasons(api, userId, seriesId, signal, false),
+        staleTime: Freshness.detail,
+      }),
+      queryClient.prefetchQuery({
+        queryKey: ["nextUp", seriesId],
+        queryFn: ({ signal }) =>
+          fetchNextUpForSeries(api, userId, seriesId, signal, false),
+        staleTime: Freshness.default,
+      }),
+      // Collapse the 2-RTT seasons -> episodes waterfall into RTT 1 and seed the
+      // canonical seasonId cache key immediately so SeasonPicker never fires a 2nd RTT.
+      queryClient.prefetchQuery({
+        queryKey: seasonNumberEpisodesQueryKey(seriesId, targetSeason),
+        queryFn: async ({ signal }) => {
+          const items = await fetchSeasonEpisodes({
+            api,
+            userId,
+            seriesId,
+            season: targetSeason,
+            signal,
+            isTV: false,
+          });
+          const resolvedSeasonId = items[0]?.SeasonId;
+          if (resolvedSeasonId) {
+            queryClient.setQueryData(
+              seasonEpisodesQueryKey(seriesId, resolvedSeasonId),
+              items,
+            );
+          }
+          return items;
+        },
+        staleTime: Freshness.detail,
+      }),
+    ]).then(() => undefined);
   }
 
   if (item.Type === "Season" && item.SeriesId) {
     const seriesId = item.SeriesId;
     const seasonId = item.Id;
 
-    void queryClient.prefetchQuery({
-      queryKey: ["series", seriesId, false, 0],
-      queryFn: ({ signal }) =>
-        fetchSeriesDetail(api, userId, seriesId, signal, false),
-      staleTime: Freshness.detail,
-    });
-    void queryClient.prefetchQuery({
-      queryKey: ["seasons", seriesId, false, 0],
-      queryFn: ({ signal }) =>
-        fetchSeriesSeasons(api, userId, seriesId, signal, false),
-      staleTime: Freshness.detail,
-    });
-    void queryClient.prefetchQuery({
-      queryKey: seasonEpisodesQueryKey(seriesId, seasonId),
-      queryFn: ({ signal }) =>
-        fetchSeasonEpisodes({
-          api,
-          userId,
-          seriesId,
-          seasonId,
-          signal,
-          isTV: false,
-        }),
-      staleTime: Freshness.detail,
-    });
-    void queryClient.prefetchQuery({
-      queryKey: ["nextUp", seriesId],
-      queryFn: ({ signal }) =>
-        fetchNextUpForSeries(api, userId, seriesId, signal, false),
-      staleTime: Freshness.default,
-    });
-    return;
+    return Promise.all([
+      queryClient.prefetchQuery({
+        queryKey: ["series", seriesId, false, 0],
+        queryFn: ({ signal }) =>
+          fetchSeriesDetail(api, userId, seriesId, signal, false),
+        staleTime: Freshness.detail,
+      }),
+      queryClient.prefetchQuery({
+        queryKey: ["seasons", seriesId, false, 0],
+        queryFn: ({ signal }) =>
+          fetchSeriesSeasons(api, userId, seriesId, signal, false),
+        staleTime: Freshness.detail,
+      }),
+      queryClient.prefetchQuery({
+        queryKey: seasonEpisodesQueryKey(seriesId, seasonId),
+        queryFn: ({ signal }) =>
+          fetchSeasonEpisodes({
+            api,
+            userId,
+            seriesId,
+            seasonId,
+            signal,
+            isTV: false,
+          }),
+        staleTime: Freshness.detail,
+      }),
+      queryClient.prefetchQuery({
+        queryKey: ["nextUp", seriesId],
+        queryFn: ({ signal }) =>
+          fetchNextUpForSeries(api, userId, seriesId, signal, false),
+        staleTime: Freshness.default,
+      }),
+    ]).then(() => undefined);
   }
 
   if (item.Type === "Person") {
     const personId = item.Id;
-    void queryClient.prefetchQuery({
-      queryKey: ["item", personId, api.basePath, userId],
-      queryFn: ({ signal }) =>
-        getUserItemData({ api, userId, itemId: personId, signal }),
-      staleTime: Freshness.person,
-    });
-    void queryClient.prefetchInfiniteQuery({
-      queryKey: ["actor", "movies", personId, api.basePath, userId],
-      queryFn: ({ pageParam, signal }) =>
-        fetchPersonFilmographyPage(api, userId, personId, pageParam, signal),
-      initialPageParam: 0,
-      staleTime: Freshness.person,
-    });
-    return;
+    return Promise.all([
+      queryClient.prefetchQuery({
+        queryKey: ["item", personId, api.basePath, userId],
+        queryFn: ({ signal }) =>
+          fetchPersonDetail(api, userId, personId, signal),
+        staleTime: Freshness.person,
+      }),
+      queryClient.prefetchInfiniteQuery({
+        queryKey: ["actor", "movies", personId, api.basePath, userId],
+        queryFn: ({ pageParam, signal }) =>
+          fetchPersonFilmographyPage(api, userId, personId, pageParam, signal),
+        initialPageParam: 0,
+        staleTime: Freshness.person,
+      }),
+    ]).then(() => undefined);
   }
 
   if (item.Type === "BoxSet" && Array.isArray(item.Tags)) {
     if (item.Tags.includes(STREAMING_COLLECTION_TAG)) {
-      void queryClient.prefetchInfiniteQuery(
-        streamingCollectionPage0QueryOptions(api, userId, item.Id),
-      );
+      return queryClient
+        .prefetchInfiniteQuery(
+          streamingCollectionPage0QueryOptions(api, userId, item.Id),
+        )
+        .then(() => undefined);
     }
-    return;
+    return Promise.resolve();
   }
 
-  if (item.Type === "CollectionFolder") {
-    if (item.CollectionType === "movies" || item.CollectionType === "tvshows") {
-      const target = {
-        id: item.Id,
-        movies: item.CollectionType === "movies",
-      };
-      void queryClient.prefetchQuery({
-        queryKey: ["library-recommended", item.Id, userId, "released"],
-        queryFn: ({ signal }) => loadJustReleased(api, userId, target, signal),
-        staleTime: Freshness.catalog,
-      });
-      void queryClient.prefetchQuery({
-        queryKey: ["library-recommended", item.Id, userId, "added"],
-        queryFn: ({ signal }) => loadJustAdded(api, userId, target, signal),
-        staleTime: Freshness.catalog,
-      });
-    }
-    return;
+  if (item.Type === "CollectionFolder" || item.Type === "Playlist") {
+    return prefetchLibraryLanding(
+      queryClient,
+      api,
+      userId,
+      item,
+      options.screenWidth ?? DEFAULT_SCREEN_WIDTH,
+      { storage: options.storage },
+    );
   }
 
   if (
@@ -403,33 +656,40 @@ export function prefetchItemRoute(
     item.Type === "Video" ||
     item.Type === "MusicVideo"
   ) {
-    void queryClient.prefetchQuery({
-      queryKey: itemDetailQueryKey(item.Id, DETAIL_ITEM_FIELDS),
-      queryFn: ({ signal }) =>
-        fetchItemDetail(
-          api,
-          userId,
-          item.Id!,
-          signal,
-          DETAIL_ITEM_FIELDS,
-          false,
-        ),
-      staleTime: Freshness.detail,
-    });
-    if (item.Type === "Episode" && item.SeriesId && item.SeasonId) {
-      void queryClient.prefetchQuery({
-        queryKey: seasonEpisodesQueryKey(item.SeriesId, item.SeasonId),
+    const tasks: Promise<unknown>[] = [
+      queryClient.prefetchQuery({
+        queryKey: itemDetailQueryKey(item.Id, DETAIL_ITEM_FIELDS),
         queryFn: ({ signal }) =>
-          fetchSeasonEpisodes({
+          fetchItemDetail(
             api,
             userId,
-            seriesId: item.SeriesId!,
-            seasonId: item.SeasonId!,
+            item.Id!,
             signal,
-            isTV: false,
-          }),
+            DETAIL_ITEM_FIELDS,
+            false,
+          ),
         staleTime: Freshness.detail,
-      });
+      }),
+    ];
+    if (item.Type === "Episode" && item.SeriesId && item.SeasonId) {
+      tasks.push(
+        queryClient.prefetchQuery({
+          queryKey: seasonEpisodesQueryKey(item.SeriesId, item.SeasonId),
+          queryFn: ({ signal }) =>
+            fetchSeasonEpisodes({
+              api,
+              userId,
+              seriesId: item.SeriesId!,
+              seasonId: item.SeasonId!,
+              signal,
+              isTV: false,
+            }),
+          staleTime: Freshness.detail,
+        }),
+      );
     }
+    return Promise.all(tasks).then(() => undefined);
   }
+
+  return Promise.resolve();
 }

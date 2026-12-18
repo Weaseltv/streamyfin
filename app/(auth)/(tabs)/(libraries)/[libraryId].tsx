@@ -1,11 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import type { ItemsApiGetItemsRequest } from "@jellyfin/sdk/lib/generated-client/api/items-api";
-import type {
-  BaseItemDto,
-  BaseItemDtoQueryResult,
+import {
+  type BaseItemDto,
+  type BaseItemDtoQueryResult,
   ItemFields,
-  ItemFilter,
-  ItemSortBy,
+  type ItemFilter,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import {
   getFilterApi,
@@ -127,6 +126,20 @@ import {
 import { storage } from "@/utils/mmkv";
 import { markNavTap, useNavTimingStage } from "@/utils/navTiming";
 import { FAVORITES_PREFIX } from "@/utils/query/favorites";
+import { libraryCountQueryOptions } from "@/utils/query/libraryCount";
+import {
+  allCollectionsQueryOptions,
+  buildLibraryGridRequest,
+  COLLECTIONS_STALE_MS,
+  deduplicatedSortBy,
+  isRecommendedLibrary,
+  isUnfilteredLibraryGrid,
+  LIBRARY_GRID_GAP,
+  libraryGridColumns,
+  libraryGridPageSize,
+  libraryGridQueryOptions,
+  resolveInitialMobileFilters,
+} from "@/utils/query/libraryQueries";
 import { userViewsQuery } from "@/utils/query/userViews";
 import { loadRandomItem } from "@/utils/randomItem";
 import { holdTappedCard } from "@/utils/tappedCard";
@@ -139,7 +152,7 @@ type LibraryRouteParams = {
   fromSeeAll?: string;
 };
 
-const GRID_GAP = 10;
+const GRID_GAP = LIBRARY_GRID_GAP;
 const SEPARATOR_STYLE = { width: GRID_GAP, height: GRID_GAP } as const;
 const GridSeparator = () => <View style={SEPARATOR_STYLE} />;
 
@@ -175,24 +188,11 @@ const GROUPS_ROW_STYLE = {
 
 const SORT_BY_KEYS: SortByOption[] = sortOptions.map((s) => s.key);
 const SORT_ORDER_KEYS: SortOrderOption[] = sortOrderOptions.map((s) => s.key);
-const COLLECTIONS_STALE_MS = 10 * 60 * 1000;
 
 const TV_ITEM_GAP = 20;
 const TV_HORIZONTAL_PADDING = 60;
 const _TV_SCALE_PADDING = 20;
 const TV_PLAYLIST_SQUARE_SIZE = 180;
-
-const STANDARD_FIELDS: ItemFields[] = ["PrimaryImageAspectRatio", "SortName"];
-// Include Tags (for streaming vs regular BoxSet detection) and Settings (which
-// attaches DisplayOrder in Jellyfin's DtoService; DisplayOrder is not itself an
-// ItemFields enum value) so every Collections card gets a 0-RTT stand-in.
-const COLLECTIONS_FIELDS: ItemFields[] = [
-  "PrimaryImageAspectRatio",
-  "SortName",
-  "ChildCount",
-  "Tags",
-  "Settings",
-];
 
 function readSavedPreferenceMap<T>(key: string): Record<string, T> {
   const raw = storage.getString(key);
@@ -220,59 +220,6 @@ function savePreferenceEntry<T>(
     next[libraryId] = value;
   }
   setAtomValue(next);
-}
-
-function resolveInitialMobileFilters(params: LibraryRouteParams) {
-  const { libraryId } = params;
-  const sortByPrefs = readSavedPreferenceMap<SortByOption>("sortByPreference");
-  const sortOrderPrefs = readSavedPreferenceMap<SortOrderOption>(
-    "sortOrderPreference",
-  );
-  const filterByPrefs =
-    readSavedPreferenceMap<FilterByOption>("filterByPreference");
-  const genrePrefs = readSavedPreferenceMap<string[]>("genrePreference");
-  const yearPrefs = readSavedPreferenceMap<string[]>("yearPreference");
-  const tagPrefs = readSavedPreferenceMap<string[]>("tagPreference");
-
-  const urlSortBy = params.sortBy as SortByOption | undefined;
-  const urlSortOrder = params.sortOrder as SortOrderOption | undefined;
-  const urlFilterBy = params.filterBy as FilterByOption | undefined;
-
-  const sortBy: SortByOption[] = [
-    urlSortBy && Object.values(SortByOption).includes(urlSortBy)
-      ? urlSortBy
-      : sortByPrefs[libraryId] || SortByOption.SortName,
-  ];
-  const sortOrder: SortOrderOption[] = [
-    urlSortOrder && Object.values(SortOrderOption).includes(urlSortOrder)
-      ? urlSortOrder
-      : sortOrderPrefs[libraryId] || SortOrderOption.Ascending,
-  ];
-  const filterBy: FilterByOption[] =
-    urlFilterBy && Object.values(FilterByOption).includes(urlFilterBy)
-      ? [urlFilterBy]
-      : filterByPrefs[libraryId]
-        ? [filterByPrefs[libraryId]]
-        : [];
-
-  return {
-    sortBy,
-    sortOrder,
-    filterBy,
-    selectedGenres: genrePrefs[libraryId] ?? [],
-    selectedYears: yearPrefs[libraryId] ?? [],
-    selectedTags: tagPrefs[libraryId] ?? [],
-  };
-}
-
-function deduplicatedSortBy(primary: SortByOption): ItemSortBy[] {
-  if (primary === SortByOption.SortName) {
-    return [SortByOption.SortName, SortByOption.ProductionYear];
-  }
-  if (primary === SortByOption.ProductionYear) {
-    return [SortByOption.ProductionYear, SortByOption.SortName];
-  }
-  return [primary, SortByOption.SortName, SortByOption.ProductionYear];
 }
 
 /**
@@ -363,7 +310,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   // Synchronous local per-screen filter state (URL param > MMKV > default):
   // eliminates `filtersReady` Render-1 block and cross-library atom clobbering.
   const initialFilters = useMemo(
-    () => resolveInitialMobileFilters(searchParams),
+    () => resolveInitialMobileFilters(searchParams, storage),
     // Only computed once for lazy state initialization; updates handled below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -394,7 +341,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   useEffect(() => {
     if (prevInitKeyRef.current === initKey) return;
     prevInitKeyRef.current = initKey;
-    const next = resolveInitialMobileFilters(searchParams);
+    const next = resolveInitialMobileFilters(searchParams, storage);
     setSelectedGenres(next.selectedGenres);
     setSelectedYears(next.selectedYears);
     setSelectedTags(next.selectedTags);
@@ -609,18 +556,15 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   // Synchronous column calculation from useWindowDimensions (no async
   // useOrientation UNKNOWN -> PORTRAIT_UP remount).
   const nrOfCols = useMemo(
-    () =>
-      Math.max(
-        2,
-        Math.floor(
-          (screenWidth - Sizes.gutter * 2 + GRID_GAP) / (100 + GRID_GAP),
-        ),
-      ),
+    () => libraryGridColumns(screenWidth),
     [screenWidth],
   );
 
   // Whole rows keep prepended pages aligned, including tablets/landscape.
-  const pageSize = Math.ceil(36 / nrOfCols) * nrOfCols;
+  const pageSize = useMemo(
+    () => libraryGridPageSize(screenWidth),
+    [screenWidth],
+  );
 
   // Read the library's entry from Home/Library tab's cached userViews first;
   // only call GET /Items/{libraryId} when not in userViews (e.g., Playlists
@@ -662,11 +606,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   useSetPageAccent(library ? accent : undefined);
 
   // Movies and TV Shows (not Stand Up Comedy or Sports) have a Recommended view
-  const mainLibrary =
-    (library?.CollectionType === "movies" ||
-      library?.CollectionType === "tvshows") &&
-    accent !== NeonBoard.standup &&
-    accent !== NeonBoard.sports;
+  const mainLibrary = isRecommendedLibrary(library);
   const inRecommendedMode = mainLibrary && view === "recommended";
   const collectionsLibrary = library?.CollectionType === "boxsets";
 
@@ -701,59 +641,55 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     [screenWidth, nrOfCols, insets.left, insets.right, railGutter],
   );
 
-  const itemQuery = useMemo((): ItemsApiGetItemsRequest => {
-    const itemType = libraryGridItemType(collectionType);
-    return {
-      userId: user?.Id,
-      parentId: libraryId,
-      sortBy: deduplicatedSortBy(sortBy[0]),
-      sortOrder: [sortOrder[0]],
-      enableImageTypes: collectionsLibrary
-        ? ["Primary"]
-        : ["Primary", "Backdrop"],
-      filters: filterBy as ItemFilter[],
-      // BoxSets sit directly under Collections; other libraries need recursive for merged versions.
-      recursive: !collectionsLibrary,
-      imageTypeLimit: 1,
-      fields: collectionsLibrary ? COLLECTIONS_FIELDS : STANDARD_FIELDS,
-      genres: selectedGenres,
-      // A Collections group button filters by its group tag
-      tags: group ? [groupTag(group)] : selectedTags,
-      years: selectedYears.map((year) => Number.parseInt(year, 10)),
-      includeItemTypes: itemType ? [itemType] : undefined,
-      searchTerm: searchTerm || undefined,
-    };
-  }, [
-    user?.Id,
-    libraryId,
-    collectionType,
-    collectionsLibrary,
+  const isUnfiltered = isUnfilteredLibraryGrid({
+    searchTerm,
     selectedGenres,
     selectedYears,
     selectedTags,
-    sortBy,
-    sortOrder,
     filterBy,
-    searchTerm,
     group,
-  ]);
+  });
 
-  const fetchItems = useCallback(
-    async ({
-      pageParam,
-      signal,
-    }: {
-      pageParam: number;
-      signal?: AbortSignal;
-    }): Promise<BaseItemDtoQueryResult | null> => {
-      if (!api || !libraryKnown) return null;
-      const response = await getItemsApi(api).getItems(
-        { ...itemQuery, limit: pageSize, startIndex: pageParam },
-        { signal },
-      );
-      return response.data || null;
-    },
-    [api, libraryKnown, itemQuery, pageSize],
+  const itemQuery = useMemo(
+    () =>
+      buildLibraryGridRequest({
+        userId: user?.Id,
+        libraryId,
+        collectionType,
+        selectedGenres,
+        selectedYears,
+        selectedTags,
+        sortBy,
+        sortOrder,
+        filterBy,
+        searchTerm,
+        group,
+      }),
+    [
+      user?.Id,
+      libraryId,
+      collectionType,
+      selectedGenres,
+      selectedYears,
+      selectedTags,
+      sortBy,
+      sortOrder,
+      filterBy,
+      searchTerm,
+      group,
+    ],
+  );
+
+  // Read cached library count (populated by Libraries tab / Home idle warm)
+  // so PageHead tally and alphabet rail render immediately on Frame 1 even
+  // when unfiltered grid pages omit TotalRecordCount.
+  const { data: cachedLibraryCount } = useQuery(
+    libraryCountQueryOptions(
+      api,
+      user?.Id,
+      { Id: libraryId, CollectionType: collectionType },
+      { enabled: false },
+    ),
   );
 
   const {
@@ -766,12 +702,12 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     isLoading,
     isError,
     refetch,
-  } = useInfiniteQuery({
-    queryKey: [
-      "library-items",
+  } = useInfiniteQuery(
+    libraryGridQueryOptions({
+      api,
+      userId: user?.Id,
       libraryId,
-      api?.basePath,
-      user?.Id,
+      collectionType,
       selectedGenres,
       selectedYears,
       selectedTags,
@@ -782,74 +718,24 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
       jumpStart,
       pageSize,
       group,
-    ],
-    queryFn: fetchItems,
-    getNextPageParam: (lastPage, _pages, lastPageParam) =>
-      getNextLibraryPage(lastPage, lastPageParam),
-    getPreviousPageParam: (_firstPage, _pages, firstPageParam) =>
-      getPreviousLibraryPage(firstPageParam, pageSize),
-    initialPageParam: jumpStart,
-    staleTime:
-      filterBy.length > 0 ||
-      sortBy.some((value) =>
-        [
-          SortByOption.DatePlayed,
-          SortByOption.PlayCount,
-          SortByOption.Random,
-        ].includes(value),
-      )
-        ? 0
-        : Freshness.catalog,
-    enabled:
-      !!api &&
-      !!user?.Id &&
-      !!library &&
-      !groupedCollections &&
-      !inRecommendedMode,
-  });
+      enabled: libraryKnown && !groupedCollections && !inRecommendedMode,
+    }),
+  );
 
-  // Collections library: fetch all BoxSets once with Primary-only images,
-  // Tags + DisplayOrder (enabling 0-RTT collection tapped-card stand-in), and
-  // recursive: false — alongside a parallel <1KB favorites-only ID query
-  // (replacing the old 676-item enableUserData: true second download).
+  // Collections library: Phase 1 fetches all BoxSets with single-column
+  // SortName sort, Primary-only images, Tags + Settings (DisplayOrder for
+  // 0-RTT tapped-card stand-in), and NO ChildCount. Phase 2 defers favorites
+  // and ChildCount until Phase 1 settles so the grid renders immediately.
   const {
     data: collectionsPlain,
     isFetching: allCollectionsFetching,
     isError: allCollectionsError,
     refetch: refetchAllCollections,
-  } = useQuery({
-    queryKey: [
-      "library-items",
-      libraryId,
-      "all-collections",
-      api?.basePath,
-      user?.Id,
-      sortOrder,
-      "plain",
-    ],
-    queryFn: async ({ signal }) => {
-      if (!api || !user?.Id) return [];
-      const response = await getItemsApi(api).getItems(
-        {
-          userId: user.Id,
-          parentId: libraryId,
-          includeItemTypes: ["BoxSet"],
-          recursive: false,
-          sortBy: [SortByOption.SortName, SortByOption.ProductionYear],
-          sortOrder: [sortOrder[0]],
-          enableImageTypes: ["Primary"],
-          imageTypeLimit: 1,
-          fields: COLLECTIONS_FIELDS,
-          enableUserData: false,
-          enableTotalRecordCount: false,
-        },
-        { signal },
-      );
-      return response.data.Items ?? [];
-    },
-    enabled: collectionsLibrary && !!api && !!user?.Id,
-    staleTime: COLLECTIONS_STALE_MS,
-  });
+  } = useQuery(
+    allCollectionsQueryOptions(api, user?.Id, libraryId, sortOrder[0], {
+      enabled: collectionsLibrary,
+    }),
+  );
 
   const { data: favoriteCollectionIds } = useQuery({
     queryKey: [
@@ -879,23 +765,61 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
         .map((item) => item.Id)
         .filter((id): id is string => Boolean(id));
     },
-    enabled: collectionsLibrary && !!api && !!user?.Id,
+    enabled: collectionsLibrary && !!collectionsPlain && !!api && !!user?.Id,
+    staleTime: COLLECTIONS_STALE_MS,
+  });
+
+  const { data: collectionCounts } = useQuery({
+    queryKey: ["collection-counts", api?.basePath, user?.Id, libraryId],
+    queryFn: async ({ signal }): Promise<Record<string, number>> => {
+      if (!api || !user?.Id) return {};
+      const response = await getItemsApi(api).getItems(
+        {
+          userId: user.Id,
+          parentId: libraryId,
+          includeItemTypes: ["BoxSet"],
+          recursive: false,
+          enableImages: false,
+          enableUserData: false,
+          enableTotalRecordCount: false,
+          fields: [ItemFields.ChildCount],
+        },
+        { signal },
+      );
+      const counts: Record<string, number> = {};
+      for (const item of response.data.Items ?? []) {
+        if (item.Id && typeof item.ChildCount === "number") {
+          counts[item.Id] = item.ChildCount;
+        }
+      }
+      return counts;
+    },
+    enabled:
+      collectionsLibrary && !!collectionsPlain?.length && !!api && !!user?.Id,
     staleTime: COLLECTIONS_STALE_MS,
   });
 
   const allCollections = useMemo(() => {
     if (!collectionsPlain) return undefined;
-    if (!favoriteCollectionIds?.length) return collectionsPlain;
-    const favSet = new Set(favoriteCollectionIds);
-    return collectionsPlain.map((item) =>
-      item.Id && favSet.has(item.Id)
-        ? {
-            ...item,
-            UserData: { ...item.UserData, IsFavorite: true },
-          }
-        : item,
-    );
-  }, [collectionsPlain, favoriteCollectionIds]);
+    const hasFavorites = (favoriteCollectionIds?.length ?? 0) > 0;
+    const hasCounts =
+      collectionCounts !== undefined &&
+      Object.keys(collectionCounts).length > 0;
+    if (!hasFavorites && !hasCounts) return collectionsPlain;
+    const favSet = hasFavorites ? new Set(favoriteCollectionIds) : null;
+    return collectionsPlain.map((item) => {
+      const id = item.Id;
+      if (!id) return item;
+      const isFav = favSet?.has(id) ?? false;
+      const count = hasCounts ? collectionCounts[id] : undefined;
+      if (!isFav && count === undefined) return item;
+      return {
+        ...item,
+        ...(isFav ? { UserData: { ...item.UserData, IsFavorite: true } } : {}),
+        ...(count !== undefined ? { ChildCount: count } : {}),
+      };
+    });
+  }, [collectionsPlain, favoriteCollectionIds, collectionCounts]);
 
   const groups = useMemo(
     () => orderedGroups(allCollections ?? []),
@@ -1001,6 +925,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
             limit,
             enableImages: false,
             enableUserData: false,
+            enableTotalRecordCount: true,
             fields: ["SortName"],
           },
           { signal },
@@ -1023,9 +948,18 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     () => alphabet?.entries.map((entry) => entry.letter) ?? [],
     [alphabet],
   );
+  const firstPageTotal = data?.pages?.[0]?.TotalRecordCount;
+  const serverTotalCount = isUnfiltered
+    ? firstPageTotal && firstPageTotal > 0
+      ? firstPageTotal
+      : undefined
+    : firstPageTotal;
   const totalCount = groupedCollections
-    ? allCollections?.length
-    : (data?.pages?.[0]?.TotalRecordCount ?? alphabet?.totalCount);
+    ? (allCollections?.length ??
+      (isUnfiltered ? cachedLibraryCount : undefined))
+    : (serverTotalCount ??
+      (isUnfiltered ? cachedLibraryCount : undefined) ??
+      alphabet?.totalCount);
   const showAlphabet =
     nameSorted && !groupedCollections && (totalCount ?? 0) > pageSize;
 

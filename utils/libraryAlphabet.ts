@@ -84,13 +84,16 @@ export async function loadLibraryAlphabet(
 export function getNextLibraryPage(
   page: BaseItemDtoQueryResult | null,
   startIndex: number,
+  pageSize?: number,
 ) {
   const count = page?.Items?.length ?? 0;
   if (!count) return undefined;
   const next = startIndex + count;
-  return page?.TotalRecordCount !== undefined && next >= page.TotalRecordCount
-    ? undefined
-    : next;
+  if (page?.TotalRecordCount && page.TotalRecordCount > 0) {
+    return next >= page.TotalRecordCount ? undefined : next;
+  }
+  if (pageSize !== undefined && count < pageSize) return undefined;
+  return next;
 }
 
 export function getPreviousLibraryPage(startIndex: number, pageSize: number) {

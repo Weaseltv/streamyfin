@@ -33,6 +33,7 @@ const ROW_STYLE = {
 
 interface MovieCardProps {
   item: BaseItemDto;
+  sizeBytes?: number;
 }
 
 /**
@@ -43,6 +44,7 @@ interface MovieCardProps {
  */
 export const MovieCard: React.FC<MovieCardProps> = memo(function MovieCard({
   item,
+  sizeBytes,
 }: MovieCardProps) {
   const { deleteFile } = useDownloadActions();
   const confirmDelete = useConfirmDelete();
@@ -57,7 +59,10 @@ export const MovieCard: React.FC<MovieCardProps> = memo(function MovieCard({
     () => (thumbnailUri ? { uri: thumbnailUri } : undefined),
     [thumbnailUri],
   );
-  const sizeItems = useMemo(() => [item], [item]);
+  const sizeItems = useMemo(
+    () => (sizeBytes === undefined ? [item] : null),
+    [item, sizeBytes],
+  );
 
   const handleDeleteFile = useCallback(() => {
     if (item.Id) {
@@ -129,7 +134,13 @@ export const MovieCard: React.FC<MovieCardProps> = memo(function MovieCard({
               .join(" · ")}
             {" · "}
           </Text>
-          <DownloadSize items={sizeItems} />
+          {sizeBytes !== undefined ? (
+            <Text variant='meta' muted>
+              {sizeBytes.bytesToReadable()}
+            </Text>
+          ) : (
+            <DownloadSize items={sizeItems!} />
+          )}
         </View>
       </View>
       <Feather name='download' size={18} color={NeonBoard.green} />

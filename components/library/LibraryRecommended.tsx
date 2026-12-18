@@ -119,7 +119,7 @@ export const LibraryRecommended: React.FC<{
             loadStreamingOrder(userId),
           )
         : Promise.resolve([]),
-    enabled: !!api && !!userId,
+    enabled: initialRowsSettled && !!api && !!userId,
     staleTime: Freshness.catalog,
   });
 
@@ -241,6 +241,9 @@ export const LibraryRecommended: React.FC<{
         accent={accent}
         queryKey={["library-recommended", libraryId, userId, row.key]}
         queryFn={({ signal }) => row.load(signal)}
+        enabled={
+          row.key === "released" || row.key === "added" || initialRowsSettled
+        }
         hideIfEmpty
         style={ROW_STYLE}
         onSettled={
@@ -252,7 +255,14 @@ export const LibraryRecommended: React.FC<{
         }
       />
     ),
-    [accent, libraryId, userId, onReleasedSettled, onAddedSettled],
+    [
+      accent,
+      libraryId,
+      userId,
+      initialRowsSettled,
+      onReleasedSettled,
+      onAddedSettled,
+    ],
   );
 
   // An element, not a component, so the head is not remounted on a render.
@@ -294,6 +304,7 @@ export const LibraryRecommended: React.FC<{
   return (
     <FlashList
       data={rows}
+      extraData={initialRowsSettled}
       keyExtractor={rowId}
       getItemType={rowId}
       renderItem={renderRow}

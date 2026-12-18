@@ -1,4 +1,5 @@
 import { Feather } from "@expo/vector-icons";
+import i18next from "i18next";
 import React, {
   useCallback,
   useEffect,
@@ -11,6 +12,7 @@ import { Platform, StyleSheet, TouchableOpacity, View } from "react-native";
 import {
   type MenuAnchor,
   type MenuIconName,
+  type MenuRow,
   useMenuPopover,
 } from "@/components/common/MenuPopover";
 import {
@@ -54,6 +56,7 @@ const useAndroidMenu = Platform.OS === "android" && !Platform.isTV;
 const fixedOrder = useSwiftUI ? [menuOrder("fixed")] : [];
 
 const noop = () => {};
+const EMPTY_MENU_ROWS: MenuRow[] = [];
 
 // Option types
 export type RadioOption<T = any> = {
@@ -97,7 +100,7 @@ export type OptionGroup = {
   showSelection?: boolean;
 };
 
-interface PlatformDropdownProps {
+export interface PlatformDropdownProps {
   trigger?: React.ReactNode;
   /**
    * Primitive trigger label rendered via `DropdownTrigger` when `trigger` is
@@ -109,7 +112,12 @@ interface PlatformDropdownProps {
   triggerDisabled?: boolean;
   triggerCompact?: boolean;
   title?: string;
-  groups: OptionGroup[];
+  groups?: OptionGroup[];
+  /**
+   * Lazy group factory. Invoked only when the menu/sheet actually mounts or
+   * opens, avoiding option array construction on the first push frame.
+   */
+  getGroups?: () => OptionGroup[];
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onOptionSelect?: (value?: any) => void;
@@ -155,7 +163,7 @@ export const DropdownTrigger: React.FC<{
   const accent = settingsAwareAccent(
     inSettingsPage,
     accentProp,
-    useAccent(accentProp),
+    useAccent(accentProp ?? (inSettingsPage ? NeonBoard.settings : null)),
   );
   const onFilledRow = useRowFilled();
   // A Settings page (`SettingsScrollPage`): the WeaselTV app's picker value,
@@ -392,11 +400,11 @@ const AndroidMenuDropdown = ({
   triggerCompact,
   accent: accentProp,
   groups,
+  getGroups,
   open: controlledOpen,
   onOpenChange,
   onOptionSelect,
 }: PlatformDropdownProps) => {
-  const { t } = useTranslation();
   const isControlled =
     controlledOpen !== undefined && onOpenChange !== undefined;
   const [internalOpen, setInternalOpen] = useState(false);
@@ -424,10 +432,11 @@ const AndroidMenuDropdown = ({
     );
   }, [visible]);
 
-  const rows = useMemo(
-    () => buildMenuRows(groups, onOptionSelect),
-    [groups, onOptionSelect],
-  );
+  const rows = useMemo(() => {
+    if (!visible) return EMPTY_MENU_ROWS;
+    const resolvedGroups = groups ?? getGroups?.() ?? [];
+    return buildMenuRows(resolvedGroups, onOptionSelect);
+  }, [visible, groups, getGroups, onOptionSelect]);
   // Drawn by MenuPopoverHost at the app root, above sheets and the player.
   useMenuPopover(visible, anchor, rows, close);
 
@@ -441,7 +450,7 @@ const AndroidMenuDropdown = ({
         compact={triggerCompact}
       />
     ) : (
-      <DropdownTrigger value={t("common.open_menu")} />
+      <DropdownTrigger value={i18next.t("common.open_menu")} />
     ));
 
   return (
@@ -467,6 +476,7 @@ const SheetOrNativeDropdown = ({
   triggerCompact,
   title,
   groups,
+  getGroups,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   onOptionSelect,
@@ -475,10 +485,30 @@ const SheetOrNativeDropdown = ({
   bottomSheetConfig,
   presentation = "native",
 }: PlatformDropdownProps) => {
-  const accent = useAccent(accentProp);
-  const { t } = useTranslation();
-  const { showModal, hideModal, isVisible } = useGlobalModal();
+  const inSettingsPage = useInSettingsPage();
   const useSheet = Platform.OS === "android" || presentation === "sheet";
+  const isNativeIOS = !useSheet && Platform.OS === "ios" && !Platform.isTV;
+  const accent = useAccent(
+    isNativeIOS
+      ? NeonBoard.settings
+      : (accentProp ?? (inSettingsPage ? NeonBoard.settings : null)),
+  );
+  const { showModal, hideModal, isVisible } = useGlobalModal();
+  const [mountNativeMenu, setMountNativeMenu] = useState(
+    () => controlledOpen === true,
+  );
+  const shouldMountNativeMenu = mountNativeMenu || controlledOpen === true;
+
+  // Defer SwiftUI <Host><Menu> creation by one animation frame on iOS phones so
+  // the initial push frame lays out only lightweight RN triggers (long before
+  // the ~350ms native slide transition settles).
+  useEffect(() => {
+    if (!isNativeIOS || mountNativeMenu) return;
+    const rafId = requestAnimationFrame(() => {
+      setMountNativeMenu(true);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isNativeIOS, mountNativeMenu]);
 
   const resolvedTrigger =
     trigger ??
@@ -490,16 +520,17 @@ const SheetOrNativeDropdown = ({
         compact={triggerCompact}
       />
     ) : (
-      <DropdownTrigger value={t("common.open_menu")} />
+      <DropdownTrigger value={i18next.t("common.open_menu")} />
     ));
 
   // Handle controlled open state for the sheet presentation
   useEffect(() => {
     if (useSheet && controlledOpen === true) {
+      const resolvedGroups = groups ?? getGroups?.() ?? [];
       showModal(
         <BottomSheetContent
           title={title}
-          groups={groups}
+          groups={resolvedGroups}
           accent={accent}
           onOptionSelect={onOptionSelect}
           onClose={() => {
@@ -530,7 +561,11 @@ const SheetOrNativeDropdown = ({
     wasVisibleRef.current = isVisible;
   }, [useSheet, isVisible, controlledOpen, controlledOnOpenChange]);
 
-  if (!useSheet && Platform.OS === "ios" && !Platform.isTV) {
+  if (isNativeIOS) {
+    if (!shouldMountNativeMenu) {
+      return <View>{resolvedTrigger}</View>;
+    }
+    const resolvedGroups = groups ?? getGroups?.() ?? [];
     // @expo/ui's <Host> can't size to content, so an in-flow invisible copy of
     // the trigger sizes the wrapper while the Host overlays the real Menu.
     return (
@@ -540,7 +575,7 @@ const SheetOrNativeDropdown = ({
         </View>
         <Host style={[StyleSheet.absoluteFill, expoUIConfig?.hostStyle as any]}>
           <Menu label={resolvedTrigger} modifiers={fixedOrder}>
-            {groups.flatMap((group, groupIndex) => {
+            {resolvedGroups.flatMap((group, groupIndex) => {
               // Check if this group has radio options
               const radioOptions = group.options.filter(
                 (opt) => opt.type === "radio",
@@ -658,10 +693,11 @@ const SheetOrNativeDropdown = ({
 
   // Sheet presentation (TV, or opted in): direct modal trigger
   const handlePress = () => {
+    const resolvedGroups = groups ?? getGroups?.() ?? [];
     showModal(
       <BottomSheetContent
         title={title}
-        groups={groups}
+        groups={resolvedGroups}
         accent={accent}
         onOptionSelect={onOptionSelect}
         onClose={hideModal}
@@ -689,6 +725,7 @@ export const PlatformDropdown = React.memo(
       prevProps.title === nextProps.title &&
       prevProps.open === nextProps.open &&
       prevProps.groups === nextProps.groups && // Reference equality (works because we memoize groups in caller)
+      prevProps.getGroups === nextProps.getGroups &&
       prevProps.accent === nextProps.accent &&
       prevProps.presentation === nextProps.presentation &&
       prevProps.trigger === nextProps.trigger && // Reference equality (for custom triggers)

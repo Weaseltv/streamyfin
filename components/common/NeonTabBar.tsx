@@ -30,8 +30,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChristmasHat } from "@/components/common/Christmas";
 import { glowOf, NeonBoard, sectionAccent } from "@/constants/Colors";
 import { rgba, Sizes, Type } from "@/constants/neon";
-import { wakeRequestSync } from "@/hooks/useRequestStatus";
+import { wakeRequestSyncIfStale } from "@/hooks/useRequestStatus";
 import {
+  getWarmTitleIndex,
   titleIndexOwner,
   warmTitleIndexInMemory,
 } from "@/hooks/useTitleSearch";
@@ -222,8 +223,14 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
       if (!api || !user?.Id) return;
 
       if (routeName === "(search)") {
-        const owner = titleIndexOwner(api, user);
-        if (owner) warmTitleIndexInMemory(owner);
+        if (!isPhoneKid(user) && user.Policy?.MaxParentalRating == null) {
+          const owner = titleIndexOwner(api, user);
+          if (owner && !getWarmTitleIndex(owner)) {
+            setTimeout(() => {
+              warmTitleIndexInMemory(owner);
+            }, 0);
+          }
+        }
         return;
       }
 
@@ -266,7 +273,7 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
         !isPhoneKid(user) &&
         store.get(requestsTabVisibleAtom)
       ) {
-        wakeRequestSync();
+        wakeRequestSyncIfStale();
       }
     },
     [queryClient, store],

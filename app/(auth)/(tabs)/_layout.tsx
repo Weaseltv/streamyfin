@@ -55,11 +55,14 @@ const HOME_TAB_LISTENERS = {
   },
 };
 
-const SEARCH_TAB_LISTENERS = {
+const SEARCH_TAB_LISTENERS: ComponentProps<typeof Tabs.Screen>["listeners"] = ({
+  navigation,
+}) => ({
   tabPress: () => {
+    if (!navigation.isFocused()) return;
     eventBus.emit("searchTabPressed");
   },
-};
+});
 
 const REQUESTS_TAB_LISTENERS: ComponentProps<typeof Tabs.Screen>["listeners"] =
   ({ navigation }) => ({

@@ -11,6 +11,7 @@ import { PageHead } from "@/components/common/PageHead";
 import { Text } from "@/components/common/Text";
 import { LibraryItemCard } from "@/components/library/LibraryItemCard";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
+import { useLibrariesIdlePrefetch } from "@/hooks/useLibrariesIdlePrefetch";
 import { useManualRefresh } from "@/hooks/useManualRefresh";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
@@ -93,6 +94,7 @@ export const Libraries: React.FC = () => {
     (!showStats || visibleLoadedCount >= expectedCounts);
   useFocusNavTimingStage("libraries", "tab", "content", libraries.length > 0);
   useFocusNavTimingStage("libraries", "tab", "full", librariesFull);
+  useLibrariesIdlePrefetch({ libraries, librariesFull });
 
   const contentContainerStyle = useMemo(
     () => ({

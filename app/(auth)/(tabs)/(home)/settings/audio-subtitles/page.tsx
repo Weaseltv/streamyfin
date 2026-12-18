@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { AudioToggles } from "@/components/settings/AudioToggles";
 import { MediaProvider, useMedia } from "@/components/settings/MediaContext";
 import { MpvSubtitleSettings } from "@/components/settings/MpvSubtitleSettings";
@@ -15,6 +17,13 @@ function AudioSubtitlesTimingProbe() {
 
 export default function AudioSubtitlesPage() {
   useDismissKeyboardOnLeave();
+  const [showBelowFold, setShowBelowFold] = useState(() => Platform.isTV);
+
+  useEffect(() => {
+    if (showBelowFold) return;
+    const raf = requestAnimationFrame(() => setShowBelowFold(true));
+    return () => cancelAnimationFrame(raf);
+  }, [showBelowFold]);
 
   return (
     <SettingsScrollPage>
@@ -22,7 +31,7 @@ export default function AudioSubtitlesPage() {
         <AudioSubtitlesTimingProbe />
         <AudioToggles />
         <SubtitleToggles />
-        <MpvSubtitleSettings />
+        {showBelowFold && <MpvSubtitleSettings />}
       </MediaProvider>
     </SettingsScrollPage>
   );

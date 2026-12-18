@@ -3,7 +3,7 @@ import { getLocalizationApi, getSystemApi } from "@jellyfin/sdk/lib/utils/api";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { t } from "i18next";
 import { useAtomValue } from "jotai";
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { InteractionManager, Platform } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { ListGroup } from "@/components/list/ListGroup";
@@ -17,13 +17,27 @@ import { UserGuideSection } from "@/components/settings/UserGuideSection";
 import { UserInfo } from "@/components/settings/UserInfo";
 import { sectionAccent } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
-import { useRequestUpdatesSetting } from "@/hooks/useRequestStatus";
-import { apiAtom } from "@/providers/JellyfinProvider";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
-import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { notificationPermissionAtom } from "@/utils/atoms/requestPush";
-import { requestsTabVisibleAtom } from "@/utils/atoms/requestStatus";
+import {
+  requestQueueAtom,
+  requestsTabVisibleAtom,
+} from "@/utils/atoms/requestStatus";
+import { useSetting } from "@/utils/atoms/settings";
+import { storage } from "@/utils/mmkv";
 import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
+import {
+  journalsEqual,
+  setEnabled,
+  writeJournal,
+} from "@/utils/requestStatus/journal";
+import {
+  readUpdatesEnabled,
+  writeUpdatesEnabled,
+} from "@/utils/requestStatus/native/runtime";
+import { accountKey } from "@/utils/requestStatus/session";
+import { store } from "@/utils/store";
 
 // TV-specific settings component
 const SettingsTV = Platform.isTV ? require("./settings.tv").default : null;
@@ -31,19 +45,79 @@ const SettingsTV = Platform.isTV ? require("./settings.tv").default : null;
 const ACCENT = sectionAccent("settings");
 const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
 
+function RequestNotificationsControls() {
+  const user = useAtomValue(userAtom);
+  const jellyseerrServerUrl = useSetting("jellyseerrServerUrl");
+  const permission = useAtomValue(notificationPermissionAtom);
+  const account = accountKey(user?.Id, jellyseerrServerUrl);
+  const [updatesEnabled, setLocal] = useState(() =>
+    readUpdatesEnabled(account),
+  );
+
+  useEffect(() => setLocal(readUpdatesEnabled(account)), [account]);
+
+  const setUpdatesEnabled = useCallback(
+    (next: boolean) => {
+      if (!account) return;
+      writeUpdatesEnabled(account, next);
+      setLocal(next);
+      // Off turns pending updates into acknowledged ones; the badge still counts.
+      store.set(requestQueueAtom, (q) => {
+        if (!q.verified || !q.scopeKey) return q;
+        const journal = setEnabled(q.journal, next);
+        if (journalsEqual(journal, q.journal)) return q;
+        writeJournal(storage, q.scopeKey, journal);
+        return { ...q, journal };
+      });
+    },
+    [account],
+  );
+
+  return (
+    // Phones only (never a kid profile): the request update card and, from pull request 7,
+    // phone notifications (plan 5.9). Stored per account; off acknowledges pending updates.
+    <ListGroup title={t("request_status.settings.group")} accent={ACCENT}>
+      <ListItem
+        title={t("request_status.settings.notifications")}
+        subtitle={t("request_status.settings.notifications_subtitle")}
+      >
+        <SettingSwitch
+          value={updatesEnabled}
+          onValueChange={setUpdatesEnabled}
+        />
+      </ListItem>
+      {updatesEnabled && permission === false ? (
+        <ListItem
+          title={t("request_status.settings.permission_off")}
+          subtitleColor='red'
+        />
+      ) : null}
+    </ListGroup>
+  );
+}
+
+function RequestNotificationsSection() {
+  const requestsVisible = useAtomValue(requestsTabVisibleAtom);
+  if (!requestsVisible) return null;
+  return <RequestNotificationsControls />;
+}
+
 // Mobile settings component
 function SettingsMobile() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const api = useAtomValue(apiAtom);
   const isOffline = useOfflineMode();
-  const requestsVisible = useAtomValue(requestsTabVisibleAtom);
-  const permission = useAtomValue(notificationPermissionAtom);
-  const [updatesEnabled, setUpdatesEnabled] = useRequestUpdatesSetting();
+  const [showBelowFold, setShowBelowFold] = useState(() => Platform.isTV);
 
-  useSetPageAccent(ACCENT);
   useNavTimingStage("settings", "hub", "content", true);
   useNavTimingStage("settings", "hub", "full", true);
+
+  useEffect(() => {
+    if (showBelowFold) return;
+    const raf = requestAnimationFrame(() => setShowBelowFold(true));
+    return () => cancelAnimationFrame(raf);
+  }, [showBelowFold]);
 
   // Idle-prefetch cultures and serverInfo while the member is on the Settings
   // hub so Audio & Subtitles opens with `isReady === true` at 0ms.
@@ -130,31 +204,15 @@ function SettingsMobile() {
         />
       </ListGroup>
 
-      {requestsVisible && (
-        // Phones only (never a kid profile): the request update card and, from pull request 7,
-        // phone notifications (plan 5.9). Stored per account; off acknowledges pending updates.
-        <ListGroup title={t("request_status.settings.group")} accent={ACCENT}>
-          <ListItem
-            title={t("request_status.settings.notifications")}
-            subtitle={t("request_status.settings.notifications_subtitle")}
-          >
-            <SettingSwitch
-              value={updatesEnabled}
-              onValueChange={setUpdatesEnabled}
-            />
-          </ListItem>
-          {updatesEnabled && permission === false ? (
-            <ListItem
-              title={t("request_status.settings.permission_off")}
-              subtitleColor='red'
-            />
-          ) : null}
-        </ListGroup>
+      {showBelowFold && (
+        <>
+          <RequestNotificationsSection />
+
+          <StorageSettings />
+
+          <UserInfo accent={ACCENT} />
+        </>
       )}
-
-      <StorageSettings />
-
-      <UserInfo accent={ACCENT} />
     </SettingsScrollPage>
   );
 }
