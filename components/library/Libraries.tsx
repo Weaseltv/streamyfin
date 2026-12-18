@@ -2,7 +2,7 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList } from "@shopify/flash-list";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -63,7 +63,10 @@ export const Libraries: React.FC = () => {
   const [loadedCountIds, setLoadedCountIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const prevUserIdRef = useRef(user?.Id);
   useEffect(() => {
+    if (prevUserIdRef.current === user?.Id) return;
+    prevUserIdRef.current = user?.Id;
     setLoadedCountIds(new Set());
   }, [user?.Id]);
 

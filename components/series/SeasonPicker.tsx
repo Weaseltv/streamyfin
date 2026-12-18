@@ -184,11 +184,12 @@ export const SeasonPicker: React.FC<Props> = ({
       if (byIdx) return byIdx;
     }
     if (rememberedSeason !== undefined) {
-      return sortedSeasons.find(
+      const byRemembered = sortedSeasons.find(
         (s) =>
           Number(s.IndexNumber) === Number(rememberedSeason) ||
           s.Name === rememberedSeason,
       );
+      if (byRemembered) return byRemembered;
     }
     return (
       sortedSeasons.find((s) => s.IndexNumber === 1) ??
@@ -377,6 +378,16 @@ export const SeasonPicker: React.FC<Props> = ({
   ]);
 
   const waitingOnSpeculative = speculativeEnabled && speculativeQuery.isPending;
+  const seededSpeculativeData =
+    !isOffline &&
+    speculativeEnabled &&
+    speculativeQuery.status === "success" &&
+    speculativeQuery.data &&
+    selectedSeason &&
+    speculativeSeasonNumber !== undefined &&
+    selectedSeason.IndexNumber === speculativeSeasonNumber
+      ? speculativeQuery.data
+      : undefined;
 
   const {
     data: episodesById,
@@ -410,6 +421,10 @@ export const SeasonPicker: React.FC<Props> = ({
         signal: context.signal,
       });
     },
+    initialData: seededSpeculativeData,
+    initialDataUpdatedAt: seededSpeculativeData
+      ? speculativeQuery.dataUpdatedAt
+      : undefined,
     staleTime: isOffline ? Infinity : Freshness.detail,
     enabled: isOffline
       ? !!item.Id && selectedSeasonNumber !== null

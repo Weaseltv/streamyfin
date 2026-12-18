@@ -95,6 +95,7 @@ import {
 } from "@/utils/requestStatus/native/push";
 import { passwordSignIn } from "@/utils/requestStatus/native/signIn";
 import { policySessionKey } from "@/utils/requestStatus/policy";
+import { clearAllQueueSnapshots } from "@/utils/requestStatus/queueSnapshotCache";
 import { isConfirmedAdult } from "@/utils/requestStatus/visibility";
 import {
   type AccountSecurityType,
@@ -111,6 +112,8 @@ import { isPlayerRouteAtom } from "@/utils/snowfallTransition";
 import { store } from "@/utils/store";
 import { loadStreamingCollections } from "@/utils/streamingCollections";
 import { loadStreamingOrder } from "@/utils/streamingOrder";
+import { forgetTappedCards } from "@/utils/tappedCard";
+import { clearTappedSeerrCards } from "@/utils/tappedSeerrCard";
 import { clearTVDiscoverySafely } from "@/utils/tvDiscovery/sync";
 import { APP_VERSION } from "@/utils/version";
 import { clearWeaselSeerrRefusal } from "@/utils/weaselSeerrRefusal";
@@ -597,6 +600,9 @@ export const JellyfinProvider: React.FC<{
       seerrExchanges.cancel();
       // A forced expiry sends no DELETE (the website couldn't verify the token).
       resetPushState();
+      clearAllQueueSnapshots(storage);
+      forgetTappedCards();
+      clearTappedSeerrCards();
       setPluginSettings(undefined);
       queryClient.clear();
 

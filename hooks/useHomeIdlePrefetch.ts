@@ -46,7 +46,7 @@ const TOP_ARTWORK_COUNT = 2;
 const TOP_STREAMING_SERVICES_COUNT = 3;
 const LIBRARY_COUNT_CONCURRENCY = 2;
 
-const KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
+const _KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
 
 export interface UseHomeIdlePrefetchOptions {
   /** True when Home is focused, reachable, and rendering sections. */
@@ -164,47 +164,9 @@ export function useHomeIdlePrefetch({
           void prefetchServerImage(uri, basePath).catch(() => undefined);
         }
       }
-
-      const missingIds = top
-        .map((item) => item.Id!)
-        .filter((id) => {
-          const state = queryClient.getQueryState(
-            itemDetailQueryKey(id, KID_TITLE_FIELDS, sessionKey),
-          );
-          return (
-            state?.status !== "success" ||
-            Date.now() - state.dataUpdatedAt >= Freshness.detail
-          );
-        });
-      if (missingIds.length === 0 || !isStillValid()) return;
-
-      try {
-        // Flows through the kid-guarded `api` (installKidContentGuard).
-        const response = await getItemsApi(api).getItems(
-          {
-            userId,
-            ids: missingIds,
-            fields: KID_TITLE_FIELDS,
-            enableTotalRecordCount: false,
-            imageTypeLimit: 1,
-            enableImageTypes: ["Primary", "Backdrop"],
-          },
-          { signal },
-        );
-        if (!isStillValid()) return;
-        for (const item of response.data.Items ?? []) {
-          if (!item.Id) continue;
-          // Strictly `gcTime: 0` + kid scope so offlinePersistence never stores kid titles.
-          void queryClient.prefetchQuery({
-            queryKey: itemDetailQueryKey(item.Id, KID_TITLE_FIELDS, sessionKey),
-            queryFn: () => item,
-            staleTime: Freshness.detail,
-            gcTime: 0,
-          });
-        }
-      } catch {
-        // Idle warming is best-effort; ignore cancellations and transient errors.
-      }
+      // Kid titles use `gcTime: 0` (evicted immediately when unmounted), so
+      // idle warming covers artwork only while tap-time `prefetchItemRoute`
+      // fetches details during the push transition.
     };
 
     const runAdultTier1 = async () => {

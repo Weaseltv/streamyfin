@@ -516,11 +516,18 @@ const SheetOrNativeDropdown = ({
   }, [controlledOpen]);
 
   // Watch for sheet dismissal (e.g., swipe down, backdrop tap) and sync the
-  // controlled open state
+  // controlled open state only after the modal has genuinely become visible.
+  const wasVisibleRef = useRef(false);
   useEffect(() => {
-    if (useSheet && controlledOpen === true && !isVisible) {
+    if (
+      useSheet &&
+      controlledOpen === true &&
+      wasVisibleRef.current &&
+      !isVisible
+    ) {
       controlledOnOpenChange?.(false);
     }
+    wasVisibleRef.current = isVisible;
   }, [useSheet, isVisible, controlledOpen, controlledOnOpenChange]);
 
   if (!useSheet && Platform.OS === "ios" && !Platform.isTV) {

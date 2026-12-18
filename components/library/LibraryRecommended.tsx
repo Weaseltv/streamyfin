@@ -198,7 +198,10 @@ export const LibraryRecommended: React.FC<{
 
   const settledInitialRef = useRef(new Set<string>());
   const reportedReadyRef = useRef(false);
+  const prevLibraryIdRef = useRef(libraryId);
   useEffect(() => {
+    if (prevLibraryIdRef.current === libraryId) return;
+    prevLibraryIdRef.current = libraryId;
     settledInitialRef.current.clear();
     reportedReadyRef.current = false;
     setInitialRowsSettled(false);

@@ -927,7 +927,10 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   );
 
   const [recommendedReady, setRecommendedReady] = useState(false);
+  const prevRecommendedLibraryIdRef = useRef(libraryId);
   useEffect(() => {
+    if (prevRecommendedLibraryIdRef.current === libraryId) return;
+    prevRecommendedLibraryIdRef.current = libraryId;
     setRecommendedReady(false);
   }, [libraryId]);
   const handleRecommendedReady = useCallback(() => {

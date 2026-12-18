@@ -285,18 +285,28 @@ export function prefetchItemRoute(
         fetchNextUpForSeries(api, userId, seriesId, signal, false),
       staleTime: Freshness.default,
     });
-    // Collapse the 2-RTT seasons -> episodes waterfall into RTT 1
+    // Collapse the 2-RTT seasons -> episodes waterfall into RTT 1 and seed the
+    // canonical seasonId cache key immediately so SeasonPicker never fires a 2nd RTT.
     void queryClient.prefetchQuery({
       queryKey: seasonNumberEpisodesQueryKey(seriesId, targetSeason),
-      queryFn: ({ signal }) =>
-        fetchSeasonEpisodes({
+      queryFn: async ({ signal }) => {
+        const items = await fetchSeasonEpisodes({
           api,
           userId,
           seriesId,
           season: targetSeason,
           signal,
           isTV: false,
-        }),
+        });
+        const resolvedSeasonId = items[0]?.SeasonId;
+        if (resolvedSeasonId) {
+          queryClient.setQueryData(
+            seasonEpisodesQueryKey(seriesId, resolvedSeasonId),
+            items,
+          );
+        }
+        return items;
+      },
       staleTime: Freshness.detail,
     });
     return;
