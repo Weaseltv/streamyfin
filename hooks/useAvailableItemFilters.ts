@@ -17,7 +17,7 @@ export const useAvailableItemFilters = (parentId: string, enabled = true) => {
       );
       return { ...response.data, Years: response.data.Years?.map(String) };
     },
-    staleTime: Freshness.catalog,
+    staleTime: Freshness.person,
     enabled: enabled && !!api && !!user?.Id && !!parentId,
   });
 };

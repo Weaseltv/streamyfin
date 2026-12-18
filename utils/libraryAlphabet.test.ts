@@ -56,9 +56,7 @@ describe("library alphabet", () => {
       },
       controller.signal as unknown as AbortSignal,
     );
-    expect(requests).toEqual([
-      0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000,
-    ]);
+    expect(requests).toEqual([0, 2500, 5000, 7500]);
     expect(index.totalCount).toBe(8324);
     expect(index.entries).toHaveLength(27);
     expect(index.entries.find((entry) => entry.letter === "Z")).toEqual({
@@ -193,6 +191,38 @@ describe("navigation from an arbitrary library page", () => {
     expect(getPreviousLibraryPage(8208, 36)).toBe(8172);
     expect(getPreviousLibraryPage(20, 36)).toBe(0);
     expect(getPreviousLibraryPage(0, 36)).toBeUndefined();
+  });
+
+  test("continues pagination when TotalRecordCount is 0 (enableTotalRecordCount: false) and stops on a short or empty page", () => {
+    const fullPage = Array.from({ length: 24 }, (_, i) =>
+      item(i, `Title ${i}`),
+    );
+    const shortPage = Array.from({ length: 11 }, (_, i) =>
+      item(i, `Short ${i}`),
+    );
+    expect(
+      getNextLibraryPage({ Items: fullPage, TotalRecordCount: 0 }, 0, 24),
+    ).toBe(24);
+    expect(
+      getNextLibraryPage({ Items: fullPage, TotalRecordCount: 0 }, 24, 24),
+    ).toBe(48);
+    expect(
+      getNextLibraryPage({ Items: shortPage, TotalRecordCount: 0 }, 48, 24),
+    ).toBeUndefined();
+    expect(
+      getNextLibraryPage({ Items: [], TotalRecordCount: 0 }, 48, 24),
+    ).toBeUndefined();
+    // Without pageSize, a non-empty page with TotalRecordCount: 0 still advances
+    expect(
+      getNextLibraryPage({ Items: shortPage, TotalRecordCount: 0 }, 0),
+    ).toBe(11);
+    // When TotalRecordCount > 0, it remains authoritative even if count === pageSize
+    expect(
+      getNextLibraryPage({ Items: fullPage, TotalRecordCount: 24 }, 0, 24),
+    ).toBeUndefined();
+    expect(
+      getNextLibraryPage({ Items: fullPage, TotalRecordCount: 48 }, 0, 24),
+    ).toBe(24);
   });
 
   test("React Query loads both sides of a jump without gaps, duplicates or losing its origin", async () => {

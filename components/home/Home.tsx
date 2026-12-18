@@ -16,7 +16,7 @@ import {
 } from "@tanstack/react-query";
 import { useIsFocused, useNavigation, useSegments } from "expo-router";
 import { useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -39,9 +39,13 @@ import { ItemCardText } from "@/components/ItemCardText";
 import { MediaListSection } from "@/components/medialists/MediaListSection";
 import { libraryAccent, NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
+import { hasDownloadsAtom } from "@/hooks/useDownloadedItem";
+import { useHomeIdlePrefetch } from "@/hooks/useHomeIdlePrefetch";
 import { useManualRefresh } from "@/hooks/useManualRefresh";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
+import { clearNewEpisodeCountCache } from "@/hooks/useNewEpisodeCount";
 import { useRefreshLibraryOnFocus } from "@/hooks/useRefreshLibraryOnFocus";
 import { useInvalidatePlaybackProgressCache } from "@/hooks/useRevalidatePlaybackProgressCache";
 import {
@@ -65,7 +69,7 @@ import {
 } from "@/utils/atoms/dismissedNextUp";
 import { SortByOption, SortOrderOption } from "@/utils/atoms/filters";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting, useSettingsActions } from "@/utils/atoms/settings";
 import {
   startupReadySessionAtom,
   startupSessionKey,
@@ -73,12 +77,16 @@ import {
 import { eventBus } from "@/utils/eventBus";
 import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/showCards";
 import {
-  cachedJustWatchLists,
-  JUSTWATCH_HOME_PREFS,
+  cachedBatchedJustWatchHomeRow,
+  clearJustWatchCache,
   JUSTWATCH_HOME_ROWS,
-  loadRankedItems,
 } from "@/utils/justWatchLists";
 import { storage } from "@/utils/mmkv";
+import {
+  markNavTap,
+  useFocusNavTimingStage,
+  useNavTimingStage,
+} from "@/utils/navTiming";
 import { userViewsQuery } from "@/utils/query/userViews";
 import { serverHost } from "@/utils/serverHost";
 
@@ -89,6 +97,14 @@ import { serverHost } from "@/utils/serverHost";
  * rejecting; a healthy or cleanly-failing Home passes the gate well before this.
  */
 const PRIORITY_GATE_DEADLINE_MS = 8000;
+
+/**
+ * Android phones share OkHttp's 5-connection-per-host pool, so Wave-2 rows stay
+ * staggered behind Wave-1 Continue Watching / Next Up. iOS URLSession
+ * multiplexes HTTP/2 without a 5-request cap, so Wave-1 and Wave-2 run in
+ * parallel.
+ */
+const staggerLowPriority = Platform.OS !== "ios";
 
 const HomeTV = Platform.isTV ? require("./Home.tv").Home : null;
 
@@ -102,6 +118,7 @@ type InfiniteScrollingCollectionListSection = {
   queryFn: QueryFunction<BaseItemDto[], any, number>;
   orientation?: "horizontal" | "vertical";
   pageSize?: number;
+  staleTime?: number;
   priority?: 1 | 2; // 1 = high priority (loads first), 2 = low priority
   parentId?: string; // Library ID for "See All" navigation
   /** Recently Added: show names and "N New" on Season and Series cards. */
@@ -125,6 +142,7 @@ type JustWatchSection = {
   type: "JustWatch";
   row: (typeof JUSTWATCH_HOME_ROWS)[number];
   queryKey: string[];
+  queryFn: QueryFunction<BaseItemDto[]>;
 };
 
 type Section =
@@ -132,6 +150,226 @@ type Section =
   | MediaListSectionType
   | StreamingSection
   | JustWatchSection;
+
+const OFFLINE_CARD_STYLE = { width: railCardWidth("vertical") } as const;
+const OFFLINE_ROW_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  flexDirection: "row",
+  gap: RAIL_GAP,
+} as const;
+
+const OfflineHomeDownloads = memo<{
+  host: string;
+  onRetry: () => void;
+  retryLoading: boolean;
+}>(function OfflineHomeDownloads({ host, onRetry, retryLoading }) {
+  const { t } = useTranslation();
+  const downloadedItems = useCompletedDownloads();
+  const itemKeys = useMemo(
+    () => downloadedItems.map((d) => d.item.Id ?? ""),
+    [downloadedItems],
+  );
+  return (
+    <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
+        <OfflineNotice host={host} onRetry={onRetry} loading={retryLoading} />
+        <OfflineModeProvider isOffline>
+          <SectionHeader
+            title={t("states.downloads_title")}
+            count={downloadedItems.length}
+          />
+          <HomeRowScrollView
+            rowKey='downloads'
+            itemKeys={itemKeys}
+            showsHorizontalScrollIndicator={false}
+          >
+            <View style={OFFLINE_ROW_STYLE}>
+              {downloadedItems.map((d) => (
+                <TouchableItemRouter
+                  key={d.item.Id}
+                  item={d.item}
+                  style={OFFLINE_CARD_STYLE}
+                >
+                  <ItemCard item={d.item} orientation='vertical' />
+                  <ItemCardText item={d.item} />
+                </TouchableItemRouter>
+              ))}
+            </View>
+          </HomeRowScrollView>
+        </OfflineModeProvider>
+      </ScrollView>
+    </View>
+  );
+});
+
+const StreamystatsFooter = memo<{
+  enabled: boolean;
+  movieRecs: boolean;
+  seriesRecs: boolean;
+  promotedWatchlists: boolean;
+}>(function StreamystatsFooter({
+  enabled,
+  movieRecs,
+  seriesRecs,
+  promotedWatchlists,
+}) {
+  const { t } = useTranslation();
+  if (!movieRecs && !seriesRecs && !promotedWatchlists) return null;
+  return (
+    <View className='flex flex-col space-y-4'>
+      {movieRecs && (
+        <StreamystatsRecommendations
+          title={t("home.settings.plugins.streamystats.recommended_movies")}
+          type='Movie'
+          enabled={enabled}
+        />
+      )}
+      {seriesRecs && (
+        <StreamystatsRecommendations
+          title={t("home.settings.plugins.streamystats.recommended_series")}
+          type='Series'
+          enabled={enabled}
+        />
+      )}
+      {promotedWatchlists && (
+        <StreamystatsPromotedWatchlists enabled={enabled} />
+      )}
+    </View>
+  );
+});
+
+const HomeSectionItem = memo<{
+  section: Section;
+  allHighPrioritySettled: boolean;
+  aboveFoldSettled: boolean;
+  excludeDismissedSeries: (item: BaseItemDto) => boolean;
+  onHighPrioritySettled: (queryKey: (string | undefined | null)[]) => void;
+  onRecentSettled: (queryKey: (string | undefined | null)[]) => void;
+  onSeeAll: (parentId: string) => void;
+  isLast: boolean;
+  streamyMovieRecs: boolean;
+  streamySeriesRecs: boolean;
+  streamyPromoted: boolean;
+}>(function HomeSectionItem({
+  section,
+  allHighPrioritySettled,
+  aboveFoldSettled,
+  excludeDismissedSeries,
+  onHighPrioritySettled,
+  onRecentSettled,
+  onSeeAll,
+  isLast,
+  streamyMovieRecs,
+  streamySeriesRecs,
+  streamyPromoted,
+}) {
+  const { t } = useTranslation();
+
+  const handleSettled = useCallback(() => {
+    if (section.type !== "InfiniteScrollingCollectionList") return;
+    if (section.priority === 1) {
+      onHighPrioritySettled(section.queryKey);
+    } else if (section.recentlyAdded) {
+      onRecentSettled(section.queryKey);
+    }
+  }, [section, onHighPrioritySettled, onRecentSettled]);
+
+  const handlePressSeeAll = useMemo(() => {
+    if (
+      section.type !== "InfiniteScrollingCollectionList" ||
+      !section.parentId
+    ) {
+      return undefined;
+    }
+    const parentId = section.parentId;
+    return () => onSeeAll(parentId);
+  }, [section, onSeeAll]);
+
+  const footer = isLast ? (
+    <StreamystatsFooter
+      enabled={allHighPrioritySettled}
+      movieRecs={streamyMovieRecs}
+      seriesRecs={streamySeriesRecs}
+      promotedWatchlists={streamyPromoted}
+    />
+  ) : null;
+
+  if (section.type === "Streaming") {
+    return (
+      <View>
+        <StreamingServicesRow queryKey={section.queryKey} />
+        {footer}
+      </View>
+    );
+  }
+
+  if (section.type === "JustWatch") {
+    const { row } = section;
+    return (
+      <View>
+        <ScrollingCollectionList
+          title={t(row.title)}
+          kicker={t(row.kicker)}
+          accent={row.accent === "movie" ? NeonBoard.movie : NeonBoard.show}
+          queryKey={section.queryKey}
+          queryFn={section.queryFn}
+          enabled={aboveFoldSettled}
+          hideIfEmpty
+        />
+        {footer}
+      </View>
+    );
+  }
+
+  if (section.type === "InfiniteScrollingCollectionList") {
+    const isHighPriority = section.priority === 1;
+    const needsSettledCallback = isHighPriority || section.recentlyAdded;
+    return (
+      <View className='flex flex-col space-y-4'>
+        <InfiniteScrollingCollectionList
+          title={section.title}
+          kicker={section.kicker}
+          accent={section.accent}
+          queryKey={section.queryKey}
+          queryFn={section.queryFn}
+          orientation={section.orientation}
+          // Only the two rails Jellyfin's Next Up feeds into. Dismissing a
+          // series must not hide its episodes from Recently Added or a library.
+          excludeItem={
+            section.queryKey[1] === "continueAndNextUp" ||
+            section.queryKey[1] === "nextUp-all"
+              ? excludeDismissedSeries
+              : undefined
+          }
+          hideIfEmpty
+          pageSize={section.pageSize}
+          staleTime={section.staleTime}
+          enabled={
+            isHighPriority || !staggerLowPriority || allHighPrioritySettled
+          }
+          onSettled={needsSettledCallback ? handleSettled : undefined}
+          onPressSeeAll={handlePressSeeAll}
+          recentlyAdded={section.recentlyAdded}
+        />
+        {footer}
+      </View>
+    );
+  }
+
+  if (section.type === "MediaListSection") {
+    return (
+      <View className='flex flex-col space-y-4'>
+        <MediaListSection
+          queryKey={section.queryKey}
+          queryFn={section.queryFn}
+        />
+        {footer}
+      </View>
+    );
+  }
+
+  return null;
+});
 
 const HomeMobile = () => {
   useSetPageAccent(NeonBoard.home);
@@ -141,18 +379,35 @@ const HomeMobile = () => {
   const user = useAtomValue(userAtom);
   const { excludeItem: excludeDismissedSeries } = useDismissedNextUp();
   const insets = useSafeAreaInsets();
-  const { settings, refreshStreamyfinPluginSettings } = useSettings();
+  const { refreshStreamyfinPluginSettings } = useSettingsActions();
+  const hiddenLibraries = useSetting("hiddenLibraries");
+  const mergeNextUpAndContinueWatching = useSetting(
+    "mergeNextUpAndContinueWatching",
+  );
+  const homeConfig = useSetting("home");
+  const usePopularPlugin = useSetting("usePopularPlugin");
+  const streamyStatsMovieRecommendations = Boolean(
+    useSetting("streamyStatsMovieRecommendations"),
+  );
+  const streamyStatsSeriesRecommendations = Boolean(
+    useSetting("streamyStatsSeriesRecommendations"),
+  );
+  const streamyStatsPromotedWatchlists = Boolean(
+    useSetting("streamyStatsPromotedWatchlists"),
+  );
   const navigation = useNavigation();
   const scrollRef = useRef<FlashListRef<Section>>(null);
-  const downloadedItems = useCompletedDownloads();
+  const hasDownloads = useAtomValue(hasDownloadsAtom);
   const { cleanCacheDirectory } = useDownloadActions();
-  const prevIsConnected = useRef<boolean | null>(false);
   const {
     isConnected,
     serverConnected,
     loading: retryLoading,
     retryCheck,
   } = useNetworkStatus();
+  // Initialize to current `isConnected` so initial Home mount never triggers a
+  // spurious `invalidateCache()` refetch storm; only offline -> online does.
+  const prevIsConnected = useRef<boolean>(isConnected);
   const invalidateCache = useInvalidatePlaybackProgressCache();
   const queryClient = useQueryClient();
   const resetHomeRows = useResetHomeRows();
@@ -173,7 +428,10 @@ const HomeMobile = () => {
     if (isFocused) setShowSections(reachable);
   }, [isFocused, reachable]);
   const [settledSections, setSettledSections] = useState<Set<string>>(
-    new Set(),
+    () => new Set(),
+  );
+  const [settledRecentKeys, setSettledRecentKeys] = useState<Set<string>>(
+    () => new Set(),
   );
   /**
    * Snapshot of the merged Continue/Next Up feed. Held outside the query so
@@ -215,15 +473,10 @@ const HomeMobile = () => {
 
   useEffect(() => {
     if (isConnected && !prevIsConnected.current) {
-      invalidateCache();
+      void invalidateCache();
     }
     prevIsConnected.current = isConnected;
   }, [isConnected, invalidateCache]);
-
-  const hasDownloads = useMemo(() => {
-    if (Platform.isTV) return false;
-    return downloadedItems.length > 0;
-  }, [downloadedItems]);
 
   useEffect(() => {
     if (Platform.isTV) {
@@ -237,7 +490,7 @@ const HomeMobile = () => {
     cleanCacheDirectory().catch((_e) =>
       console.error("Something went wrong cleaning cache directory"),
     );
-  }, []);
+  }, [cleanCacheDirectory]);
 
   const segments = useSegments();
   useEffect(() => {
@@ -260,14 +513,12 @@ const HomeMobile = () => {
     data,
     isError: e1,
     isLoading: l1,
-  } = useQuery({
-    ...userViewsQuery(api, user?.Id),
-    staleTime: 60 * 1000,
-  });
+    isPlaceholderData: isUserViewsPlaceholder,
+  } = useQuery(userViewsQuery(api, user?.Id));
 
   const userViews = useMemo(
-    () => data?.filter((l) => !settings?.hiddenLibraries?.includes(l.Id!)),
-    [data, settings?.hiddenLibraries],
+    () => data?.filter((l) => !hiddenLibraries?.includes(l.Id!)),
+    [data, hiddenLibraries],
   );
 
   // The libraries in Recently Added, as on the TV: every movie and show
@@ -300,6 +551,8 @@ const HomeMobile = () => {
       // marked stale but never refetched. They could not recover either:
       // InfiniteScrollingCollectionList fires onSettled once per mount, so the
       // gate never reopened until the app was force-quit and remounted.
+      clearJustWatchCache(api?.basePath, user?.Id);
+      clearNewEpisodeCountCache(api?.basePath, user?.Id);
       await refreshStreamyfinPluginSettings();
       // force: pulling to refresh is the user asserting they want fresh data.
       // The gated path skips invalidation whenever onlineManager reports offline
@@ -347,20 +600,23 @@ const HomeMobile = () => {
             user.Id,
             ...libraries.map((c) => c.Id),
           ],
-          queryFn: async ({ pageParam = 0 }) => {
+          queryFn: async ({ pageParam = 0, signal }) => {
             if (pageParam > 0) return [];
             const latest = await Promise.all(
               libraries.map((c) =>
                 getUserLibraryApi(api)
-                  .getLatestMedia({
-                    userId: user.Id,
-                    parentId: c.Id,
-                    groupItems: true,
-                    limit: 25,
-                    fields: ["DateCreated", "PrimaryImageAspectRatio"],
-                    imageTypeLimit: 1,
-                    enableImageTypes: ["Primary", "Backdrop", "Thumb"],
-                  })
+                  .getLatestMedia(
+                    {
+                      userId: user.Id,
+                      parentId: c.Id,
+                      groupItems: true,
+                      limit: 25,
+                      fields: ["DateCreated", "PrimaryImageAspectRatio"],
+                      imageTypeLimit: 1,
+                      enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+                    },
+                    { signal },
+                  )
                   .then((response) => response.data)
                   // A library that fails just adds nothing, as on the TV.
                   .catch(() => [] as BaseItemDto[]),
@@ -377,6 +633,7 @@ const HomeMobile = () => {
           },
           orientation: "vertical",
           pageSize: 25,
+          staleTime: Freshness.catalog,
           priority: 2,
           recentlyAdded: true,
         },
@@ -403,14 +660,14 @@ const HomeMobile = () => {
     };
 
     // Build the first sections based on merge setting
-    const firstSections: Section[] = settings.mergeNextUpAndContinueWatching
+    const firstSections: Section[] = mergeNextUpAndContinueWatching
       ? [
           {
             // As on the TV: "NEXT UP &" over "CONTINUE WATCHING"
             title: t("home.continue_watching"),
             kicker: t("home.kicker_next_up"),
             queryKey: ["home", "continueAndNextUp"],
-            queryFn: async ({ pageParam = 0 }) => {
+            queryFn: async ({ pageParam = 0, signal }) => {
               // There is no combined server endpoint, so the merged list is
               // built once per refresh and later pages slice that snapshot.
               // Re-merging on every page meant page 3 re-downloaded the same
@@ -422,24 +679,34 @@ const HomeMobile = () => {
               // snapshot.
               if (pageParam === 0 || !mergedFeedRef.current) {
                 const [resumeResponse, nextUpResponse] = await Promise.all([
-                  getItemsApi(api).getResumeItems({
-                    userId: user.Id,
-                    enableImageTypes: ["Primary", "Backdrop", "Thumb"],
-                    // Videos only, as on the TV. Jellyfin also "resumes" a
-                    // series or season with some episodes watched, which put
-                    // the show next to its Next Up episode.
-                    mediaTypes: ["Video"],
-                    includeItemTypes: ["Movie", "Episode"],
-                    startIndex: 0,
-                    limit: 20,
-                  }),
-                  getTvShowsApi(api).getNextUp({
-                    userId: user?.Id,
-                    startIndex: 0,
-                    limit: 20,
-                    enableImageTypes: ["Primary", "Backdrop", "Thumb"],
-                    enableResumable: false,
-                  }),
+                  getItemsApi(api).getResumeItems(
+                    {
+                      userId: user.Id,
+                      enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+                      imageTypeLimit: 1,
+                      enableTotalRecordCount: false,
+                      // Videos only, as on the TV. Jellyfin also "resumes" a
+                      // series or season with some episodes watched, which put
+                      // the show next to its Next Up episode.
+                      mediaTypes: ["Video"],
+                      includeItemTypes: ["Movie", "Episode"],
+                      startIndex: 0,
+                      limit: 20,
+                    },
+                    { signal },
+                  ),
+                  getTvShowsApi(api).getNextUp(
+                    {
+                      userId: user?.Id,
+                      startIndex: 0,
+                      limit: 20,
+                      imageTypeLimit: 1,
+                      enableTotalRecordCount: false,
+                      enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+                      enableResumable: false,
+                    },
+                    { signal },
+                  ),
                 ]);
 
                 const resumeItems = resumeResponse.data.Items || [];
@@ -468,6 +735,7 @@ const HomeMobile = () => {
             type: "InfiniteScrollingCollectionList",
             orientation: "horizontal",
             pageSize: 10,
+            staleTime: Freshness.progression,
             priority: 1,
           },
         ]
@@ -475,39 +743,51 @@ const HomeMobile = () => {
           {
             title: t("home.continue_watching"),
             queryKey: ["home", "resumeItems"],
-            queryFn: async ({ pageParam = 0 }) =>
+            queryFn: async ({ pageParam = 0, signal }) =>
               (
-                await getItemsApi(api).getResumeItems({
-                  userId: user.Id,
-                  enableImageTypes: ["Primary", "Backdrop", "Thumb"],
-                  // Videos only: no series or season cards (see above)
-                  mediaTypes: ["Video"],
-                  includeItemTypes: ["Movie", "Episode"],
-                  startIndex: pageParam,
-                  limit: 10,
-                })
+                await getItemsApi(api).getResumeItems(
+                  {
+                    userId: user.Id,
+                    enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+                    imageTypeLimit: 1,
+                    enableTotalRecordCount: false,
+                    // Videos only: no series or season cards (see above)
+                    mediaTypes: ["Video"],
+                    includeItemTypes: ["Movie", "Episode"],
+                    startIndex: pageParam,
+                    limit: 10,
+                  },
+                  { signal },
+                )
               ).data.Items || [],
             type: "InfiniteScrollingCollectionList",
             orientation: "horizontal",
             pageSize: 10,
+            staleTime: Freshness.progression,
             priority: 1,
           },
           {
             title: t("home.next_up"),
             queryKey: ["home", "nextUp-all"],
-            queryFn: async ({ pageParam = 0 }) =>
+            queryFn: async ({ pageParam = 0, signal }) =>
               (
-                await getTvShowsApi(api).getNextUp({
-                  userId: user?.Id,
-                  startIndex: pageParam,
-                  limit: 10,
-                  enableImageTypes: ["Primary", "Backdrop", "Thumb"],
-                  enableResumable: false,
-                })
+                await getTvShowsApi(api).getNextUp(
+                  {
+                    userId: user?.Id,
+                    startIndex: pageParam,
+                    limit: 10,
+                    imageTypeLimit: 1,
+                    enableTotalRecordCount: false,
+                    enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+                    enableResumable: false,
+                  },
+                  { signal },
+                )
               ).data.Items || [],
             type: "InfiniteScrollingCollectionList",
             orientation: "horizontal",
             pageSize: 10,
+            staleTime: Freshness.progression,
             priority: 1,
           },
         ];
@@ -516,58 +796,72 @@ const HomeMobile = () => {
       type: "JustWatch",
       row,
       queryKey: ["home", "justwatch", row.key, api.basePath, user.Id!],
+      // All 4 JustWatch rows share one `justwatch-home` prefs read + one
+      // deduplicated batched `/Items?ids=...` fetch per `(basePath, userId)`.
+      queryFn: () => cachedBatchedJustWatchHomeRow(api, user.Id!, row.key),
     }));
 
     // The Streaming Services row goes in after the first rows (see `sections`)
     return [...firstSections, ...recentlyAdded, ...justWatch];
-  }, [api, user?.Id, collections, t, settings.mergeNextUpAndContinueWatching]);
+  }, [api, user?.Id, collections, t, mergeNextUpAndContinueWatching]);
 
   const customSections = useMemo(() => {
-    if (!api || !user?.Id || !settings?.home?.sections) return [];
+    if (!api || !user?.Id || !homeConfig?.sections) return [];
     const ss: Section[] = [];
-    settings.home.sections.forEach((section, index) => {
+    homeConfig.sections.forEach((section, index) => {
       const id = section.title || `section-${index}`;
       const pageSize = 10;
       ss.push({
         title: t(`${id}`),
         queryKey: ["home", "custom", String(index), section.title ?? null],
-        queryFn: async ({ pageParam = 0 }) => {
+        queryFn: async ({ pageParam = 0, signal }) => {
           if (section.items) {
-            const response = await getItemsApi(api).getItems({
-              userId: user?.Id,
-              startIndex: pageParam,
-              limit: section.items?.limit || pageSize,
-              recursive: true,
-              includeItemTypes: section.items?.includeItemTypes,
-              sortBy: section.items?.sortBy,
-              sortOrder: section.items?.sortOrder,
-              filters: section.items?.filters,
-              parentId: section.items?.parentId,
-            });
+            const response = await getItemsApi(api).getItems(
+              {
+                userId: user?.Id,
+                startIndex: pageParam,
+                limit: section.items?.limit || pageSize,
+                recursive: true,
+                includeItemTypes: section.items?.includeItemTypes,
+                sortBy: section.items?.sortBy,
+                sortOrder: section.items?.sortOrder,
+                filters: section.items?.filters,
+                parentId: section.items?.parentId,
+              },
+              { signal },
+            );
             return response.data.Items || [];
           }
           if (section.nextUp) {
-            const response = await getTvShowsApi(api).getNextUp({
-              userId: user?.Id,
-              startIndex: pageParam,
-              limit: section.nextUp?.limit || pageSize,
-              enableImageTypes: ["Primary", "Backdrop", "Thumb"],
-              enableResumable: section.nextUp?.enableResumable,
-              enableRewatching: section.nextUp?.enableRewatching,
-            });
+            const response = await getTvShowsApi(api).getNextUp(
+              {
+                userId: user?.Id,
+                startIndex: pageParam,
+                limit: section.nextUp?.limit || pageSize,
+                imageTypeLimit: 1,
+                enableTotalRecordCount: false,
+                enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+                enableResumable: section.nextUp?.enableResumable,
+                enableRewatching: section.nextUp?.enableRewatching,
+              },
+              { signal },
+            );
             return response.data.Items || [];
           }
           if (section.latest) {
             // getLatestMedia doesn't support startIndex, so we fetch all and slice client-side
             const allData =
               (
-                await getUserLibraryApi(api).getLatestMedia({
-                  userId: user?.Id,
-                  includeItemTypes: section.latest?.includeItemTypes,
-                  limit: section.latest?.limit || 10,
-                  isPlayed: section.latest?.isPlayed,
-                  groupItems: section.latest?.groupItems,
-                })
+                await getUserLibraryApi(api).getLatestMedia(
+                  {
+                    userId: user?.Id,
+                    includeItemTypes: section.latest?.includeItemTypes,
+                    limit: section.latest?.limit || 10,
+                    isPlayed: section.latest?.isPlayed,
+                    groupItems: section.latest?.groupItems,
+                  },
+                  { signal },
+                )
               ).data || [];
 
             // Simulate pagination by slicing
@@ -584,6 +878,7 @@ const HomeMobile = () => {
                   limit: pageSize,
                 },
                 headers: section.custom.headers || {},
+                signal,
               },
             );
             return response.data.Items || [];
@@ -598,17 +893,17 @@ const HomeMobile = () => {
       });
     });
     return ss;
-  }, [api, user?.Id, settings?.home?.sections, t]);
+  }, [api, user?.Id, homeConfig?.sections, t]);
 
   const sections = useMemo(() => {
-    const base = settings?.home?.sections ? customSections : defaultSections;
+    const base = homeConfig?.sections ? customSections : defaultSections;
     if (!api || !user?.Id) return base;
     // Follow Continue Watching / Next Up, as on the TV; custom layouts keep
     // their first two rows. The tagged rows are local and never require
     // server plugin settings.
-    const index = settings?.home?.sections
+    const index = homeConfig?.sections
       ? Math.min(2, base.length)
-      : settings.mergeNextUpAndContinueWatching
+      : mergeNextUpAndContinueWatching
         ? 1
         : 2;
     const streaming: StreamingSection = {
@@ -619,8 +914,8 @@ const HomeMobile = () => {
   }, [
     api,
     user?.Id,
-    settings?.home?.sections,
-    settings.mergeNextUpAndContinueWatching,
+    homeConfig?.sections,
+    mergeNextUpAndContinueWatching,
     customSections,
     defaultSections,
   ]);
@@ -632,19 +927,40 @@ const HomeMobile = () => {
       .map((s) => s.queryKey.join("-"));
   }, [sections]);
 
+  const expectedRecentKeys = useMemo(
+    () =>
+      sections
+        .filter(
+          (s): s is InfiniteScrollingCollectionListSection =>
+            s.type === "InfiniteScrollingCollectionList" &&
+            s.recentlyAdded === true,
+        )
+        .map((s) => s.queryKey.join("-")),
+    [sections],
+  );
+
   const allHighPrioritySettled = useMemo(() => {
     if (priorityDeadlinePassed) return true;
     return highPrioritySectionKeys.every((key) => settledSections.has(key));
   }, [highPrioritySectionKeys, settledSections, priorityDeadlinePassed]);
 
+  const allRecentSettled = useMemo(() => {
+    if (priorityDeadlinePassed) return true;
+    return expectedRecentKeys.every((key) => settledRecentKeys.has(key));
+  }, [expectedRecentKeys, settledRecentKeys, priorityDeadlinePassed]);
+
+  const aboveFoldSettled =
+    priorityDeadlinePassed ||
+    (!l1 && allHighPrioritySettled && allRecentSettled);
+
   useEffect(() => {
-    if (allHighPrioritySettled) return;
+    if (aboveFoldSettled) return;
     const timer = setTimeout(
       () => setPriorityDeadlinePassed(true),
       PRIORITY_GATE_DEADLINE_MS,
     );
     return () => clearTimeout(timer);
-  }, [allHighPrioritySettled]);
+  }, [aboveFoldSettled]);
 
   const setStartupReady = useSetAtom(startupReadySessionAtom);
   useEffect(() => {
@@ -664,9 +980,105 @@ const HomeMobile = () => {
   const markSectionSettled = useCallback(
     (queryKey: (string | undefined | null)[]) => {
       const key = queryKey.join("-");
-      setSettledSections((prev) => new Set(prev).add(key));
+      setSettledSections((prev) =>
+        prev.has(key) ? prev : new Set(prev).add(key),
+      );
     },
     [],
+  );
+
+  const markRecentSettled = useCallback(
+    (queryKey: (string | undefined | null)[]) => {
+      const key = queryKey.join("-");
+      setSettledRecentKeys((prev) =>
+        prev.has(key) ? prev : new Set(prev).add(key),
+      );
+    },
+    [],
+  );
+
+  const handleSeeAll = useCallback(
+    (parentId: string) => {
+      const nav = {
+        // Home's own stack, so Back returns to Home rather than
+        // walking the Library tab's history.
+        pathname: "/(auth)/(tabs)/(home)/library/[libraryId]" as const,
+        params: {
+          libraryId: parentId,
+          sortBy: SortByOption.DateCreated,
+          sortOrder: SortOrderOption.Descending,
+        },
+      };
+      markNavTap(nav);
+      router.push(nav as any);
+    },
+    [router],
+  );
+
+  const homeHasContent = showSections && !l1 && sections.length > 0;
+  const homeFullReady =
+    homeHasContent &&
+    !isUserViewsPlaceholder &&
+    allHighPrioritySettled &&
+    (expectedRecentKeys.length === 0 || settledRecentKeys.size > 0);
+  useNavTimingStage("home-cold", "cold", "content", homeHasContent);
+  useNavTimingStage("home-cold", "cold", "full", homeFullReady);
+  useNavTimingStage("home-switch", user?.Id, "content", homeHasContent);
+  useNavTimingStage("home-switch", user?.Id, "full", homeFullReady);
+  useNavTimingStage("login-approve", "approve", "content", homeHasContent);
+  useNavTimingStage("login-approve", "approve", "full", homeFullReady);
+  useFocusNavTimingStage("home", "tab", "content", homeHasContent);
+  useFocusNavTimingStage("home", "tab", "full", homeFullReady);
+
+  useHomeIdlePrefetch({
+    enabled: isFocused && reachable && showSections,
+    aboveFoldSettled: homeFullReady && aboveFoldSettled,
+    userViews,
+  });
+
+  const listHeader = useMemo(
+    () => (usePopularPlugin ? <LargeMovieCarousel /> : null),
+    [usePopularPlugin],
+  );
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+      paddingBottom: 16,
+    }),
+    [insets.left, insets.right],
+  );
+
+  const sectionsLength = sections.length;
+  const renderSection = useCallback(
+    ({ item: section, index }: { item: Section; index: number }) => (
+      <HomeSectionItem
+        section={section}
+        allHighPrioritySettled={allHighPrioritySettled}
+        aboveFoldSettled={aboveFoldSettled}
+        excludeDismissedSeries={excludeDismissedSeries}
+        onHighPrioritySettled={markSectionSettled}
+        onRecentSettled={markRecentSettled}
+        onSeeAll={handleSeeAll}
+        isLast={index === sectionsLength - 1}
+        streamyMovieRecs={streamyStatsMovieRecommendations}
+        streamySeriesRecs={streamyStatsSeriesRecommendations}
+        streamyPromoted={streamyStatsPromotedWatchlists}
+      />
+    ),
+    [
+      allHighPrioritySettled,
+      aboveFoldSettled,
+      excludeDismissedSeries,
+      markSectionSettled,
+      markRecentSettled,
+      handleSeeAll,
+      sectionsLength,
+      streamyStatsMovieRecommendations,
+      streamyStatsSeriesRecommendations,
+      streamyStatsPromotedWatchlists,
+    ],
   );
 
   // Server unreachable with downloads on the phone: the offline notice row
@@ -678,45 +1090,11 @@ const HomeMobile = () => {
     !Platform.isTV
   ) {
     return (
-      <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
-        <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
-          <OfflineNotice
-            host={serverHost(api?.basePath)}
-            onRetry={retryCheck}
-            loading={retryLoading}
-          />
-          <OfflineModeProvider isOffline>
-            <SectionHeader
-              title={t("states.downloads_title")}
-              count={downloadedItems.length}
-            />
-            <HomeRowScrollView
-              rowKey='downloads'
-              itemKeys={downloadedItems.map((d) => d.item.Id ?? "")}
-              showsHorizontalScrollIndicator={false}
-            >
-              <View
-                style={{
-                  paddingHorizontal: Sizes.gutter,
-                  flexDirection: "row",
-                  gap: RAIL_GAP,
-                }}
-              >
-                {downloadedItems.map((d) => (
-                  <TouchableItemRouter
-                    key={d.item.Id}
-                    item={d.item}
-                    style={{ width: railCardWidth("vertical") }}
-                  >
-                    <ItemCard item={d.item} orientation='vertical' />
-                    <ItemCardText item={d.item} />
-                  </TouchableItemRouter>
-                ))}
-              </View>
-            </HomeRowScrollView>
-          </OfflineModeProvider>
-        </ScrollView>
-      </View>
+      <OfflineHomeDownloads
+        host={serverHost(api?.basePath)}
+        onRetry={retryCheck}
+        retryLoading={retryLoading}
+      />
     );
   }
 
@@ -874,156 +1252,10 @@ const HomeMobile = () => {
             progressBackgroundColor={NeonBoard.card}
           />
         }
-        contentContainerStyle={{
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-          paddingBottom: 16,
-        }}
+        contentContainerStyle={contentContainerStyle}
         ItemSeparatorComponent={SectionGap}
-        ListHeaderComponent={
-          settings?.usePopularPlugin ? <LargeMovieCarousel /> : null
-        }
-        renderItem={({ item: section, index }) => {
-          // Streamystats rows (a phone-only plugin) follow the last row
-          const streamystatsIndex = sections.length - 1;
-          const hasStreamystatsContent =
-            settings.streamyStatsMovieRecommendations ||
-            settings.streamyStatsSeriesRecommendations ||
-            settings.streamyStatsPromotedWatchlists;
-          const streamystatsSections =
-            index === streamystatsIndex && hasStreamystatsContent ? (
-              <View
-                key='streamystats-sections'
-                className='flex flex-col space-y-4'
-              >
-                {settings.streamyStatsMovieRecommendations && (
-                  <StreamystatsRecommendations
-                    title={t(
-                      "home.settings.plugins.streamystats.recommended_movies",
-                    )}
-                    type='Movie'
-                    enabled={allHighPrioritySettled}
-                  />
-                )}
-                {settings.streamyStatsSeriesRecommendations && (
-                  <StreamystatsRecommendations
-                    title={t(
-                      "home.settings.plugins.streamystats.recommended_series",
-                    )}
-                    type='Series'
-                    enabled={allHighPrioritySettled}
-                  />
-                )}
-                {settings.streamyStatsPromotedWatchlists && (
-                  <StreamystatsPromotedWatchlists
-                    enabled={allHighPrioritySettled}
-                  />
-                )}
-              </View>
-            ) : null;
-          if (section.type === "Streaming") {
-            return (
-              <View>
-                <StreamingServicesRow queryKey={section.queryKey} />
-                {streamystatsSections}
-              </View>
-            );
-          }
-          if (section.type === "JustWatch") {
-            const { row } = section;
-            return (
-              <View>
-                <ScrollingCollectionList
-                  title={t(row.title)}
-                  kicker={t(row.kicker)}
-                  accent={
-                    row.accent === "movie" ? NeonBoard.movie : NeonBoard.show
-                  }
-                  queryKey={section.queryKey}
-                  queryFn={({ signal }) =>
-                    api && user?.Id
-                      ? cachedJustWatchLists(
-                          api,
-                          user.Id,
-                          JUSTWATCH_HOME_PREFS,
-                        ).then((lists) =>
-                          loadRankedItems(
-                            api,
-                            user.Id!,
-                            lists[row.key] ?? [],
-                            row.size,
-                            signal,
-                          ),
-                        )
-                      : Promise.resolve([])
-                  }
-                  hideIfEmpty
-                />
-                {streamystatsSections}
-              </View>
-            );
-          }
-          if (section.type === "InfiniteScrollingCollectionList") {
-            const isHighPriority = section.priority === 1;
-            const handleSeeAll = section.parentId
-              ? () => {
-                  router.push({
-                    // Home's own stack, so Back returns to Home rather than
-                    // walking the Library tab's history.
-                    pathname: "/(auth)/(tabs)/(home)/library/[libraryId]",
-                    params: {
-                      libraryId: section.parentId!,
-                      sortBy: SortByOption.DateCreated,
-                      sortOrder: SortOrderOption.Descending,
-                    },
-                  } as any);
-                }
-              : undefined;
-            return (
-              <View key={index} className='flex flex-col space-y-4'>
-                <InfiniteScrollingCollectionList
-                  title={section.title}
-                  kicker={section.kicker}
-                  accent={section.accent}
-                  queryKey={section.queryKey}
-                  queryFn={section.queryFn}
-                  orientation={section.orientation}
-                  // Only the two rails Jellyfin's Next Up feeds into. Dismissing a
-                  // series must not hide its episodes from Recently Added or a library.
-                  excludeItem={
-                    section.queryKey[1] === "continueAndNextUp" ||
-                    section.queryKey[1] === "nextUp-all"
-                      ? excludeDismissedSeries
-                      : undefined
-                  }
-                  hideIfEmpty
-                  pageSize={section.pageSize}
-                  enabled={isHighPriority || allHighPrioritySettled}
-                  onSettled={
-                    isHighPriority
-                      ? () => markSectionSettled(section.queryKey)
-                      : undefined
-                  }
-                  onPressSeeAll={handleSeeAll}
-                  recentlyAdded={section.recentlyAdded}
-                />
-                {streamystatsSections}
-              </View>
-            );
-          }
-          if (section.type === "MediaListSection") {
-            return (
-              <View key={index} className='flex flex-col space-y-4'>
-                <MediaListSection
-                  queryKey={section.queryKey}
-                  queryFn={section.queryFn}
-                />
-                {streamystatsSections}
-              </View>
-            );
-          }
-          return null;
-        }}
+        ListHeaderComponent={listHeader}
+        renderItem={renderSection}
       />
     </View>
   );

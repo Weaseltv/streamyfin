@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
+  InteractionManager,
   Keyboard,
   Platform,
   Pressable,
@@ -23,6 +24,7 @@ import { useHaptic } from "@/hooks/useHaptic";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useAccent } from "@/utils/atoms/pageAccent";
 import { quickConnectCodeEntryRequestAtom } from "@/utils/atoms/quickConnect";
+import { markNavStart } from "@/utils/navTiming";
 import {
   authorizeQuickConnectCode,
   QUICK_CONNECT_CODE_LENGTH as CODE_LENGTH,
@@ -35,6 +37,7 @@ import {
   neonMenuSheetModalProps,
 } from "../common/NeonSheet";
 import { Text } from "../common/Text";
+import { prewarmIosCameraPermission } from "./QuickConnectScanScreen";
 import {
   SettingsCard,
   SettingsPrimaryButton,
@@ -102,40 +105,30 @@ const CodeCells: React.FC<{
   );
 };
 
-interface Props extends ViewProps {
-  accent?: string;
+interface SheetOpenRequest {
+  id: number;
+  mode: "scan" | "code";
 }
 
-export const QuickConnect: React.FC<Props> = ({
-  accent: accentProp,
-  ...props
-}) => {
-  const accent = useAccent(accentProp);
-  const isTv = Platform.isTV;
+const QuickConnectSheet: React.FC<{
+  accent: string;
+  openRequest: SheetOpenRequest;
+}> = ({ accent, openRequest }) => {
   const router = useRouter();
   const [api] = useAtom(apiAtom);
   const [user] = useAtom(userAtom);
-  const [quickConnectCode, setQuickConnectCode] = useState<string>();
+  const [quickConnectCode, setQuickConnectCode] = useState<string>("");
   // Scanning the TV's QR code is the primary path; typing the six digits is
   // the fallback behind a link.
-  const [mode, setMode] = useState<"scan" | "code">("scan");
-  const [codeEntryRequested, setCodeEntryRequested] = useAtom(
-    quickConnectCodeEntryRequestAtom,
-  );
+  const [mode, setMode] = useState<"scan" | "code">(openRequest.mode);
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
 
-  // The scan screen's "type the code instead" pops back here; reopen on the
-  // code step once the pop has settled.
   useEffect(() => {
-    if (!codeEntryRequested) return;
-    const handle = setTimeout(() => {
-      setCodeEntryRequested(false);
-      setQuickConnectCode("");
-      setMode("code");
-      bottomSheetModalRef.current?.present();
-    }, 300);
-    return () => clearTimeout(handle);
-  }, [codeEntryRequested, setCodeEntryRequested]);
+    setQuickConnectCode("");
+    setMode(openRequest.mode);
+    bottomSheetModalRef.current?.present();
+  }, [openRequest]);
+
   const successHapticFeedback = useHaptic("success");
   const errorHapticFeedback = useHaptic("error");
   const isAndroid = Platform.OS === "android";
@@ -176,7 +169,7 @@ export const QuickConnect: React.FC<Props> = ({
         t("home.settings.quick_connect.success"),
         t("home.settings.quick_connect.quick_connect_authorized"),
       );
-      setQuickConnectCode(undefined);
+      setQuickConnectCode("");
       bottomSheetModalRef?.current?.close();
     } else {
       errorHapticFeedback();
@@ -196,6 +189,7 @@ export const QuickConnect: React.FC<Props> = ({
 
   const openScanner = useCallback(() => {
     // The sheet would sit on top of the camera otherwise.
+    markNavStart("quick-connect-scan", "page");
     bottomSheetModalRef.current?.dismiss();
     router.push("/(auth)/(tabs)/(home)/quick-connect-scan");
   }, [router]);
@@ -209,11 +203,181 @@ export const QuickConnect: React.FC<Props> = ({
     if (digits) setQuickConnectCode(digits);
   }, []);
 
-  if (isTv) return null;
-
   const eyebrow = `${t("home.settings.quick_connect.quick_connect_title")} · ${t(
     "pairing.pair_with_phone_title",
   )}`;
+
+  return (
+    <BottomSheetModal
+      ref={bottomSheetModalRef}
+      snapPoints={snapPoints}
+      {...neonMenuSheetModalProps}
+      keyboardBehavior={isAndroid ? "fillParent" : "interactive"}
+      keyboardBlurBehavior='restore'
+      android_keyboardInputMode='adjustResize'
+      topInset={topInset}
+      onDismiss={Keyboard.dismiss}
+    >
+      {mode === "scan" ? (
+        <NeonSheet
+          fill
+          outlined
+          eyebrow={eyebrow}
+          title={t("home.settings.quick_connect.scan_the_qr_code")}
+          accent={accent}
+          onClose={closeSheet}
+          primary={
+            <Button
+              onPress={openScanner}
+              accent={accent}
+              pulse
+              iconLeft={
+                <Feather name='camera' size={18} color={NeonBoard.onAccent} />
+              }
+            >
+              {t("home.settings.quick_connect.scan_qr")}
+            </Button>
+          }
+        >
+          <NeonSheetNote center style={{ paddingBottom: 8 }}>
+            {t("home.settings.quick_connect.scan_hint")}
+          </NeonSheetNote>
+          <Pressable
+            onPress={() => setMode("code")}
+            hitSlop={8}
+            accessibilityRole='button'
+            style={{
+              alignSelf: "center",
+              marginTop: 8,
+              paddingHorizontal: Sizes.gutter,
+            }}
+          >
+            <Text variant='tally' accent={accent}>
+              {t("home.settings.quick_connect.type_code_instead")}
+            </Text>
+          </Pressable>
+        </NeonSheet>
+      ) : (
+        <NeonSheet
+          fill
+          outlined
+          eyebrow={eyebrow}
+          title={t("home.settings.quick_connect.enter_the_code")}
+          accent={accent}
+          onBack={() => setMode("scan")}
+          onClose={closeSheet}
+          primary={
+            <Button
+              onPress={authorizeQuickConnect}
+              accent={accent}
+              pulse
+              disabled={(quickConnectCode?.length ?? 0) < CODE_LENGTH}
+              iconLeft={
+                <Feather
+                  name='check-circle'
+                  size={18}
+                  color={
+                    (quickConnectCode?.length ?? 0) < CODE_LENGTH
+                      ? NeonBoard.low
+                      : NeonBoard.onAccent
+                  }
+                />
+              }
+            >
+              {t("home.settings.quick_connect.authorize")}
+            </Button>
+          }
+        >
+          <NeonSheetNote center style={{ paddingBottom: 18 }}>
+            {t("home.settings.quick_connect.enter_the_quick_connect_code")}
+          </NeonSheetNote>
+          <CodeCells
+            value={quickConnectCode || ""}
+            onChangeText={setQuickConnectCode}
+            accent={accent}
+          />
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "center",
+              // The two links measure about 412 wide: one line on a 440-wide
+              // screen like the iPhone (centred, so the narrower padding moves
+              // nothing there), and they wrap rather than run off both edges
+              // on a narrower phone (F2).
+              flexWrap: "wrap",
+              columnGap: 24,
+              rowGap: 10,
+              marginTop: 16,
+              paddingHorizontal: 8,
+            }}
+          >
+            <Pressable
+              onPress={pasteCode}
+              hitSlop={8}
+              accessibilityRole='button'
+            >
+              <Text variant='tally' accent={accent}>
+                {t("home.settings.quick_connect.paste_code")}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setMode("scan")}
+              hitSlop={8}
+              accessibilityRole='button'
+            >
+              <Text variant='tally' muted>
+                {t("home.settings.quick_connect.scan_instead")}
+              </Text>
+            </Pressable>
+          </View>
+        </NeonSheet>
+      )}
+    </BottomSheetModal>
+  );
+};
+
+interface Props extends ViewProps {
+  accent?: string;
+}
+
+export const QuickConnect: React.FC<Props> = ({
+  accent: accentProp,
+  ...props
+}) => {
+  const accent = useAccent(accentProp);
+  const isTv = Platform.isTV;
+  const { t } = useTranslation();
+  const [codeEntryRequested, setCodeEntryRequested] = useAtom(
+    quickConnectCodeEntryRequestAtom,
+  );
+  const [mounted, setMounted] = useState(false);
+  const [openRequest, setOpenRequest] = useState<SheetOpenRequest | null>(null);
+
+  // The scan screen's "type the code instead" pops back here; reopen on the
+  // code step once the pop transition completes.
+  useEffect(() => {
+    if (!codeEntryRequested) return;
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (cancelled) return;
+      setCodeEntryRequested(false);
+      setMounted(true);
+      setOpenRequest((prev) => ({ id: (prev?.id ?? 0) + 1, mode: "code" }));
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
+  }, [codeEntryRequested, setCodeEntryRequested]);
+
+  const openScanSheet = useCallback(() => {
+    // Reset to the scan step with an empty code when opening the sheet
+    prewarmIosCameraPermission();
+    setMounted(true);
+    setOpenRequest((prev) => ({ id: (prev?.id ?? 0) + 1, mode: "scan" }));
+  }, []);
+
+  if (isTv) return null;
 
   return (
     <View {...props}>
@@ -224,12 +388,7 @@ export const QuickConnect: React.FC<Props> = ({
       />
       <SettingsCard style={{ padding: 14 }}>
         <SettingsPrimaryButton
-          onPress={() => {
-            // Reset to the scan step with an empty code when opening the sheet
-            setQuickConnectCode("");
-            setMode("scan");
-            bottomSheetModalRef?.current?.present();
-          }}
+          onPress={openScanSheet}
           icon='qr-code-outline'
           label={t("pairing.pair_with_phone_title")}
         />
@@ -242,131 +401,9 @@ export const QuickConnect: React.FC<Props> = ({
         </Text>
       </SettingsCard>
 
-      <BottomSheetModal
-        ref={bottomSheetModalRef}
-        snapPoints={snapPoints}
-        {...neonMenuSheetModalProps}
-        keyboardBehavior={isAndroid ? "fillParent" : "interactive"}
-        keyboardBlurBehavior='restore'
-        android_keyboardInputMode='adjustResize'
-        topInset={topInset}
-        onDismiss={Keyboard.dismiss}
-      >
-        {mode === "scan" ? (
-          <NeonSheet
-            fill
-            outlined
-            eyebrow={eyebrow}
-            title={t("home.settings.quick_connect.scan_the_qr_code")}
-            accent={accent}
-            onClose={closeSheet}
-            primary={
-              <Button
-                onPress={openScanner}
-                accent={accent}
-                pulse
-                iconLeft={
-                  <Feather name='camera' size={18} color={NeonBoard.onAccent} />
-                }
-              >
-                {t("home.settings.quick_connect.scan_qr")}
-              </Button>
-            }
-          >
-            <NeonSheetNote center style={{ paddingBottom: 8 }}>
-              {t("home.settings.quick_connect.scan_hint")}
-            </NeonSheetNote>
-            <Pressable
-              onPress={() => setMode("code")}
-              hitSlop={8}
-              accessibilityRole='button'
-              style={{
-                alignSelf: "center",
-                marginTop: 8,
-                paddingHorizontal: Sizes.gutter,
-              }}
-            >
-              <Text variant='tally' accent={accent}>
-                {t("home.settings.quick_connect.type_code_instead")}
-              </Text>
-            </Pressable>
-          </NeonSheet>
-        ) : (
-          <NeonSheet
-            fill
-            outlined
-            eyebrow={eyebrow}
-            title={t("home.settings.quick_connect.enter_the_code")}
-            accent={accent}
-            onBack={() => setMode("scan")}
-            onClose={closeSheet}
-            primary={
-              <Button
-                onPress={authorizeQuickConnect}
-                accent={accent}
-                pulse
-                disabled={(quickConnectCode?.length ?? 0) < CODE_LENGTH}
-                iconLeft={
-                  <Feather
-                    name='check-circle'
-                    size={18}
-                    color={
-                      (quickConnectCode?.length ?? 0) < CODE_LENGTH
-                        ? NeonBoard.low
-                        : NeonBoard.onAccent
-                    }
-                  />
-                }
-              >
-                {t("home.settings.quick_connect.authorize")}
-              </Button>
-            }
-          >
-            <NeonSheetNote center style={{ paddingBottom: 18 }}>
-              {t("home.settings.quick_connect.enter_the_quick_connect_code")}
-            </NeonSheetNote>
-            <CodeCells
-              value={quickConnectCode || ""}
-              onChangeText={setQuickConnectCode}
-              accent={accent}
-            />
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "center",
-                // The two links measure about 412 wide: one line on a 440-wide
-                // screen like the iPhone (centred, so the narrower padding moves
-                // nothing there), and they wrap rather than run off both edges
-                // on a narrower phone (F2).
-                flexWrap: "wrap",
-                columnGap: 24,
-                rowGap: 10,
-                marginTop: 16,
-                paddingHorizontal: 8,
-              }}
-            >
-              <Pressable
-                onPress={pasteCode}
-                hitSlop={8}
-                accessibilityRole='button'
-              >
-                <Text variant='tally' accent={accent}>
-                  {t("home.settings.quick_connect.paste_code")}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setMode("scan")}
-                hitSlop={8}
-                accessibilityRole='button'
-              >
-                <Text variant='tally' muted>
-                  {t("home.settings.quick_connect.scan_instead")}
-                </Text>
-              </Pressable>
-            </View>
-          </NeonSheet>
-        )}
-      </BottomSheetModal>
+      {mounted && openRequest !== null && (
+        <QuickConnectSheet accent={accent} openRequest={openRequest} />
+      )}
     </View>
   );
 };

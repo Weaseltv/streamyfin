@@ -85,17 +85,22 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
     query: string,
     type?: StreamystatsSearchParams["type"],
     limit?: number,
+    signal?: AbortSignal,
   ): Promise<StreamystatsSearchFullResponse> => {
-    return search({
-      q: query,
-      format: "full",
-      type,
-      limit,
-    }) as Promise<StreamystatsSearchFullResponse>;
+    return search(
+      {
+        q: query,
+        format: "full",
+        type,
+        limit,
+      },
+      signal,
+    ) as Promise<StreamystatsSearchFullResponse>;
   };
 
   const getRecommendations = async (
     params: StreamystatsRecommendationsParams,
+    signal?: AbortSignal,
   ): Promise<
     | StreamystatsRecommendationsIdsResponse
     | StreamystatsRecommendationsFullResponse
@@ -131,7 +136,7 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
     }
 
     const url = `${baseUrl}/api/recommendations?${queryParams.toString()}`;
-    const response = await axios.get(url, { headers });
+    const response = await axios.get(url, { headers, signal });
 
     return response.data;
   };
@@ -140,19 +145,24 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
     jellyfinServerId: string,
     type?: StreamystatsRecommendationsParams["type"],
     limit?: number,
+    signal?: AbortSignal,
   ): Promise<StreamystatsRecommendationsIdsResponse> => {
-    return getRecommendations({
-      jellyfinServerId,
-      format: "ids",
-      type,
-      limit,
-      includeBasedOn: false,
-      includeReasons: false,
-    }) as Promise<StreamystatsRecommendationsIdsResponse>;
+    return getRecommendations(
+      {
+        jellyfinServerId,
+        format: "ids",
+        type,
+        limit,
+        includeBasedOn: false,
+        includeReasons: false,
+      },
+      signal,
+    ) as Promise<StreamystatsRecommendationsIdsResponse>;
   };
 
   const getPromotedWatchlists = async (
     params: StreamystatsWatchlistsParams,
+    signal?: AbortSignal,
   ): Promise<StreamystatsWatchlistsFullResponse> => {
     const queryParams = new URLSearchParams();
 
@@ -179,13 +189,14 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
     }
 
     const url = `${baseUrl}/api/watchlists/promoted?${queryParams.toString()}`;
-    const response = await axios.get(url, { headers });
+    const response = await axios.get(url, { headers, signal });
 
     return response.data;
   };
 
   const getWatchlistItemIds = async (
     params: StreamystatsWatchlistDetailParams,
+    signal?: AbortSignal,
   ): Promise<StreamystatsWatchlistDetailIdsResponse> => {
     const queryParams = new URLSearchParams();
     queryParams.set("format", "ids");
@@ -204,7 +215,7 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
     }
 
     const url = `${baseUrl}/api/watchlists/${params.watchlistId}?${queryParams.toString()}`;
-    const response = await axios.get(url, { headers });
+    const response = await axios.get(url, { headers, signal });
 
     return response.data;
   };
@@ -213,9 +224,11 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
    * Get all watchlists (own + public)
    * GET /api/watchlists
    */
-  const getWatchlists = async (): Promise<GetWatchlistsResponse> => {
+  const getWatchlists = async (
+    signal?: AbortSignal,
+  ): Promise<GetWatchlistsResponse> => {
     const url = `${baseUrl}/api/watchlists`;
-    const response = await axios.get(url, { headers });
+    const response = await axios.get(url, { headers, signal });
     return response.data;
   };
 
@@ -225,9 +238,10 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
    */
   const createWatchlist = async (
     data: CreateWatchlistRequest,
+    signal?: AbortSignal,
   ): Promise<CreateWatchlistResponse> => {
     const url = `${baseUrl}/api/watchlists`;
-    const response = await axios.post(url, data, { headers });
+    const response = await axios.post(url, data, { headers, signal });
     return response.data;
   };
 
@@ -238,6 +252,7 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
   const getWatchlistDetail = async (
     watchlistId: number,
     params?: GetWatchlistItemsParams,
+    signal?: AbortSignal,
   ): Promise<StreamystatsWatchlistDetailFullResponse> => {
     const queryParams = new URLSearchParams();
     queryParams.set("format", "full");
@@ -250,7 +265,7 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
     }
 
     const url = `${baseUrl}/api/watchlists/${watchlistId}?${queryParams.toString()}`;
-    const response = await axios.get(url, { headers });
+    const response = await axios.get(url, { headers, signal });
     return response.data;
   };
 
@@ -261,9 +276,10 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
   const updateWatchlist = async (
     watchlistId: number,
     data: UpdateWatchlistRequest,
+    signal?: AbortSignal,
   ): Promise<UpdateWatchlistResponse> => {
     const url = `${baseUrl}/api/watchlists/${watchlistId}`;
-    const response = await axios.patch(url, data, { headers });
+    const response = await axios.patch(url, data, { headers, signal });
     return response.data;
   };
 
@@ -273,9 +289,10 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
    */
   const deleteWatchlist = async (
     watchlistId: number,
+    signal?: AbortSignal,
   ): Promise<DeleteWatchlistResponse> => {
     const url = `${baseUrl}/api/watchlists/${watchlistId}`;
-    const response = await axios.delete(url, { headers });
+    const response = await axios.delete(url, { headers, signal });
     return response.data;
   };
 
@@ -286,9 +303,10 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
   const addWatchlistItem = async (
     watchlistId: number,
     itemId: string,
+    signal?: AbortSignal,
   ): Promise<AddWatchlistItemResponse> => {
     const url = `${baseUrl}/api/watchlists/${watchlistId}/items`;
-    const response = await axios.post(url, { itemId }, { headers });
+    const response = await axios.post(url, { itemId }, { headers, signal });
     return response.data;
   };
 
@@ -299,9 +317,10 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
   const removeWatchlistItem = async (
     watchlistId: number,
     itemId: string,
+    signal?: AbortSignal,
   ): Promise<RemoveWatchlistItemResponse> => {
     const url = `${baseUrl}/api/watchlists/${watchlistId}/items/${itemId}`;
-    const response = await axios.delete(url, { headers });
+    const response = await axios.delete(url, { headers, signal });
     return response.data;
   };
 

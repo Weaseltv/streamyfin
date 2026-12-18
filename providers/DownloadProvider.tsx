@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Platform } from "react-native";
 import { useHaptic } from "@/hooks/useHaptic";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting } from "@/utils/atoms/settings";
 import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import {
   getAllDownloadedItems,
@@ -39,6 +39,7 @@ const APP_CACHE_DOWNLOAD_DIRECTORY = new Directory(
   `${Application.applicationId}/Downloads/`,
 );
 
+export const hasProcessesAtom = atom((get) => get(processesAtom).length > 0);
 export const downloadsRefreshAtom = atom<number>(0);
 
 const DownloadContext = createContext<ReturnType<
@@ -50,11 +51,11 @@ function useDownloadProvider() {
   const [processes, setProcesses] = useAtom<JobStatus[]>(processesAtom);
   const [refreshKey, setRefreshKey] = useAtom(downloadsRefreshAtom);
   const successHapticFeedback = useHaptic("success");
-  const { settings } = useSettings();
+  const showDownloadLiveActivity = useSetting("showDownloadLiveActivity");
 
   // Native owns the Live Activity, so the preference has to be pushed across rather than read at
   // the point of use — the URLSession delegate runs when JS does not.
-  const liveActivityEnabled = settings?.showDownloadLiveActivity ?? true;
+  const liveActivityEnabled = showDownloadLiveActivity ?? true;
   useEffect(() => {
     setDownloadLiveActivityEnabled(liveActivityEnabled);
   }, [liveActivityEnabled]);

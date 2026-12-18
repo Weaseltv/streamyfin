@@ -53,7 +53,7 @@ export default function EditWatchlistScreen() {
     [watchlistIdNum, updateWatchlist, router],
   );
 
-  if (isLoading) {
+  if (!watchlist && isLoading) {
     return (
       <View style={{ flex: 1, backgroundColor: NeonBoard.card }}>
         <LoadingLine active />

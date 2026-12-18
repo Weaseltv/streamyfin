@@ -1,17 +1,25 @@
 import { Feather } from "@expo/vector-icons";
-import { getTvShowsApi } from "@jellyfin/sdk/lib/utils/api";
-import { useQuery } from "@tanstack/react-query";
-import { useAtom } from "jotai";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAtomValue } from "jotai";
 import type React from "react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { InteractionManager, Platform, View } from "react-native";
 import { Button } from "@/components/Button";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { NeonBoard } from "@/constants/Colors";
 import { glowRule, Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import { usePlayMedia } from "@/hooks/usePlayMedia";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { formatEpisodeNumber } from "@/utils/episodes";
+import { fetchNextUpForSeries } from "@/utils/prefetchItemRoute";
+import { phoneSignal } from "@/utils/query/phoneSignal";
+import {
+  DETAIL_ITEM_FIELDS,
+  fetchItemDetail,
+  itemDetailQueryKey,
+} from "@/utils/query/reusableItemMetadata";
 import { formatAirDate, runtimeTicksToMinutes } from "@/utils/time";
 import ContinueWatchingPoster from "../ContinueWatchingPoster";
 import { Text } from "../common/Text";
@@ -23,29 +31,70 @@ import { TouchableItemRouter } from "../common/TouchableItemRouter";
  * compact RESUME.
  */
 export const NextUp: React.FC<{ seriesId: string }> = ({ seriesId }) => {
-  const [user] = useAtom(userAtom);
-  const [api] = useAtom(apiAtom);
+  const user = useAtomValue(userAtom);
+  const api = useAtomValue(apiAtom);
+  const queryClient = useQueryClient();
   const { t } = useTranslation();
   const playMedia = usePlayMedia();
 
   const { data: items } = useQuery({
     queryKey: ["nextUp", seriesId],
-    queryFn: async () => {
-      if (!api) return null;
-      return (
-        await getTvShowsApi(api).getNextUp({
-          userId: user?.Id,
-          seriesId,
-          fields: ["MediaSourceCount"],
-          limit: 1,
-        })
-      ).data.Items;
+    queryFn: async (context) => {
+      if (!api || !user?.Id) return null;
+      return fetchNextUpForSeries(
+        api,
+        user.Id,
+        seriesId,
+        phoneSignal(context, Platform.isTV),
+        Platform.isTV,
+      );
     },
     enabled: !!api && !!seriesId && !!user?.Id,
-    staleTime: 0,
+    staleTime: Freshness.default,
   });
 
   const item = items?.[0];
+  const nextUpId = item?.Id;
+  const isKid = user?.Policy?.MaxParentalRating != null;
+
+  // Idle-prefetch the Next Up episode's detail DTO so tapping it from a Show
+  // page hits cache immediately (~20-30ms) with zero RTT.
+  useEffect(() => {
+    if (
+      Platform.isTV ||
+      isKid ||
+      !api ||
+      !user?.Id ||
+      !nextUpId ||
+      !onlineManager.isOnline()
+    ) {
+      return;
+    }
+    const key = itemDetailQueryKey(nextUpId, DETAIL_ITEM_FIELDS);
+    if (queryClient.getQueryData(key) !== undefined) return;
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (cancelled || !onlineManager.isOnline()) return;
+      void queryClient.prefetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) =>
+          fetchItemDetail(
+            api,
+            user.Id!,
+            nextUpId,
+            signal,
+            DETAIL_ITEM_FIELDS,
+            false,
+          ),
+        staleTime: Freshness.detail,
+      });
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
+  }, [api, user?.Id, nextUpId, isKid, queryClient]);
+
   if (!item) return null;
 
   const position = item.UserData?.PlaybackPositionTicks ?? 0;

@@ -17,11 +17,14 @@ export function createBatchedLogStore<T>({
   cancel = (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }: LogStoreOptions) {
   let entries: string[] = [];
+  let parsed: (T | undefined)[] = [];
   try {
     const stored = read();
-    const parsed: unknown = stored ? JSON.parse(stored) : [];
-    if (Array.isArray(parsed)) {
-      entries = parsed.slice(-capacity).map((entry) => JSON.stringify(entry));
+    const initial: unknown = stored ? JSON.parse(stored) : [];
+    if (Array.isArray(initial)) {
+      const bounded = initial.slice(-capacity) as T[];
+      parsed = bounded;
+      entries = bounded.map((entry) => JSON.stringify(entry));
     }
   } catch {
     // Corrupt diagnostics must not prevent app startup or error reporting.
@@ -29,7 +32,9 @@ export function createBatchedLogStore<T>({
 
   let timer: unknown;
   let dirty = false;
+  let currentVersion = 0;
   let cached: T[] | undefined;
+  let cachedVersion = -1;
   const serialized = () => `[${entries.join(",")}]`;
   const queueSave = () => {
     if (timer !== undefined) return;
@@ -56,17 +61,44 @@ export function createBatchedLogStore<T>({
   return {
     append(entry: T, urgent = false) {
       // Snapshot now so later caller mutations cannot alter an earlier log.
-      entries.push(JSON.stringify(entry));
-      if (entries.length > capacity)
-        entries.splice(0, entries.length - capacity);
+      const serializedEntry = JSON.stringify(entry);
+      entries.push(serializedEntry);
+      parsed.push(undefined);
+      if (entries.length > capacity) {
+        const overflow = entries.length - capacity;
+        entries.splice(0, overflow);
+        parsed.splice(0, overflow);
+      }
+      currentVersion++;
+      cached = undefined;
+      dirty = true;
+      if (urgent) flush();
+      else queueSave();
+    },
+    clear(urgent = false) {
+      entries = [];
+      parsed = [];
+      currentVersion++;
       cached = undefined;
       dirty = true;
       if (urgent) flush();
       else queueSave();
     },
     read(): T[] {
-      cached ??= JSON.parse(serialized()) as T[];
+      if (cached !== undefined && cachedVersion === currentVersion) {
+        return cached;
+      }
+      for (let i = 0; i < entries.length; i++) {
+        if (parsed[i] === undefined) {
+          parsed[i] = JSON.parse(entries[i]) as T;
+        }
+      }
+      cached = parsed.slice() as T[];
+      cachedVersion = currentVersion;
       return cached;
+    },
+    version(): number {
+      return currentVersion;
     },
     flush,
   };

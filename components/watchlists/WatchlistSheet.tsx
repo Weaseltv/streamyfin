@@ -8,6 +8,7 @@ import {
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import React, {
   forwardRef,
+  memo,
   useCallback,
   useImperativeHandle,
   useMemo,
@@ -46,13 +47,13 @@ interface WatchlistRowProps {
 }
 
 /** A hairline row: name + type badge, "n items · description" meta, the state glyph right. */
-const WatchlistRow: React.FC<WatchlistRowProps> = ({
+const WatchlistRow: React.FC<WatchlistRowProps> = memo(function WatchlistRow({
   watchlist,
   isInWatchlist,
   isCompatible,
   onToggle,
   isLoading,
-}) => {
+}) {
   const { t } = useTranslation();
   const disabled = !isCompatible && !isInWatchlist;
   const meta = [
@@ -118,7 +119,7 @@ const WatchlistRow: React.FC<WatchlistRowProps> = ({
       </View>
     </TouchableOpacity>
   );
-};
+});
 
 interface WatchlistSheetContentProps {
   item: BaseItemDto;
@@ -141,7 +142,7 @@ const WatchlistSheetContent: React.FC<WatchlistSheetContentProps> = ({
   const addToWatchlist = useAddToWatchlist();
   const removeFromWatchlist = useRemoveFromWatchlist();
 
-  const isLoading = watchlistsLoading || checkingLoading;
+  const isLoading = watchlistsLoading && myWatchlists.length === 0;
 
   // Sort watchlists: ones containing item first, then compatible ones, then incompatible
   const sortedWatchlists = useMemo(() => {
@@ -268,6 +269,7 @@ const WatchlistSheetContent: React.FC<WatchlistSheetContentProps> = ({
           glowRule(NeonBoard.volt),
         ]}
       />
+      {!isLoading && checkingLoading ? <LoadingLine active /> : null}
 
       {isLoading ? (
         <View style={{ paddingVertical: 24 }}>
@@ -309,7 +311,9 @@ const WatchlistSheetContent: React.FC<WatchlistSheetContentProps> = ({
               isCompatible={isItemCompatible(watchlist)}
               onToggle={() => handleToggle(watchlist)}
               isLoading={
-                addToWatchlist.isPending || removeFromWatchlist.isPending
+                checkingLoading ||
+                addToWatchlist.isPending ||
+                removeFromWatchlist.isPending
               }
             />
           ))}

@@ -1,10 +1,16 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
-import { useAtom } from "jotai";
-import { useMemo } from "react";
+import { useAtomValue } from "jotai";
+import { memo, useMemo } from "react";
+import { Platform } from "react-native";
 import { Image } from "@/components/common/ServerImage";
 import { PosterFrame } from "@/components/posters/PosterFrame";
 import { Sizes } from "@/constants/neon";
 import { apiAtom } from "@/providers/JellyfinProvider";
+import {
+  buildJellyfinImageUrl,
+  ImageWidths,
+  POSTER_QUALITY,
+} from "@/utils/imageSizes";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
 import { showPosterFor } from "@/utils/jellyfin/showCards";
 
@@ -17,34 +23,52 @@ type SeriesPosterProps = {
   unplayedCount?: boolean;
 };
 
+const IMAGE_STYLE = { height: "100%", width: "100%" } as const;
+const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
+
 /** 110×160 series poster in yellow: badge, unplayed count or played square. */
-const SeriesPoster: React.FC<SeriesPosterProps> = ({
+const SeriesPoster = memo<SeriesPosterProps>(function SeriesPoster({
   item,
   showProgress = false,
   size = "normal",
   badge,
   unplayedCount,
-}) => {
-  const [api] = useAtom(apiAtom);
+}) {
+  const api = useAtomValue(apiAtom);
 
   // An episode draws its show's poster; so does a season without its own
   const showPoster = useMemo(() => showPosterFor(item), [item]);
 
   const url = useMemo(() => {
+    if (!api?.basePath) return null;
     if (showPoster) {
-      return `${api?.basePath}/Items/${showPoster.seriesId}/Images/Primary?fillHeight=389&quality=80${showPoster.tag ? `&tag=${showPoster.tag}` : ""}`;
+      return buildJellyfinImageUrl({
+        basePath: api.basePath,
+        itemId: showPoster.seriesId,
+        imageType: "Primary",
+        quality: POSTER_QUALITY,
+        tag: showPoster.tag,
+        width: ImageWidths.posterCanonical,
+      });
     }
     return getPrimaryImageUrl({
       api,
       item,
-      width: 300,
+      width: ImageWidths.posterCanonical,
+      quality: POSTER_QUALITY,
     });
   }, [api, item, showPoster]);
 
   const blurhash = useMemo(() => {
-    const key = (showPoster?.tag ?? item.ImageTags?.Primary) as string;
-    return item.ImageBlurHashes?.Primary?.[key];
+    const key = showPoster?.tag ?? item.ImageTags?.Primary;
+    return key ? item.ImageBlurHashes?.Primary?.[key] : undefined;
   }, [item, showPoster]);
+
+  const source = useMemo(() => (url ? { uri: url } : null), [url]);
+  const placeholder = useMemo(
+    () => (blurhash ? { blurhash } : undefined),
+    [blurhash],
+  );
 
   const box = size === "small" ? Sizes.posterSmall : Sizes.poster;
 
@@ -58,16 +82,17 @@ const SeriesPoster: React.FC<SeriesPosterProps> = ({
       unplayedCount={unplayedCount}
     >
       <Image
-        placeholder={{ blurhash }}
+        placeholder={placeholder}
         recyclingKey={item.Id}
         id={item.Id}
-        source={url ? { uri: url } : null}
-        cachePolicy={"memory-disk"}
+        source={source}
+        cachePolicy='memory-disk'
+        transition={DEFAULT_TRANSITION}
         contentFit='cover'
-        style={{ height: "100%", width: "100%" }}
+        style={IMAGE_STYLE}
       />
     </PosterFrame>
   );
-};
+});
 
 export default SeriesPoster;

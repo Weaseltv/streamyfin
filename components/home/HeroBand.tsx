@@ -1,15 +1,21 @@
 import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSegments } from "expo-router";
-import { useAtomValue } from "jotai";
-import type React from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useAtomValue, useStore } from "jotai";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, Pressable, useWindowDimensions, View } from "react-native";
+import {
+  FlatList,
+  Platform,
+  Pressable,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { NeonProgress } from "@/components/common/NeonProgress";
-import { Image } from "@/components/common/ServerImage";
+import { Image, prefetchServerImage } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
 import { getItemNavigation } from "@/components/common/TouchableItemRouter";
 import { NeonBoard, typeAccent, typeLabel } from "@/constants/Colors";
@@ -21,14 +27,21 @@ import {
   useHomeRowPosition,
 } from "@/hooks/useHomeRowPosition";
 import { usePlayMedia } from "@/hooks/usePlayMedia";
-import { apiAtom } from "@/providers/JellyfinProvider";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { formatEpisodeNumber } from "@/utils/episodes";
+import { BACKDROP_QUALITY } from "@/utils/imageSizes";
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
 import { seasonHeaderTitle } from "@/utils/jellyfin/showCards";
 import { qualityLabel } from "@/utils/mediaQuality";
+import { markNavTap } from "@/utils/navTiming";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
+import { holdTappedCard } from "@/utils/tappedCard";
 import { runtimeTicksToMinutes } from "@/utils/time";
+import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
 
 export const HERO_HEIGHT = 176;
+const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
 
 interface Props {
   items: BaseItemDto[];
@@ -36,23 +49,40 @@ interface Props {
   eyebrow: string;
 }
 
+const heroKeyExtractor = (item: BaseItemDto) => item.Id ?? "";
+
 /**
  * The Home hero band: a 176 backdrop with a 3pt type tally on the left edge,
  * the quality badge top-right, eyebrow, Condensed 30 title, a meta line and
  * a 3pt progress beside a compact RESUME / PLAY in the type colour. Paging
  * is a swipe; the tally is the only chrome.
  */
-export const HeroBand: React.FC<Props> = ({ items, eyebrow }) => {
+export const HeroBand = memo<Props>(function HeroBand({ items, eyebrow }) {
   const { width } = useWindowDimensions();
   const [index, setIndex] = useState(0);
   const resetPosition = useCallback((view: FlatList<BaseItemDto>) => {
     scrollListToStart(view);
     setIndex(0);
   }, []);
+  const itemKeys = useMemo(() => items.map((item) => item.Id ?? ""), [items]);
   const rowPosition = useHomeRowPosition(
     "featured-hero",
-    items.map((item) => item.Id ?? ""),
+    itemKeys,
     resetPosition,
+  );
+  const renderSlide = useCallback(
+    ({ item }: { item: BaseItemDto }) => (
+      <HeroSlide item={item} width={width} eyebrow={eyebrow} />
+    ),
+    [width, eyebrow],
+  );
+  const getItemLayout = useCallback(
+    (_: unknown, i: number) => ({
+      length: width,
+      offset: width * i,
+      index: i,
+    }),
+    [width],
   );
   if (items.length === 0) return null;
   return (
@@ -65,18 +95,12 @@ export const HeroBand: React.FC<Props> = ({ items, eyebrow }) => {
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}
-        keyExtractor={(item) => item.Id ?? ""}
+        keyExtractor={heroKeyExtractor}
         onMomentumScrollEnd={(e) =>
           setIndex(Math.round(e.nativeEvent.contentOffset.x / width))
         }
-        renderItem={({ item }) => (
-          <HeroSlide item={item} width={width} eyebrow={eyebrow} />
-        )}
-        getItemLayout={(_, i) => ({
-          length: width,
-          offset: width * i,
-          index: i,
-        })}
+        renderItem={renderSlide}
+        getItemLayout={getItemLayout}
       />
       {items.length > 1 ? (
         <Text
@@ -94,14 +118,17 @@ export const HeroBand: React.FC<Props> = ({ items, eyebrow }) => {
       ) : null}
     </View>
   );
-};
+});
 
-const HeroSlide: React.FC<{
+const HeroSlide = memo<{
   item: BaseItemDto;
   width: number;
   eyebrow: string;
-}> = ({ item, width, eyebrow }) => {
+}>(function HeroSlide({ item, width, eyebrow }) {
   const api = useAtomValue(apiAtom);
+  const store = useStore();
+  const queryClient = useQueryClient();
+  const isOffline = useOfflineMode();
   const router = useRouter();
   const { t } = useTranslation();
   const haptic = useHaptic("light");
@@ -110,21 +137,46 @@ const HeroSlide: React.FC<{
   const from = (segments as string[])[2] || "(home)";
   const accent = typeAccent(item);
 
+  // Canonical backdrop URL shared with Movie/Series detail pages (0ms RAM hit).
   const uri = useMemo(
     () =>
       getBackdropUrl({
         api,
         item,
-        quality: 70,
-        width: Math.floor(width * 2),
+        quality: BACKDROP_QUALITY,
+        width: 1000,
       }),
-    [api, item, width],
+    [api, item],
+  );
+  const source = useMemo(() => (uri ? { uri } : undefined), [uri]);
+  const slideSizeStyle = useMemo(
+    () => ({ width, height: HERO_HEIGHT }),
+    [width],
   );
 
   const open = useCallback(() => {
     haptic();
-    router.push(getItemNavigation(item, from) as any);
-  }, [item, from, router, haptic]);
+    const navigation = getItemNavigation(item, from);
+    markNavTap(navigation);
+    const card = isOffline || Platform.isTV ? undefined : holdTappedCard(item);
+    const activeApi = store.get(apiAtom);
+    const activeUser = store.get(userAtom);
+    prefetchItemRoute(queryClient, activeApi, activeUser, item, {
+      isOffline,
+      isTV: Platform.isTV,
+    });
+    router.push(
+      (card && "params" in navigation
+        ? { ...navigation, params: { ...navigation.params, card } }
+        : navigation) as any,
+    );
+    if (isOffline || Platform.isTV || !activeApi) return;
+    for (const artUri of titlePageArtworkUris(activeApi, item)) {
+      void prefetchServerImage(artUri, activeApi.basePath).catch(
+        () => undefined,
+      );
+    }
+  }, [item, from, router, haptic, isOffline, queryClient, store]);
 
   const position = item.UserData?.PlaybackPositionTicks ?? 0;
   const runtime = item.RunTimeTicks ?? 0;
@@ -158,21 +210,17 @@ const HeroSlide: React.FC<{
   }, [haptic, playMedia, item, position]);
 
   return (
-    <Pressable onPress={open} style={{ width, height: HERO_HEIGHT }}>
-      {uri ? (
+    <Pressable onPress={open} style={slideSizeStyle}>
+      {source ? (
         <Image
-          source={{ uri }}
-          style={{ width, height: HERO_HEIGHT }}
+          source={source}
+          style={slideSizeStyle}
           contentFit='cover'
+          cachePolicy='memory-disk'
+          transition={DEFAULT_TRANSITION}
         />
       ) : (
-        <View
-          style={{
-            width,
-            height: HERO_HEIGHT,
-            backgroundColor: NeonBoard.card,
-          }}
-        />
+        <View style={[slideSizeStyle, { backgroundColor: NeonBoard.card }]} />
       )}
       {/* Flat wash so the type reads; no gradient. */}
       <View
@@ -251,4 +299,4 @@ const HeroSlide: React.FC<{
       </View>
     </Pressable>
   );
-};
+});

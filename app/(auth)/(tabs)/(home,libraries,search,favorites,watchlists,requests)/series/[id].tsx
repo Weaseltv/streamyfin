@@ -1,13 +1,18 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { getTvShowsApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocalSearchParams, useNavigation } from "expo-router";
-import { useAtom, useAtomValue } from "jotai";
+import { type Href, useLocalSearchParams, useNavigation } from "expo-router";
+import { atom, useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
-import { HeaderButtonGroup } from "@/components/common/HeaderButton";
+import { toast } from "sonner-native";
+import {
+  HEADER_ICON_SIZE,
+  HeaderButtonGroup,
+} from "@/components/common/HeaderButton";
 import { HeaderIcon } from "@/components/common/HeaderIcon";
 import { Image } from "@/components/common/ServerImage";
 import { DownloadItems } from "@/components/DownloadItem";
@@ -15,7 +20,10 @@ import {
   SeriesButtonsPending,
   TitleDetailsFailed,
 } from "@/components/item/TitleDetailsPending";
+import { Loader } from "@/components/Loader";
+import ProgressCircle from "@/components/ProgressCircle";
 import { SimilarItems } from "@/components/SimilarItems";
+import { SquareButton } from "@/components/SquareButton";
 import { KidSeriesPage } from "@/components/series/KidSeriesPage";
 import { NextUp } from "@/components/series/NextUp";
 import { SeasonPicker } from "@/components/series/SeasonPicker";
@@ -23,9 +31,16 @@ import { SeriesButtons } from "@/components/series/SeriesButtons";
 import { SeriesHeader } from "@/components/series/SeriesHeader";
 import { TVSeriesPage } from "@/components/series/TVSeriesPage";
 import { NeonBoard } from "@/constants/Colors";
+import { Freshness } from "@/constants/queryFreshness";
+import useRouter from "@/hooks/useAppRouter";
+import { downloadedItemsAtom } from "@/hooks/useDownloadedItem";
 import { useSeriesSeasons } from "@/hooks/useSeriesSeasons";
 import { useTappedCard } from "@/hooks/useTappedCard";
-import { useDownload } from "@/providers/DownloadProvider";
+import {
+  downloadsRefreshAtom,
+  processesAtom,
+  useDownloadActions,
+} from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
@@ -35,12 +50,150 @@ import {
 } from "@/utils/downloads/offline-series";
 import { countEpisodes } from "@/utils/episodes";
 import { seasonPageHeader } from "@/utils/jellyfin/showCards";
-import { getUserItemData } from "@/utils/jellyfin/user-library/getUserItemData";
 import { storage } from "@/utils/mmkv";
 import { useNavTimingStage } from "@/utils/navTiming";
+import {
+  fetchNextUpForSeries,
+  fetchSeriesDetail,
+} from "@/utils/prefetchItemRoute";
 import { phoneSignal } from "@/utils/query/phoneSignal";
 import { titleDetailsState } from "@/utils/tappedCard";
 import { seriesBackdropUrl } from "@/utils/titlePageArtwork";
+
+const zeroRevisionAtom = atom(0);
+
+const PROGRESS_RING_SIZE = Math.round(HEADER_ICON_SIZE * 0.79);
+const PROGRESS_RING_WIDTH = 2.5;
+const BACKDROP_STYLE = { width: "100%", height: "100%" } as const;
+const BACKDROP_FALLBACK_STYLE = {
+  width: "100%",
+  height: "100%",
+  backgroundColor: NeonBoard.card,
+} as const;
+const SIMILAR_STYLE = { marginTop: 16 } as const;
+
+const SeriesMissingDownloadIcon = ({ active }: { active: boolean }) => (
+  <HeaderIcon
+    name='downloads'
+    tintColor={active ? NeonBoard.text : NeonBoard.mid}
+  />
+);
+const SeriesDownloadedIcon = () => (
+  <HeaderIcon name='downloaded' tintColor={NeonBoard.green} />
+);
+
+type SeriesDownloadStatus = {
+  activeCount: number;
+  progress: number;
+};
+
+const sameSeriesDownloadStatus = (
+  a: SeriesDownloadStatus,
+  b: SeriesDownloadStatus,
+) => a.activeCount === b.activeCount && a.progress === b.progress;
+
+/**
+ * Lightweight header download trigger used on online phones BEFORE the user
+ * actually taps Download Series, eliminating the eager 756KB+ `AllEpisodes`
+ * network request on every show visit while preserving live download progress
+ * and already-downloaded state.
+ */
+const SeriesLazyDownloadButton: React.FC<{
+  seriesId: string;
+  episodeCount: number;
+  loading: boolean;
+  onRequestLoad: () => void;
+}> = ({ seriesId, episodeCount, loading, onRequestLoad }) => {
+  const router = useRouter();
+
+  const processStatusAtom = useMemo(
+    () =>
+      selectAtom(
+        processesAtom,
+        (processes): SeriesDownloadStatus => {
+          let activeCount = 0;
+          let progressSum = 0;
+          for (const p of processes) {
+            if (
+              p?.item?.SeriesId === seriesId &&
+              p.status !== "error" &&
+              p.status !== "completed"
+            ) {
+              activeCount += 1;
+              progressSum += p.progress || 0;
+            }
+          }
+          return {
+            activeCount,
+            progress:
+              activeCount > 0 ? Math.round(progressSum / activeCount) : 0,
+          };
+        },
+        sameSeriesDownloadStatus,
+      ),
+    [seriesId],
+  );
+
+  const downloadedCountAtom = useMemo(
+    () =>
+      selectAtom(downloadedItemsAtom, (items) => {
+        let count = 0;
+        for (const entry of items) {
+          if (entry.item.SeriesId === seriesId) count += 1;
+        }
+        return count;
+      }),
+    [seriesId],
+  );
+
+  const { activeCount, progress } = useAtomValue(processStatusAtom);
+  const downloadedCount = useAtomValue(downloadedCountAtom);
+  const allDownloaded = episodeCount > 0 && downloadedCount >= episodeCount;
+
+  const handlePress = useCallback(() => {
+    if (loading) return;
+    if (activeCount > 0) {
+      router.push("/downloads");
+      return;
+    }
+    if (allDownloaded) {
+      router.push({
+        pathname: "/series/[id]",
+        params: { id: seriesId, offline: "true" },
+      } as Href);
+      return;
+    }
+    onRequestLoad();
+  }, [loading, activeCount, allDownloaded, router, seriesId, onRequestLoad]);
+
+  const content = loading ? (
+    <Loader />
+  ) : activeCount > 1 ? (
+    progress === 0 ? (
+      <Loader />
+    ) : (
+      <View className='-rotate-45'>
+        <ProgressCircle
+          size={PROGRESS_RING_SIZE}
+          fill={progress}
+          width={PROGRESS_RING_WIDTH}
+          tintColor={NeonBoard.green}
+          backgroundColor={NeonBoard.line2}
+        />
+      </View>
+    )
+  ) : allDownloaded ? (
+    <SeriesDownloadedIcon />
+  ) : (
+    <SeriesMissingDownloadIcon active={activeCount > 0} />
+  );
+
+  return (
+    <SquareButton size='large' onPress={handlePress}>
+      {content}
+    </SquareButton>
+  );
+};
 
 const sortEpisodeSummary = (data: BaseItemDto[] | undefined) =>
   [...(data ?? [])].sort(
@@ -86,16 +239,18 @@ const SeriesPage: React.FC = () => {
 
   const isOffline = offlineParam === "true";
 
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
-  const { getDownloadedItems, downloadedItems } = useDownload();
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const { getDownloadedItems } = useDownloadActions();
   const queryClient = useQueryClient();
 
   // Offline data is built from the downloads, so those queries must refetch
   // when a download is added or deleted. Online data never depends on it:
   // keying online queries on the download count minted a new cache entry and
-  // a full refetch of every episode each time a download finished.
-  const offlineRevision = isOffline ? downloadedItems.length : 0;
+  // subscribed online pages to every background download tick.
+  const offlineRevision = useAtomValue(
+    isOffline ? downloadsRefreshAtom : zeroRevisionAtom,
+  );
 
   // For offline mode, construct series data from downloaded episodes
   const {
@@ -110,15 +265,17 @@ const SeriesPage: React.FC = () => {
       if (isOffline) {
         return buildOfflineSeriesFromEpisodes(getDownloadedItems(), seriesId);
       }
-      return await getUserItemData({
+      if (!api || !user?.Id) return null;
+      return fetchSeriesDetail(
         api,
-        userId: user?.Id,
-        itemId: seriesId,
+        user.Id,
+        seriesId,
         // Leaving the page before the show arrives cancels the request
-        signal: phoneSignal(context, Platform.isTV),
-      });
+        phoneSignal(context, Platform.isTV),
+        Platform.isTV,
+      );
     },
-    staleTime: isOffline ? Infinity : 60 * 1000,
+    staleTime: isOffline ? Infinity : Freshness.detail,
     refetchInterval: !isOffline && Platform.isTV ? 60 * 1000 : undefined,
     enabled: isOffline || (!!api && !!user?.Id),
   });
@@ -151,12 +308,28 @@ const SeriesPage: React.FC = () => {
   }, [refetch, queryClient, seriesId]);
 
   // The season list needs only the show's id. Asked for here, it travels
-  // with the show instead of starting once the show has arrived; the season
-  // picker reads this same request. A page opened for a season reads it too,
-  // for the season's name and description.
+  // with the show in RTT 1; the season picker reads this same request and
+  // SeriesHeader derives season & episode counts from it without AllEpisodes.
   const { data: seasons } = useSeriesSeasons(seriesId, isOffline, {
     enabled: !Platform.isTV,
-    silent: !seasonId,
+  });
+
+  // Share the exact ["nextUp", seriesId] query with <NextUp> so the episode
+  // list's tally mark reads nextUpItem.Id without fetching AllEpisodes.
+  const { data: nextUpItems } = useQuery({
+    queryKey: ["nextUp", seriesId],
+    queryFn: async (context) => {
+      if (!api || !user?.Id) return null;
+      return fetchNextUpForSeries(
+        api,
+        user.Id,
+        seriesId,
+        phoneSignal(context, Platform.isTV),
+        Platform.isTV,
+      );
+    },
+    enabled: !isOffline && !Platform.isTV && !!api && !!user?.Id && !!seriesId,
+    staleTime: Freshness.default,
   });
 
   // The season the link names, used once: the picker opens at it, and after
@@ -189,23 +362,38 @@ const SeriesPage: React.FC = () => {
     return card?.BackdropImageTags?.[0] ? seriesBackdropUrl(api, card) : null;
   }, [isOffline, base64Image, api, item, card]);
 
+  const backdropBlurhash = useMemo(() => {
+    const tag =
+      shown?.BackdropImageTags?.[0] ?? shown?.ParentBackdropImageTags?.[0];
+    return tag ? shown?.ImageBlurHashes?.Backdrop?.[tag] : undefined;
+  }, [
+    shown?.BackdropImageTags,
+    shown?.ParentBackdropImageTags,
+    shown?.ImageBlurHashes,
+  ]);
+  const backdropSource = useMemo(
+    () => (backdropUrl ? { uri: backdropUrl } : undefined),
+    [backdropUrl],
+  );
+  const backdropPlaceholder = useMemo(
+    () => (backdropBlurhash ? { blurhash: backdropBlurhash } : undefined),
+    [backdropBlurhash],
+  );
+
   useSetPageAccent(NeonBoard.show);
 
-  // On phones the whole-show list waits for the season on screen. It is the
-  // largest request on the page and only feeds the counts, the next-up marker
-  // and the series download button, so it should not take a connection, or
-  // the time to read it, from the episodes the viewer is waiting to see. The
-  // season picker reports when its season is drawn (or cannot be). A list
-  // already in the cache is shown at once either way. Offline it is read
-  // from the downloads, and the TV page draws its seasons from it.
-  const [seasonShownFor, setSeasonShownFor] = useState<string | null>(null);
-  const onSeasonShown = useCallback(
-    () => setSeasonShownFor(seriesId),
-    [seriesId],
-  );
-  const waitsForSeason = !isOffline && !Platform.isTV;
+  // Online phones fetch `AllEpisodes` lazily ONLY when the user taps the
+  // Download Series header icon (avoiding a 756KB+ download on every visit).
+  // Offline mode reads local downloads and TV keeps its full list for shuffle.
+  const [downloadSeriesRequested, setDownloadSeriesRequested] = useState(false);
+  const [openDownloadSheetOnLoad, setOpenDownloadSheetOnLoad] = useState(false);
 
-  const { data: allEpisodes, isLoading } = useQuery({
+  const {
+    data: allEpisodes,
+    isLoading,
+    isFetching: allEpisodesFetching,
+    isError: allEpisodesError,
+  } = useQuery({
     queryKey: ["AllEpisodes", seriesId, isOffline, offlineRevision],
     queryFn: async (context) => {
       if (isOffline) {
@@ -217,16 +405,8 @@ const SeriesPage: React.FC = () => {
         seriesId: seriesId,
         userId: user.Id,
         enableUserData: true,
-        // Lightweight on purpose: this list only feeds counts, the next-up
-        // marker and the series download button. MediaSources, MediaStreams,
-        // Overview and Trickplay made it 3.6x larger (4.65 MB vs 1.29 MB for
-        // a 745-episode show) and nothing here read them. Playback and
-        // downloads resolve the full item for the episode they act on.
-        //
-        // Phones also leave out the artwork tags and blur hashes, half of
-        // what is left (1,555 KB vs 756 KB for an 807-episode show): the
-        // phone page draws no picture from this list. The TV page hands the
-        // list to its shuffle queue, so it keeps them.
+        // Lightweight on purpose: phones only need episode ids/played state
+        // for the Download Series action. TV keeps images for shuffle queue.
         enableImages: Platform.isTV ? undefined : false,
       };
       const res = await getTvShowsApi(api).getEpisodes(request, {
@@ -235,12 +415,29 @@ const SeriesPage: React.FC = () => {
       return res?.data.Items || [];
     },
     select: sortEpisodeSummary,
-    staleTime: isOffline ? Infinity : 60 * 1000,
+    staleTime: isOffline ? Infinity : Freshness.detail,
     refetchInterval: !isOffline && Platform.isTV ? 60 * 1000 : undefined,
     enabled:
       (isOffline || (!!api && !!user?.Id)) &&
-      (!waitsForSeason || seasonShownFor === seriesId),
+      (isOffline || Platform.isTV || downloadSeriesRequested),
   });
+
+  useEffect(() => {
+    if (allEpisodesError && openDownloadSheetOnLoad) {
+      setOpenDownloadSheetOnLoad(false);
+      setDownloadSeriesRequested(false);
+      toast.error(t("home.downloads.toasts.failed_to_start_download"));
+    }
+  }, [allEpisodesError, openDownloadSheetOnLoad, t]);
+
+  const handleRequestDownloadSeries = useCallback(() => {
+    setDownloadSeriesRequested(true);
+    setOpenDownloadSheetOnLoad(true);
+  }, []);
+
+  const handleCloseDownloadSeries = useCallback(() => {
+    setOpenDownloadSheetOnLoad(false);
+  }, []);
 
   // Opened from a Season card (only a season's tap names `seasonId`): the
   // page is titled "Mia and Me · Season 4" and shows that season's
@@ -257,60 +454,185 @@ const SeriesPage: React.FC = () => {
     return seasonPageHeader(shown, season);
   }, [seasonId, shown, seasonOnScreen, seasons]);
 
-  const seasonCount = useMemo(
-    () => new Set((allEpisodes ?? []).map((e) => e.ParentIndexNumber)).size,
-    [allEpisodes],
-  );
+  const seasonCount = useMemo(() => {
+    if (isOffline || Platform.isTV) {
+      return new Set((allEpisodes ?? []).map((e) => e.ParentIndexNumber)).size;
+    }
+    if (seasons && seasons.length > 0) return seasons.length;
+    return item?.ChildCount ?? undefined;
+  }, [isOffline, allEpisodes, seasons, item?.ChildCount]);
+
+  const episodeCount = useMemo(() => {
+    if (isOffline || Platform.isTV) {
+      return countEpisodes(allEpisodes);
+    }
+    if (allEpisodes && allEpisodes.length > 0) {
+      return countEpisodes(allEpisodes);
+    }
+    if (item?.RecursiveItemCount != null && item.RecursiveItemCount > 0) {
+      return item.RecursiveItemCount;
+    }
+    if (seasons && seasons.length > 0) {
+      const sum = seasons.reduce(
+        (acc: number, s: BaseItemDto) => acc + (s.ChildCount ?? 0),
+        0,
+      );
+      return sum > 0 ? sum : undefined;
+    }
+    return undefined;
+  }, [isOffline, allEpisodes, item?.RecursiveItemCount, seasons]);
+
   // The next unplayed episode carries the tally in the season list.
-  const nextUpId = useMemo(
-    () =>
+  const nextUpId = useMemo(() => {
+    if (!isOffline && !Platform.isTV) {
+      return nextUpItems?.[0]?.Id ?? null;
+    }
+    return (
       (allEpisodes ?? []).find(
         (e) =>
           !e.UserData?.Played || (e.UserData?.PlaybackPositionTicks ?? 0) > 0,
-      )?.Id ?? null,
-    [allEpisodes],
-  );
+      )?.Id ?? null
+    );
+  }, [isOffline, nextUpItems, allEpisodes]);
 
+  const hasLoadedAllEpisodes = !!allEpisodes && allEpisodes.length > 0;
+  const canDownloadSeries =
+    !Platform.isTV &&
+    !isOffline &&
+    !!item &&
+    (hasLoadedAllEpisodes || (episodeCount ?? 0) > 0);
+
+  const hadHeaderRef = useRef(false);
   useEffect(() => {
-    // Don't show header buttons in offline mode
-    if (isOffline) {
+    if (Platform.isTV) return;
+    if (canDownloadSeries) {
+      hadHeaderRef.current = true;
       navigation.setOptions({
-        headerRight: () => null,
-      });
-      return;
-    }
-
-    navigation.setOptions({
-      headerRight: () =>
-        !isLoading && item && allEpisodes && allEpisodes.length > 0 ? (
+        headerRight: () => (
           // ADD TO WATCHLIST is one of the page's buttons now, as on the TV
           <HeaderButtonGroup>
-            {!Platform.isTV && (
+            {hasLoadedAllEpisodes ? (
               <DownloadItems
                 size='large'
                 title={t("item_card.download.download_series")}
                 items={allEpisodes}
-                MissingDownloadIconComponent={({ active }) => (
-                  <HeaderIcon
-                    name='downloads'
-                    tintColor={active ? NeonBoard.text : NeonBoard.mid}
-                  />
-                )}
-                DownloadedIconComponent={() => (
-                  <HeaderIcon name='downloaded' tintColor={NeonBoard.green} />
-                )}
+                openOnMount={openDownloadSheetOnLoad}
+                onClose={handleCloseDownloadSeries}
+                MissingDownloadIconComponent={SeriesMissingDownloadIcon}
+                DownloadedIconComponent={SeriesDownloadedIcon}
+              />
+            ) : (
+              <SeriesLazyDownloadButton
+                seriesId={seriesId}
+                episodeCount={episodeCount ?? 0}
+                loading={downloadSeriesRequested && allEpisodesFetching}
+                onRequestLoad={handleRequestDownloadSeries}
               />
             )}
           </HeaderButtonGroup>
-        ) : null,
-    });
-  }, [allEpisodes, isLoading, item, isOffline]);
+        ),
+      });
+    } else if (hadHeaderRef.current) {
+      hadHeaderRef.current = false;
+      navigation.setOptions({ headerRight: () => null });
+    }
+  }, [
+    navigation,
+    canDownloadSeries,
+    hasLoadedAllEpisodes,
+    allEpisodes,
+    openDownloadSheetOnLoad,
+    handleCloseDownloadSeries,
+    seriesId,
+    episodeCount,
+    downloadSeriesRequested,
+    allEpisodesFetching,
+    handleRequestDownloadSeries,
+    t,
+  ]);
 
   useNavTimingStage(
     "series",
     seriesId,
     "content",
     !!shown && !(item && !isOffline && !backdropUrl),
+  );
+
+  const headerImage = useMemo(
+    () =>
+      backdropSource ? (
+        <Image
+          source={backdropSource}
+          placeholder={backdropPlaceholder}
+          cachePolicy='memory-disk'
+          contentFit='cover'
+          transition={0}
+          style={BACKDROP_STYLE}
+        />
+      ) : (
+        <View style={BACKDROP_FALLBACK_STYLE} />
+      ),
+    [backdropSource, backdropPlaceholder],
+  );
+
+  const pageHeader = useMemo(
+    () =>
+      shown ? (
+        <View className='flex flex-col'>
+          <SeriesHeader
+            item={shown}
+            seasons={seasonCount}
+            episodes={episodeCount}
+            title={seasonHeader?.title}
+            overview={seasonHeader?.overview}
+          />
+          {!item &&
+            (detailsFailed ? (
+              <TitleDetailsFailed
+                onRetry={retryDetails}
+                retrying={fetchStatus === "fetching"}
+              />
+            ) : (
+              <SeriesButtonsPending />
+            ))}
+          {!isOffline && item && <SeriesButtons item={item} />}
+          {!isOffline && !detailsFailed && <NextUp seriesId={seriesId} />}
+        </View>
+      ) : null,
+    [
+      shown,
+      seasonCount,
+      episodeCount,
+      seasonHeader?.title,
+      seasonHeader?.overview,
+      item,
+      detailsFailed,
+      retryDetails,
+      fetchStatus,
+      isOffline,
+      seriesId,
+    ],
+  );
+
+  // Defer below-the-fold SimilarItems by 1 rAF on phones so initial Series
+  // mount commits faster (warm tap <20ms) with zero visible pop-in.
+  const [showSimilar, setShowSimilar] = useState(() => Platform.isTV);
+  useEffect(() => {
+    if (Platform.isTV) return;
+    const raf = requestAnimationFrame(() => setShowSimilar(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const pageFooter = useMemo(
+    () =>
+      isOffline || !item || !showSimilar ? null : (
+        <SimilarItems
+          itemId={seriesId}
+          accent={NeonBoard.show}
+          style={SIMILAR_STYLE}
+        />
+      ),
+    [isOffline, item, showSimilar, seriesId],
   );
 
   // For offline mode, we can show the page even without backdropUrl
@@ -336,63 +658,14 @@ const SeriesPage: React.FC = () => {
       <SeasonPicker
         item={shown}
         seasonActionsReady={!!item}
+        initialSeasonId={seasonId}
         initialSeasonIndex={linkedSeasonIndex}
         onInitialSeasonUsed={onLinkedSeasonUsed}
         currentEpisodeId={nextUpId}
-        onSeasonShown={onSeasonShown}
         onSeasonChange={seasonId ? setSeasonOnScreen : undefined}
-        headerImage={
-          backdropUrl ? (
-            <Image
-              source={{
-                uri: backdropUrl,
-              }}
-              style={{
-                width: "100%",
-                height: "100%",
-              }}
-            />
-          ) : (
-            <View
-              style={{
-                width: "100%",
-                height: "100%",
-                backgroundColor: NeonBoard.card,
-              }}
-            />
-          )
-        }
-        pageHeader={
-          <View className='flex flex-col'>
-            <SeriesHeader
-              item={shown}
-              seasons={seasonCount}
-              episodes={countEpisodes(allEpisodes)}
-              title={seasonHeader?.title}
-              overview={seasonHeader?.overview}
-            />
-            {!item &&
-              (detailsFailed ? (
-                <TitleDetailsFailed
-                  onRetry={retryDetails}
-                  retrying={fetchStatus === "fetching"}
-                />
-              ) : (
-                <SeriesButtonsPending />
-              ))}
-            {!isOffline && item && <SeriesButtons item={item} />}
-            {!isOffline && item && <NextUp seriesId={seriesId} />}
-          </View>
-        }
-        pageFooter={
-          isOffline || !item ? null : (
-            <SimilarItems
-              itemId={seriesId}
-              accent={NeonBoard.show}
-              style={{ marginTop: 16 }}
-            />
-          )
-        }
+        headerImage={headerImage}
+        pageHeader={pageHeader}
+        pageFooter={pageFooter}
       />
     </OfflineModeProvider>
   );

@@ -1,7 +1,29 @@
 import { Directory, File, Paths } from "expo-file-system";
+import { storage } from "@/utils/mmkv";
 import { getAllDownloadedItems, getDownloadedItemById } from "./database";
 import type { DownloadedItem } from "./types";
 import { filePathToUri } from "./utils";
+
+/**
+ * Resolve a downloaded item's thumbnail URI for `<Image source={{ uri }}>`.
+ * Supports new `file://` thumbnails saved in `Paths.document/thumbnails/` while
+ * keeping full backward compatibility with legacy MMKV base64 strings.
+ */
+export function resolveDownloadedThumbnailUri(
+  itemId: string | null | undefined,
+): string | undefined {
+  if (!itemId) return undefined;
+  try {
+    const stored = storage.getString(itemId);
+    if (!stored) return undefined;
+    if (stored.startsWith("file://") || stored.startsWith("data:")) {
+      return stored;
+    }
+    return `data:image/jpeg;base64,${stored}`;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Delete a video file and all associated files (subtitles, trickplay, etc.)
@@ -21,7 +43,7 @@ export function deleteVideoFile(filePath: string): void {
 
 /**
  * Delete all associated files for a downloaded item
- * Includes: video, subtitles, trickplay images
+ * Includes: video, subtitles, trickplay images, local thumbnail
  */
 export function deleteAllAssociatedFiles(item: DownloadedItem): void {
   try {
@@ -71,6 +93,25 @@ export function deleteAllAssociatedFiles(item: DownloadedItem): void {
         console.error("[DELETE] Failed to delete trickplay directory:", error);
       }
     }
+
+    // Delete local file-based thumbnail if present
+    const itemId = item.item.Id;
+    if (itemId) {
+      try {
+        const thumbFile = new File(
+          new Directory(Paths.document, "thumbnails"),
+          `${itemId}.jpg`,
+        );
+        if (thumbFile.exists) {
+          thumbFile.delete();
+        }
+        if (storage.getString(itemId)?.startsWith("file://")) {
+          storage.remove(itemId);
+        }
+      } catch (error) {
+        console.warn("[DELETE] Failed to delete thumbnail file:", error);
+      }
+    }
   } catch (error) {
     console.error("[DELETE] Error deleting associated files:", error);
     throw error;
@@ -92,7 +133,10 @@ export function getDownloadedItemSize(id: string): number {
 }
 
 /**
- * Calculate total size of all downloaded items
+ * Calculate total size of all downloaded items.
+ * Uses the cached `item.videoFileSize` fast-path (O(1) memory) when positive,
+ * falling back to an OS `stat()` only to self-heal legacy items whose stored
+ * `videoFileSize` is missing or 0.
  */
 export function calculateTotalDownloadedSize(): number {
   const items = getAllDownloadedItems();
@@ -100,15 +144,14 @@ export function calculateTotalDownloadedSize(): number {
     // Trickplay bytes count too — getDownloadedItemSize models per-item size
     // as video + trickplay, the total must match.
     const trickplaySize = item.trickPlayData?.size ?? 0;
-    // Read the live file size on disk so the total reflects actual usage and
-    // self-heals items whose stored videoFileSize is 0 (old schema, or
-    // `fileInfo.size` was undefined at download time). Fall back to the stored
-    // value if the file can't be stat'd.
+    if (item.videoFileSize && item.videoFileSize > 0) {
+      return sum + item.videoFileSize + trickplaySize;
+    }
     if (item.videoFilePath) {
       try {
         const file = new File(filePathToUri(item.videoFilePath));
         if (file.exists) {
-          return sum + (file.size ?? item.videoFileSize ?? 0) + trickplaySize;
+          return sum + (file.size ?? 0) + trickplaySize;
         }
       } catch (error) {
         console.warn("Failed to stat downloaded file for size:", error);

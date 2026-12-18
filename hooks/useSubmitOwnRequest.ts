@@ -1,7 +1,8 @@
 import { t } from "i18next";
+import { useAtomValue } from "jotai";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner-native";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { jellyseerrApiAtom } from "@/hooks/useJellyseerr";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
 import { requestSubmissionBlock } from "@/hooks/useRequestStatus";
 import { requestScopeBridge } from "@/providers/RequestStatusCoordinator";
@@ -37,7 +38,7 @@ export interface SubmitPresentation {
  * are untouched.
  */
 export function useSubmitOwnRequest() {
-  const { jellyseerrApi } = useJellyseerr();
+  const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
   const queryClient = useNetworkAwareQueryClient();
   const inFlight = useRef(false);
   const [submitting, setSubmitting] = useState(false);
@@ -66,9 +67,19 @@ export function useSubmitOwnRequest() {
         inFlight.current = false;
         setSubmitting(false);
       }
-      await queryClient.invalidateQueries({
-        queryKey: ["search", "jellyseerr"],
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["search", "jellyseerr"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: [
+            "jellyseerr",
+            "detail",
+            body.mediaType,
+            Number(body.mediaId),
+          ],
+        }),
+      ]);
 
       // The scope must be the same after the POST before anything is seeded.
       const now = store.get(requestQueueAtom);

@@ -1,5 +1,5 @@
 import { useActionSheet } from "@expo/react-native-action-sheet";
-import { atom, useAtomValue, useSetAtom } from "jotai";
+import { atom, useSetAtom, useStore } from "jotai";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Platform } from "react-native";
@@ -43,8 +43,7 @@ export const useConfirmDelete = () => {
   const { t } = useTranslation();
   const { showActionSheetWithOptions } = useActionSheet();
   const setRequest = useSetAtom(confirmDeleteRequestAtom);
-  const hosts = useAtomValue(confirmDeleteHostsAtom);
-  const hasHost = hosts.length > 0;
+  const store = useStore();
 
   return useCallback(
     ({ title, message, confirmLabel, onConfirm }: ConfirmDeleteOptions) => {
@@ -59,7 +58,7 @@ export const useConfirmDelete = () => {
         return;
       }
 
-      if (hasHost) {
+      if (store.get(confirmDeleteHostsAtom).length > 0) {
         setRequest({
           title: title ?? confirmText,
           message,
@@ -83,6 +82,6 @@ export const useConfirmDelete = () => {
         },
       );
     },
-    [t, showActionSheetWithOptions, setRequest, hasHost],
+    [t, showActionSheetWithOptions, setRequest, store],
   );
 };

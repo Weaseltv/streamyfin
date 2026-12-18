@@ -1,3 +1,5 @@
+import NetInfo from "@react-native-community/netinfo";
+import { atom, useAtom } from "jotai";
 import type React from "react";
 import {
   createContext,
@@ -8,8 +10,10 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { getSSID } from "@/modules/wifi-ssid";
+import { storage } from "@/utils/mmkv";
+import { getPreviousServers } from "@/utils/secureCredentials";
 
 export type PermissionStatus =
   | "granted"
@@ -30,7 +34,20 @@ const WifiSsidContext = createContext<UseWifiSSIDReturn | null>(null);
 // WiFi SSID is not available on tvOS, and expo-location isn't needed there.
 const Location = Platform.isTV ? null : require("expo-location");
 
-const POLL_INTERVAL_MS = 10_000;
+function readAnyLocalNetworkEnabled(): boolean {
+  try {
+    return getPreviousServers().some((server) =>
+      Boolean(server.localNetworkConfig?.enabled),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** True when any saved server has local-network WiFi URL switching enabled. */
+export const anyLocalNetworkEnabledAtom = atom<boolean>(
+  readAnyLocalNetworkEnabled(),
+);
 
 function mapLocationStatus(status: number | undefined): PermissionStatus {
   if (!Location) return "unavailable";
@@ -55,17 +72,34 @@ interface Props {
  * importantly ServerUrlProvider, which switches between the local and remote
  * server URLs based on the connected SSID.
  *
- * Previously each consumer created its own useWifiSSID instance with independent
- * state, so the provider never learned that permission had been granted later
- * in the session and reported "not connected to WiFi" forever.
+ * Gated behind `anyLocalNetworkEnabledAtom` (kept in sync via MMKV listener on
+ * `previousServers`) so CoreLocation / SSID queries never run when local
+ * network URL switching is unused, and event-driven via NetInfo + AppState
+ * instead of a 10s background poll when enabled.
  */
 export function WifiSsidProvider({ children }: Props): React.ReactElement {
+  const [anyLocalNetworkEnabled, setAnyLocalNetworkEnabled] = useAtom(
+    anyLocalNetworkEnabledAtom,
+  );
   const [ssid, setSSID] = useState<string | null>(null);
   const [connectedToWifi, setConnectedToWifi] = useState(false);
   const [permissionStatus, setPermissionStatus] = useState<PermissionStatus>(
     Platform.isTV ? "unavailable" : "undetermined",
   );
-  const [isLoading, setIsLoading] = useState(!Platform.isTV);
+  const [isLoading, setIsLoading] = useState(
+    !Platform.isTV && anyLocalNetworkEnabled,
+  );
+
+  // React immediately whenever `updateServerLocalConfig` writes `previousServers`.
+  useEffect(() => {
+    if (Platform.isTV) return;
+    const listener = storage.addOnValueChangedListener((key) => {
+      if (key === "previousServers") {
+        setAnyLocalNetworkEnabled(readAnyLocalNetworkEnabled());
+      }
+    });
+    return () => listener.remove();
+  }, [setAnyLocalNetworkEnabled]);
 
   const fetchSSID = useCallback(async () => {
     if (Platform.isTV) return;
@@ -84,17 +118,19 @@ export function WifiSsidProvider({ children }: Props): React.ReactElement {
       const { status } = await Location.requestForegroundPermissionsAsync();
       const newStatus = mapLocationStatus(status);
       setPermissionStatus(newStatus);
+      if (newStatus === "granted") {
+        void fetchSSID();
+      }
       return newStatus === "granted";
     } catch {
       setPermissionStatus("unavailable");
       return false;
     }
-  }, []);
+  }, [fetchSSID]);
 
-  // Check the location permission once on mount. The poll effect below takes
-  // over fetching the SSID whenever permission becomes "granted".
+  // Check location permission only when local network switching is enabled.
   useEffect(() => {
-    if (Platform.isTV || !Location) {
+    if (Platform.isTV || !Location || !anyLocalNetworkEnabled) {
       setIsLoading(false);
       return;
     }
@@ -116,19 +152,41 @@ export function WifiSsidProvider({ children }: Props): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [anyLocalNetworkEnabled]);
 
-  // Fetch the SSID immediately, then poll, whenever permission is granted.
-  // Because permissionStatus is shared, this also covers the case where
-  // permission was granted later (from another consumer) than this provider's
-  // mount time — the original root cause of the "not connected to WiFi" bug.
+  // Event-driven SSID refresh when enabled and permitted: immediate fetch,
+  // NetInfo WiFi transitions, and AppState foreground resume (no 10s poll).
   useEffect(() => {
-    if (Platform.isTV || permissionStatus !== "granted") return;
+    if (
+      Platform.isTV ||
+      !anyLocalNetworkEnabled ||
+      permissionStatus !== "granted"
+    ) {
+      return;
+    }
 
-    fetchSSID();
-    const interval = setInterval(fetchSSID, POLL_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [permissionStatus, fetchSSID]);
+    void fetchSSID();
+
+    const unsubscribeNet = NetInfo.addEventListener((state) => {
+      if (state.type === "wifi") {
+        void fetchSSID();
+      } else {
+        setSSID(null);
+        setConnectedToWifi(false);
+      }
+    });
+
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void fetchSSID();
+      }
+    });
+
+    return () => {
+      unsubscribeNet();
+      appStateSub.remove();
+    };
+  }, [anyLocalNetworkEnabled, permissionStatus, fetchSSID]);
 
   const value = useMemo(
     () => ({

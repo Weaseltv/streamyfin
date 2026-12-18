@@ -1,15 +1,17 @@
+import { useAtomValue } from "jotai";
 import type React from "react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
-import {
-  DropdownTrigger,
-  PlatformDropdown,
-} from "@/components/PlatformDropdown";
+import { PlatformDropdown } from "@/components/PlatformDropdown";
 import { PLAYBACK_SPEEDS } from "@/components/PlaybackSpeedSelector";
 import DisabledSetting from "@/components/settings/DisabledSetting";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  effectiveSettingsAtom,
+  pluginSettingsAtom,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
@@ -18,7 +20,9 @@ interface Props extends ViewProps {}
 export const GestureControls: React.FC<Props> = ({ ...props }) => {
   const { t } = useTranslation();
 
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const settings = useAtomValue(effectiveSettingsAtom);
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
+  const updateSettings = useUpdateSettings();
 
   const disabled = useMemo(
     () =>
@@ -34,22 +38,24 @@ export const GestureControls: React.FC<Props> = ({ ...props }) => {
     [pluginSettings],
   );
 
-  const holdToSpeedRateOptions = useMemo(
+  const getHoldToSpeedRateGroups = useCallback(
     () => [
       {
         options: PLAYBACK_SPEEDS.map((speed) => ({
           type: "radio" as const,
           label: speed.label,
           value: speed.value,
-          selected: speed.value === settings?.holdToSpeedRate,
+          selected: speed.value === settings.holdToSpeedRate,
           onPress: () => updateSettings({ holdToSpeedRate: speed.value }),
         })),
       },
     ],
-    [settings?.holdToSpeedRate, updateSettings],
+    [settings.holdToSpeedRate, updateSettings],
   );
 
-  if (!settings) return null;
+  const holdToSpeedRateLabel =
+    PLAYBACK_SPEEDS.find((s) => s.value === settings.holdToSpeedRate)?.label ??
+    "2x";
 
   return (
     <DisabledSetting disabled={disabled} {...props}>
@@ -141,16 +147,8 @@ export const GestureControls: React.FC<Props> = ({ ...props }) => {
               disabled={pluginSettings?.holdToSpeedRate?.locked}
             >
               <PlatformDropdown
-                groups={holdToSpeedRateOptions}
-                trigger={
-                  <DropdownTrigger
-                    value={
-                      PLAYBACK_SPEEDS.find(
-                        (s) => s.value === settings.holdToSpeedRate,
-                      )?.label ?? "2x"
-                    }
-                  />
-                }
+                getGroups={getHoldToSpeedRateGroups}
+                triggerLabel={holdToSpeedRateLabel}
                 title={t("home.settings.gesture_controls.hold_to_speed_rate")}
               />
             </ListItem>

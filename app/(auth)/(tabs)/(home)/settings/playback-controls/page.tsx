@@ -1,11 +1,13 @@
+import { useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { GestureControls } from "@/components/settings/GestureControls";
-import { MediaProvider } from "@/components/settings/MediaContext";
 import { MediaToggles } from "@/components/settings/MediaToggles";
 import { MpvBufferSettings } from "@/components/settings/MpvBufferSettings";
 import { MpvVoSettings } from "@/components/settings/MpvVoSettings";
 import { PlaybackControlsSettings } from "@/components/settings/PlaybackControlsSettings";
 import { SettingsScrollPage } from "@/components/settings/SettingsLook";
 import { VideoPlayerSelector } from "@/components/settings/VideoPlayerSelector";
+import { useNavTimingStage } from "@/utils/navTiming";
 
 /**
  * Settings → Playback & controls, laid out as the WeaselTV app's Settings:
@@ -13,16 +15,28 @@ import { VideoPlayerSelector } from "@/components/settings/VideoPlayerSelector";
  * label bringing its own top space.
  */
 export default function PlaybackControlsPage() {
+  useNavTimingStage("settings-playback", "page", "content", true);
+  useNavTimingStage("settings-playback", "page", "full", true);
+  const [showBelowFold, setShowBelowFold] = useState(() => Platform.isTV);
+
+  useEffect(() => {
+    if (showBelowFold) return;
+    const raf = requestAnimationFrame(() => setShowBelowFold(true));
+    return () => cancelAnimationFrame(raf);
+  }, [showBelowFold]);
+
   return (
     <SettingsScrollPage>
       <VideoPlayerSelector />
-      <MediaProvider>
-        <MediaToggles />
-        <GestureControls />
-        <PlaybackControlsSettings />
-        <MpvBufferSettings />
-        <MpvVoSettings />
-      </MediaProvider>
+      <MediaToggles />
+      <GestureControls />
+      {showBelowFold && (
+        <>
+          <PlaybackControlsSettings />
+          <MpvBufferSettings />
+          {Platform.OS === "android" && <MpvVoSettings />}
+        </>
+      )}
     </SettingsScrollPage>
   );
 }

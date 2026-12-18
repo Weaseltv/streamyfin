@@ -1,6 +1,6 @@
 import { Feather, Ionicons } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
-import type { PropsWithChildren } from "react";
+import { memo, type PropsWithChildren, useMemo } from "react";
 import { type StyleProp, View, type ViewStyle } from "react-native";
 import { Badge } from "@/components/Badge";
 import { ProgressBar } from "@/components/common/ProgressBar";
@@ -12,6 +12,36 @@ import { STREAMING_COLLECTION_TAG } from "@/utils/streamingCollections";
 
 /** The TV's Watchlist heart (`ItemCardImage.kt`). */
 const HEART = "#FF4444";
+
+const BASE_FRAME_STYLE: ViewStyle = {
+  borderWidth: 1,
+  backgroundColor: NeonBoard.card2,
+  overflow: "hidden",
+};
+
+const BADGE_POSITION_STYLE: ViewStyle = {
+  position: "absolute",
+  top: 6,
+  left: 6,
+};
+
+const FAVORITE_STYLE: ViewStyle = {
+  position: "absolute",
+  right: 6,
+  bottom: 8,
+};
+
+const DOWNLOAD_ALONE_STYLE: ViewStyle = {
+  position: "absolute",
+  right: 6,
+  bottom: 8,
+};
+
+const DOWNLOAD_BESIDE_HEART_STYLE: ViewStyle = {
+  position: "absolute",
+  right: 24,
+  bottom: 8,
+};
 
 interface Props {
   item: BaseItemDto;
@@ -38,7 +68,7 @@ interface Props {
  * bottom-right as on the TV, progress at the bottom edge, and the green
  * `download` glyph when the item is downloaded.
  */
-export const PosterFrame: React.FC<PropsWithChildren<Props>> = ({
+export const PosterFrame = memo<PropsWithChildren<Props>>(function PosterFrame({
   item,
   width,
   height,
@@ -50,7 +80,7 @@ export const PosterFrame: React.FC<PropsWithChildren<Props>> = ({
   indicatorScale = 1,
   unplayedCount = true,
   children,
-}) => {
+}) {
   const accent = badgeColor ?? typeAccent(item);
   const label = badge === undefined ? typeLabel(item) : badge;
   const downloaded = useDownloadedItem(item.Id);
@@ -59,57 +89,54 @@ export const PosterFrame: React.FC<PropsWithChildren<Props>> = ({
     item.Type === "BoxSet" &&
     item.Tags?.includes(STREAMING_COLLECTION_TAG) === true;
 
+  const borderColor = streaming ? NeonBoard.line2 : NeonBoard.line;
+  const frameStyle = useMemo(
+    () => [BASE_FRAME_STYLE, { width, height, borderColor }, style],
+    [width, height, borderColor, style],
+  );
+  const badgeStyle = useMemo(
+    () => [BADGE_POSITION_STYLE, glowChip(accent)],
+    [accent],
+  );
+  const scaledIndicatorStyle = useMemo(
+    () =>
+      indicatorScale === 1
+        ? undefined
+        : ({
+            position: "absolute",
+            top: 0,
+            right: 0,
+            width: width / indicatorScale,
+            height: height / indicatorScale,
+            transform: [{ scale: indicatorScale }],
+            transformOrigin: "top right",
+          } as const),
+    [indicatorScale, width, height],
+  );
+
   return (
-    <View
-      style={[
-        {
-          width,
-          height,
-          borderWidth: 1,
-          borderColor: streaming ? NeonBoard.line2 : NeonBoard.line,
-          backgroundColor: NeonBoard.card2,
-          overflow: "hidden",
-        },
-        style,
-      ]}
-    >
+    <View style={frameStyle}>
       {children}
       {label ? (
-        <Badge
-          text={label}
-          tint={accent}
-          glow
-          style={[{ position: "absolute", top: 6, left: 6 }, glowChip(accent)]}
-        />
+        <Badge text={label} tint={accent} glow style={badgeStyle} />
       ) : null}
       {watched ? (
         indicatorScale === 1 ? (
           <WatchedIndicator item={item} unplayedCount={unplayedCount} />
         ) : (
-          <View
-            pointerEvents='none'
-            style={{
-              position: "absolute",
-              top: 0,
-              right: 0,
-              width: width / indicatorScale,
-              height: height / indicatorScale,
-              transform: [{ scale: indicatorScale }],
-              transformOrigin: "top right",
-            }}
-          >
+          <View pointerEvents='none' style={scaledIndicatorStyle}>
             <WatchedIndicator item={item} unplayedCount={unplayedCount} />
           </View>
         )
       ) : null}
       {favorite ? (
-        <View style={{ position: "absolute", right: 6, bottom: 8 }}>
+        <View style={FAVORITE_STYLE}>
           <Ionicons name='heart' size={14} color={HEART} />
         </View>
       ) : null}
       {downloaded ? (
         <View
-          style={{ position: "absolute", right: favorite ? 24 : 6, bottom: 8 }}
+          style={favorite ? DOWNLOAD_BESIDE_HEART_STYLE : DOWNLOAD_ALONE_STYLE}
         >
           <Feather name='download' size={14} color={NeonBoard.green} />
         </View>
@@ -117,4 +144,4 @@ export const PosterFrame: React.FC<PropsWithChildren<Props>> = ({
       {progress ? <ProgressBar item={item} /> : null}
     </View>
   );
-};
+});

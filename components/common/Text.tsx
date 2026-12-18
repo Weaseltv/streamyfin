@@ -28,6 +28,15 @@ export interface TextProps extends RNTextProps {
 
 /** Draws a caller's one-off `fontSize` / `lineHeight` at the enlarged scale. */
 const scaleInline = (style: StyleProp<TextStyle>): StyleProp<TextStyle> => {
+  if (!style) return undefined;
+  if (
+    typeof style === "object" &&
+    !Array.isArray(style) &&
+    style.fontSize === undefined &&
+    style.lineHeight === undefined
+  ) {
+    return style;
+  }
   const flat = StyleSheet.flatten(style);
   if (!flat || (flat.fontSize === undefined && flat.lineHeight === undefined))
     return style;

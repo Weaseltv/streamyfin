@@ -1,14 +1,19 @@
 import type { Api } from "@jellyfin/sdk";
 import type {
   BaseItemDto,
+  BaseItemDtoQueryResult,
+  ItemFields,
   ItemSortBy,
   SortOrder,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
+import { infiniteQueryOptions } from "@tanstack/react-query";
+import { Freshness } from "@/constants/queryFreshness";
 import { serverServiceCode } from "./justWatchLists";
-import { loadLibraryAlphabet } from "./libraryAlphabet";
+import { getNextLibraryPage, loadLibraryAlphabet } from "./libraryAlphabet";
 
 export const STREAMING_COLLECTION_TAG = "WeaselPlex Streaming";
+export const STREAMING_FIRST_PAGE_SIZE = 24;
 
 const isShowType = (type?: string | null) =>
   type === "Series" || type === "Season" || type === "Episode";
@@ -173,6 +178,11 @@ export async function loadStreamingCollectionItems(
     metadataOnly?: boolean;
   },
 ) {
+  const fields: ItemFields[] = options.metadataOnly
+    ? ["SortName"]
+    : options.sortBy === "SortName"
+      ? ["PrimaryImageAspectRatio", "SortName"]
+      : ["PrimaryImageAspectRatio"];
   const response = await getItemsApi(api).getItems(
     {
       userId,
@@ -185,15 +195,97 @@ export async function loadStreamingCollectionItems(
       sortOrder: [options.sortOrder],
       startIndex: options.startIndex,
       limit: options.limit,
-      fields: options.metadataOnly
-        ? ["SortName"]
-        : ["ItemCounts", "PrimaryImageAspectRatio", "SortName"],
+      fields,
       enableImages: options.metadataOnly ? false : undefined,
+      enableImageTypes: options.metadataOnly
+        ? undefined
+        : ["Primary", "Backdrop"],
+      imageTypeLimit: options.metadataOnly ? undefined : 1,
       enableUserData: options.metadataOnly ? false : undefined,
     },
     { signal: options.signal },
   );
   return response.data;
+}
+
+/**
+ * Exact 12-part `collection-items` key used by `[collectionId].tsx` for the
+ * default page-0 view of a streaming service, so tap-time & Home idle prefetch
+ * land on the same cache entry.
+ */
+export function streamingCollectionPage0QueryKey(
+  basePath: string | undefined,
+  userId: string | undefined,
+  collectionId: string,
+  options?: {
+    mediaType?: StreamingMediaType;
+    sortBy?: ItemSortBy;
+    sortOrder?: SortOrder;
+  },
+) {
+  return [
+    "collection-items",
+    basePath,
+    userId,
+    collectionId,
+    true,
+    options?.mediaType ?? "All",
+    [] as string[],
+    [] as string[],
+    [] as string[],
+    [options?.sortBy ?? ("PremiereDate" as ItemSortBy)],
+    [options?.sortOrder ?? ("Descending" as SortOrder)],
+    0,
+  ] as const;
+}
+
+/**
+ * Shared infinite-query options for page 0 of a streaming service (default
+ * `NEW` / `PremiereDate` `Descending`, 24 items). Consumed by tap-time
+ * prefetch and Home idle warming so Netflix/Disney+/Hulu/Max open instantly.
+ */
+export function streamingCollectionPage0QueryOptions(
+  api: Api | null | undefined,
+  userId: string | null | undefined,
+  collectionId: string,
+  options?: {
+    mediaType?: StreamingMediaType;
+    sortBy?: ItemSortBy;
+    sortOrder?: SortOrder;
+    limit?: number;
+  },
+) {
+  const mediaType = options?.mediaType ?? "All";
+  const sortBy = options?.sortBy ?? ("PremiereDate" as ItemSortBy);
+  const sortOrder = options?.sortOrder ?? ("Descending" as SortOrder);
+  const limit = options?.limit ?? STREAMING_FIRST_PAGE_SIZE;
+  return infiniteQueryOptions({
+    queryKey: streamingCollectionPage0QueryKey(
+      api?.basePath,
+      userId ?? undefined,
+      collectionId,
+      { mediaType, sortBy, sortOrder },
+    ),
+    queryFn: async ({
+      pageParam,
+      signal,
+    }): Promise<BaseItemDtoQueryResult | null> => {
+      if (!api || !userId || !collectionId) return null;
+      return loadStreamingCollectionItems(api, userId, collectionId, {
+        mediaType,
+        sortBy,
+        sortOrder,
+        startIndex: pageParam,
+        limit,
+        signal,
+      });
+    },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastPageParam) =>
+      getNextLibraryPage(lastPage, lastPageParam),
+    staleTime: Freshness.catalog,
+    enabled: !!api && !!userId && !!collectionId,
+  });
 }
 
 /** The library's complete, lightweight letter index, scoped to this collection. */

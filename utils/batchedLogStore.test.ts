@@ -94,10 +94,38 @@ describe("batched diagnostic log", () => {
   it("rejects a circular entry without damaging the prior pending ring", () => {
     const f = fixture();
     f.store.append({ id: 1 });
+    const versionBefore = f.store.version();
     const circular: any = { id: 2 };
     circular.self = circular;
     expect(() => f.store.append(circular)).toThrow();
+    expect(f.store.version()).toBe(versionBefore);
     f.store.flush();
     expect(f.saved()).toEqual([{ id: 1 }]);
+  });
+
+  it("tracks monotonic version, caches read() by version, and incrementally parses appended entries", () => {
+    const f = fixture('[{"id":1},{"id":2}]');
+    expect(f.store.version()).toBe(0);
+    const firstRead = f.store.read();
+    expect(firstRead).toEqual([{ id: 1 }, { id: 2 }]);
+    expect(f.store.read()).toBe(firstRead);
+
+    const entry = { id: 3 };
+    f.store.append(entry);
+    entry.id = 999;
+    expect(f.store.version()).toBe(1);
+
+    const secondRead = f.store.read();
+    expect(secondRead).not.toBe(firstRead);
+    expect(secondRead).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    // Previously parsed slots retain object identity without re-parsing.
+    expect(secondRead[0]).toBe(firstRead[0]);
+    expect(secondRead[1]).toBe(firstRead[1]);
+    expect(f.store.read()).toBe(secondRead);
+
+    f.store.clear(true);
+    expect(f.store.version()).toBe(2);
+    expect(f.store.read()).toEqual([]);
+    expect(f.saved()).toEqual([]);
   });
 });

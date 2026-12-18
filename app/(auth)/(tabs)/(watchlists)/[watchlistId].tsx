@@ -38,7 +38,6 @@ import { useScaledTVPosterSizes } from "@/constants/TVPosterSizes";
 import { useScaledTVTypography } from "@/constants/TVTypography";
 import useRouter from "@/hooks/useAppRouter";
 import { useManualRefresh } from "@/hooks/useManualRefresh";
-import { useOrientation } from "@/hooks/useOrientation";
 import { useTVItemActionModal } from "@/hooks/useTVItemActionModal";
 import {
   useDeleteWatchlist,
@@ -48,11 +47,23 @@ import {
   useWatchlistDetailQuery,
   useWatchlistItemsQuery,
 } from "@/hooks/useWatchlists";
-import * as ScreenOrientation from "@/packages/expo-screen-orientation";
 import { userAtom } from "@/providers/JellyfinProvider";
 
 const TV_ITEM_GAP = 20;
 const TV_HORIZONTAL_PADDING = 60;
+
+const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.stage };
+const HEADER_CONTAINER_STYLE = { marginBottom: 12 };
+const DESCRIPTION_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  paddingTop: 10,
+};
+const ITEM_TOUCH_STYLE = { width: "100%" as const, marginBottom: 4 };
+const SEPARATOR_STYLE = { width: 10, height: 10 };
+
+const GridSeparator = () => <View style={SEPARATOR_STYLE} />;
+
+const keyExtractor = (item: BaseItemDto) => item.Id || "";
 
 export default function WatchlistDetailScreen() {
   const typography = useScaledTVTypography();
@@ -64,8 +75,8 @@ export default function WatchlistDetailScreen() {
   const insets = useSafeAreaInsets();
   const { watchlistId } = useLocalSearchParams<{ watchlistId: string }>();
   const user = useAtomValue(userAtom);
-  const { width: screenWidth } = useWindowDimensions();
-  const { orientation } = useOrientation();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isPortrait = screenHeight >= screenWidth;
 
   const watchlistIdNum = watchlistId
     ? Number.parseInt(watchlistId, 10)
@@ -103,38 +114,6 @@ export default function WatchlistDetailScreen() {
     [watchlist?.userId, user?.Id],
   );
 
-  // Set up header
-  useEffect(() => {
-    navigation.setOptions({
-      headerTitle: watchlist?.name || "",
-      headerRight: isOwner
-        ? () => (
-            <HeaderButtonGroup>
-              <HeaderButton
-                onPress={() =>
-                  router.push(`/(auth)/(tabs)/(watchlists)/edit/${watchlistId}`)
-                }
-              >
-                <HeaderIcon name='edit' />
-              </HeaderButton>
-              <HeaderButton onPress={handleDelete}>
-                <HeaderIcon name='delete' tintColor={NeonBoard.red} />
-              </HeaderButton>
-            </HeaderButtonGroup>
-          )
-        : undefined,
-    });
-  }, [navigation, watchlist?.name, isOwner, watchlistId]);
-
-  const { refreshing, onRefresh: handleRefresh } = useManualRefresh(
-    async () => {
-      await Promise.all([
-        refetchWatchlist({ throwOnError: true }),
-        refetchItems({ throwOnError: true }),
-      ]);
-    },
-  );
-
   const handleDelete = useCallback(() => {
     const onConfirm = async () => {
       if (watchlistIdNum) {
@@ -168,6 +147,38 @@ export default function WatchlistDetailScreen() {
       onConfirm,
     });
   }, [deleteWatchlist, watchlistIdNum, watchlist?.name, router, t, confirm]);
+
+  // Set up header
+  useEffect(() => {
+    navigation.setOptions({
+      headerTitle: watchlist?.name || "",
+      headerRight: isOwner
+        ? () => (
+            <HeaderButtonGroup>
+              <HeaderButton
+                onPress={() =>
+                  router.push(`/(auth)/(tabs)/(watchlists)/edit/${watchlistId}`)
+                }
+              >
+                <HeaderIcon name='edit' />
+              </HeaderButton>
+              <HeaderButton onPress={handleDelete}>
+                <HeaderIcon name='delete' tintColor={NeonBoard.red} />
+              </HeaderButton>
+            </HeaderButtonGroup>
+          )
+        : undefined,
+    });
+  }, [navigation, watchlist?.name, isOwner, watchlistId, router, handleDelete]);
+
+  const { refreshing, onRefresh: handleRefresh } = useManualRefresh(
+    async () => {
+      await Promise.all([
+        refetchWatchlist({ throwOnError: true }),
+        refetchItems({ throwOnError: true }),
+      ]);
+    },
+  );
 
   const handleRemoveItem = useCallback(
     (item: BaseItemDto) => {
@@ -210,8 +221,8 @@ export default function WatchlistDetailScreen() {
   const renderTVItem = useCallback(
     (item: BaseItemDto, index: number) => {
       const handlePress = () => {
-        const navigation = getItemNavigation(item, "(watchlists)");
-        router.push(navigation as any);
+        const navigationTarget = getItemNavigation(item, "(watchlists)");
+        router.push(navigationTarget as any);
       };
 
       return (
@@ -233,23 +244,19 @@ export default function WatchlistDetailScreen() {
     ({ item, index }: { item: BaseItemDto; index: number }) => (
       <TouchableItemRouter
         key={item.Id}
-        style={{
-          width: "100%",
-          marginBottom: 4,
-        }}
+        style={ITEM_TOUCH_STYLE}
         item={item}
         onLongPress={isOwner ? () => handleRemoveItem(item) : undefined}
       >
         <View
           style={{
-            alignSelf:
-              orientation === ScreenOrientation.OrientationLock.PORTRAIT_UP
-                ? index % nrOfCols === 0
-                  ? "flex-end"
-                  : (index + 1) % nrOfCols === 0
-                    ? "flex-start"
-                    : "center"
-                : "center",
+            alignSelf: isPortrait
+              ? index % nrOfCols === 0
+                ? "flex-end"
+                : (index + 1) % nrOfCols === 0
+                  ? "flex-start"
+                  : "center"
+              : "center",
             width: "89%",
           }}
         >
@@ -258,18 +265,20 @@ export default function WatchlistDetailScreen() {
         </View>
       </TouchableItemRouter>
     ),
-    [isOwner, handleRemoveItem, orientation, nrOfCols],
+    [isOwner, handleRemoveItem, isPortrait, nrOfCols],
   );
+
+  const itemCount = items?.length ?? watchlist?.itemCount ?? 0;
 
   // Page head: eyebrow "n items · Public · By another user", the name, and
   // the description under the rule.
   const ListHeader = useMemo(
     () =>
       watchlist ? (
-        <View style={{ marginBottom: 12 }}>
+        <View style={HEADER_CONTAINER_STYLE}>
           <PageHead
             eyebrow={[
-              t("watchlists.items_count", { count: items?.length ?? 0 }),
+              t("watchlists.items_count", { count: itemCount }),
               watchlist.isPublic
                 ? t("watchlists.public")
                 : t("watchlists.private"),
@@ -280,33 +289,42 @@ export default function WatchlistDetailScreen() {
             title={watchlist.name}
           />
           {watchlist.description && (
-            <Text
-              variant='body'
-              muted
-              style={{ paddingHorizontal: Sizes.gutter, paddingTop: 10 }}
-            >
+            <Text variant='body' muted style={DESCRIPTION_STYLE}>
               {watchlist.description}
             </Text>
           )}
         </View>
       ) : null,
-    [watchlist, items?.length, isOwner, t],
+    [watchlist, itemCount, isOwner, t],
   );
 
   const EmptyComponent = useMemo(
-    () => (
-      <EmptyState
-        icon='list'
-        title={t("watchlists.empty_watchlist")}
-        detail={isOwner ? t("watchlists.empty_watchlist_hint") : null}
-      />
-    ),
-    [isOwner, t],
+    () =>
+      itemsLoading ? null : (
+        <EmptyState
+          icon='list'
+          title={t("watchlists.empty_watchlist")}
+          detail={isOwner ? t("watchlists.empty_watchlist_hint") : null}
+        />
+      ),
+    [itemsLoading, isOwner, t],
   );
 
-  const keyExtractor = useCallback((item: BaseItemDto) => item.Id || "", []);
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingBottom: 24,
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+    }),
+    [insets.left, insets.right],
+  );
 
-  if (watchlistLoading || itemsLoading) {
+  const extraData = useMemo(
+    () => ({ isPortrait, nrOfCols }),
+    [isPortrait, nrOfCols],
+  );
+
+  if (!watchlist && watchlistLoading) {
     if (Platform.isTV) {
       return (
         <View className='flex-1 items-center justify-center'>
@@ -315,7 +333,7 @@ export default function WatchlistDetailScreen() {
       );
     }
     return (
-      <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+      <View style={STAGE_STYLE}>
         <LoadingLine active />
       </View>
     );
@@ -333,6 +351,14 @@ export default function WatchlistDetailScreen() {
 
   // TV layout with ScrollView + flexWrap
   if (Platform.isTV) {
+    if (itemsLoading) {
+      return (
+        <View className='flex-1 items-center justify-center'>
+          <ActivityIndicator size='large' />
+        </View>
+      );
+    }
+
     return (
       <ScrollView
         style={{ flex: 1 }}
@@ -444,23 +470,19 @@ export default function WatchlistDetailScreen() {
     );
   }
 
-  // Mobile layout with FlashList
+  // Mobile layout with FlashList (no `key={orientation}` remount!)
   return (
-    <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+    <View style={STAGE_STYLE}>
+      <LoadingLine active={itemsLoading} />
       <FlashList
-        key={orientation}
         data={items ?? []}
         numColumns={nrOfCols}
         contentInsetAdjustmentBehavior='automatic'
         ListHeaderComponent={ListHeader}
         ListEmptyComponent={EmptyComponent}
-        extraData={[orientation, nrOfCols]}
+        extraData={extraData}
         keyExtractor={keyExtractor}
-        contentContainerStyle={{
-          paddingBottom: 24,
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-        }}
+        contentContainerStyle={contentContainerStyle}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -471,14 +493,7 @@ export default function WatchlistDetailScreen() {
           />
         }
         renderItem={renderItem}
-        ItemSeparatorComponent={() => (
-          <View
-            style={{
-              width: 10,
-              height: 10,
-            }}
-          />
-        )}
+        ItemSeparatorComponent={GridSeparator}
       />
       {dialog}
     </View>

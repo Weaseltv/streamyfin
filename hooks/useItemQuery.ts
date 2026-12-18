@@ -1,11 +1,24 @@
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models";
-import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { Platform } from "react-native";
+import { Freshness } from "@/constants/queryFreshness";
 import { useDownloadActions } from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { phoneSignal } from "@/utils/query/phoneSignal";
+import {
+  ALL_DETAIL_ITEM_FIELDS,
+  DETAIL_ITEM_FIELDS,
+  fetchItemDetail,
+  itemDetailQueryKey,
+} from "@/utils/query/reusableItemMetadata";
+
+export {
+  ALL_DETAIL_ITEM_FIELDS,
+  DETAIL_ITEM_FIELDS,
+  fetchItemDetail,
+  itemDetailQueryKey,
+};
 
 // Helper to exclude specific fields
 export const excludeFields = (fieldsToExclude: ItemFields[]) => {
@@ -40,9 +53,7 @@ export const useItemQuery = (
 
   const { accountScope, ...options } = queryOptions ?? {};
   return useQuery({
-    queryKey: accountScope
-      ? ["item", itemId, finalFields, accountScope]
-      : ["item", itemId, finalFields],
+    queryKey: itemDetailQueryKey(itemId, finalFields, accountScope),
     queryFn: async (context) => {
       if (!itemId) throw new Error("Item ID is required");
 
@@ -50,27 +61,25 @@ export const useItemQuery = (
         return getDownloadedItemById(itemId)?.item;
       }
 
-      if (!api || !user) return null;
+      if (!api || !user?.Id) return null;
 
-      const response = await getItemsApi(api).getItems(
-        {
-          ids: [itemId],
-          userId: user.Id,
-          ...(finalFields && { fields: finalFields }),
-        },
+      return fetchItemDetail(
+        api,
+        user.Id,
+        itemId,
         // Leaving the page before the title arrives cancels the request
-        { signal: phoneSignal(context, Platform.isTV) },
+        phoneSignal(context, Platform.isTV),
+        finalFields ?? null,
+        Platform.isTV,
       );
-
-      return response.data.Items?.[0];
     },
     enabled: !!itemId,
-    staleTime: isOffline ? Infinity : 60 * 1000,
+    staleTime: isOffline ? Infinity : Freshness.detail,
     refetchInterval: !isOffline && Platform.isTV ? 60 * 1000 : undefined,
     refetchOnMount: true,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: true,
-    networkMode: "always",
+    networkMode: isOffline ? "always" : "offlineFirst",
     ...options,
   });
 };

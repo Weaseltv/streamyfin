@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useAtomValue } from "jotai";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
-import { AudioTranscodeMode, useSettings } from "@/utils/atoms/settings";
+import { AudioTranscodeMode, pluginSettingsAtom } from "@/utils/atoms/settings";
 import { ORIGINAL_LANGUAGE } from "@/utils/jellyfin/serverVersion";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
@@ -10,19 +11,27 @@ import { DropdownTrigger, PlatformDropdown } from "../PlatformDropdown";
 import { useMedia } from "./MediaContext";
 import { SettingsNote } from "./SettingsLook";
 
+const AUDIO_TRANSCODE_MODE_KEYS: Record<AudioTranscodeMode, string> = {
+  [AudioTranscodeMode.Auto]: "home.settings.audio.transcode_mode.auto",
+  [AudioTranscodeMode.ForceStereo]: "home.settings.audio.transcode_mode.stereo",
+  [AudioTranscodeMode.Allow51]: "home.settings.audio.transcode_mode.5_1",
+  [AudioTranscodeMode.AllowAll]:
+    "home.settings.audio.transcode_mode.passthrough",
+};
+
 interface Props extends ViewProps {}
 
 export const AudioToggles: React.FC<Props> = ({ ...props }) => {
   const isTv = Platform.isTV;
 
   const media = useMedia();
-  const { pluginSettings } = useSettings();
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
   const { settings, supportsOriginalAudioLanguage, updateSettings, isReady } =
     media;
   const cultures = media.cultures;
   const { t } = useTranslation();
 
-  const optionGroups = useMemo(() => {
+  const getAudioLanguageGroups = useCallback(() => {
     const options = [
       {
         type: "radio" as const,
@@ -100,25 +109,13 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
     !pluginSettings?.defaultAudioLanguage?.locked &&
     !pluginSettings?.playDefaultAudioTrack?.locked;
 
-  const audioLanguageTrigger = (
-    <DropdownTrigger
-      value={audioLanguageLabel}
-      disabled={!canChangeAudioLanguage}
-    />
+  const audioTranscodeModeLabel = t(
+    AUDIO_TRANSCODE_MODE_KEYS[
+      settings?.audioTranscodeMode || AudioTranscodeMode.Auto
+    ],
   );
 
-  const audioTranscodeModeLabels: Record<AudioTranscodeMode, string> = {
-    [AudioTranscodeMode.Auto]: t("home.settings.audio.transcode_mode.auto"),
-    [AudioTranscodeMode.ForceStereo]: t(
-      "home.settings.audio.transcode_mode.stereo",
-    ),
-    [AudioTranscodeMode.Allow51]: t("home.settings.audio.transcode_mode.5_1"),
-    [AudioTranscodeMode.AllowAll]: t(
-      "home.settings.audio.transcode_mode.passthrough",
-    ),
-  };
-
-  const audioTranscodeModeOptions = useMemo(
+  const getAudioTranscodeModeGroups = useCallback(
     () => [
       {
         options: [
@@ -187,15 +184,22 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
           }
         >
           {/* The option list needs the cultures and the server version gate;
-              show the stored value but stay inert until they resolved. */}
+              show the stored value but stay inert until they resolved. Use the
+              virtualized sheet presentation for the 200+ culture list so iOS
+              never mounts 200+ SwiftUI menu buttons eagerly on page open. */}
           {canChangeAudioLanguage ? (
             <PlatformDropdown
-              groups={optionGroups}
-              trigger={audioLanguageTrigger}
+              getGroups={getAudioLanguageGroups}
+              presentation='sheet'
+              triggerLabel={audioLanguageLabel}
+              triggerDisabled={!canChangeAudioLanguage}
               title={t("home.settings.audio.language")}
             />
           ) : (
-            audioLanguageTrigger
+            <DropdownTrigger
+              value={audioLanguageLabel}
+              disabled={!canChangeAudioLanguage}
+            />
           )}
         </ListItem>
         <ListItem
@@ -203,16 +207,8 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
           title={t("home.settings.audio.transcode_mode.title")}
         >
           <PlatformDropdown
-            groups={audioTranscodeModeOptions}
-            trigger={
-              <DropdownTrigger
-                value={
-                  audioTranscodeModeLabels[
-                    settings?.audioTranscodeMode || AudioTranscodeMode.Auto
-                  ]
-                }
-              />
-            }
+            getGroups={getAudioTranscodeModeGroups}
+            triggerLabel={audioTranscodeModeLabel}
             title={t("home.settings.audio.transcode_mode.title")}
           />
         </ListItem>

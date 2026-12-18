@@ -1,10 +1,21 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useSegments } from "expo-router";
+import {
+  onlineManager,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useIsFocused } from "expo-router";
+import { useAtomValue } from "jotai";
 import orderBy from "lodash/orderBy";
 import type React from "react";
-import { useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { TouchableOpacity, View, type ViewProps } from "react-native";
+import {
+  InteractionManager,
+  Platform,
+  TouchableOpacity,
+  View,
+  type ViewProps,
+} from "react-native";
 import { Button } from "@/components/Button";
 import { LoadingLine } from "@/components/common/LoadingLine";
 import { Image } from "@/components/common/ServerImage";
@@ -12,18 +23,30 @@ import Discover from "@/components/jellyseerr/discover/Discover";
 import { WeaselSeerrConnectState } from "@/components/jellyseerr/WeaselSeerrConnectState";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import {
+  jellyseerrApiAtom,
+  jellyseerrUserAtom,
+  SEERR_IMAGE_SIZES,
+  useJellyseerrImageProxy,
+} from "@/hooks/useJellyseerr";
 import { useTitleProgress } from "@/hooks/useTitleProgress";
+import { useItemNavigationOrigin } from "@/providers/ItemNavigationProvider";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type {
   MovieResult,
   PersonResult,
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
+import { markNavTap } from "@/utils/navTiming";
+import {
+  pickJellyseerrWarmTargets,
+  prefetchJellyseerrDetail,
+} from "@/utils/query/jellyseerrDetail";
 import {
   requestSearchOptions,
   requestSearchResults,
 } from "@/utils/requestSearch";
+import { holdTappedSeerrPerson } from "@/utils/tappedSeerrCard";
 import { useReactNavigationQuery } from "@/utils/useReactNavigationQuery";
 import { Text } from "../common/Text";
 import JellyseerrPoster from "../posters/JellyseerrPoster";
@@ -63,61 +86,91 @@ const initials = (name?: string | null) =>
     .join("");
 
 /** A Seerr person: the round 56 avatar, name underneath. */
-const JellyseerrPersonAvatar: React.FC<{ person: PersonResult }> = ({
-  person,
-}) => {
-  const { jellyseerrApi } = useJellyseerr();
-  const router = useRouter();
-  const segments = useSegments();
-  const from = (segments as string[])[2] || "(home)";
-  const url = jellyseerrApi?.imageProxy(
-    person.profilePath,
-    "w600_and_h900_bestv2",
-  );
+const JellyseerrPersonAvatar: React.FC<{ person: PersonResult }> = memo(
+  function JellyseerrPersonAvatar({ person }) {
+    const imageProxy = useJellyseerrImageProxy();
+    const router = useRouter();
+    const from = useItemNavigationOrigin();
+    const url = useMemo(
+      () =>
+        person.profilePath
+          ? imageProxy?.(
+              person.profilePath,
+              SEERR_IMAGE_SIZES.portrait.filter,
+              SEERR_IMAGE_SIZES.portrait.width,
+            )
+          : undefined,
+      [imageProxy, person.profilePath],
+    );
 
-  return (
-    <TouchableOpacity
-      onPress={() =>
-        router.push(`/(auth)/(tabs)/${from}/jellyseerr/person/${person.id}`)
-      }
-      style={{ width: 84, alignItems: "center" }}
-    >
-      <View
-        style={{
-          width: AVATAR,
-          height: AVATAR,
-          borderRadius: AVATAR / 2,
-          overflow: "hidden",
-          backgroundColor: NeonBoard.card2,
-          borderWidth: 1,
-          borderColor: NeonBoard.line2,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
+    const handlePress = useCallback(() => {
+      const card =
+        !Platform.isTV && onlineManager.isOnline()
+          ? holdTappedSeerrPerson({
+              id: Number(person.id),
+              name: person.name,
+              profilePath: person.profilePath,
+              posterSrc: url,
+            })
+          : undefined;
+      markNavTap({
+        pathname: "/jellyseerr/person/[personId]",
+        params: { personId: String(person.id) },
+      });
+      router.push({
+        pathname:
+          `/(auth)/(tabs)/${from}/jellyseerr/person/[personId]` as never,
+        params: {
+          personId: String(person.id),
+          ...(card ? { card } : {}),
+        } as never,
+      });
+    }, [from, person.id, person.name, person.profilePath, router, url]);
+
+    return (
+      <TouchableOpacity
+        onPress={handlePress}
+        style={{ width: 84, alignItems: "center" }}
       >
-        {person.profilePath && url ? (
-          <Image
-            id={person.id.toString()}
-            source={{ uri: url }}
-            style={{ width: AVATAR, height: AVATAR }}
-            contentFit='cover'
-          />
-        ) : (
-          <Text variant='tally' muted>
-            {initials(person.name)}
-          </Text>
-        )}
-      </View>
-      <Text
-        variant='cardTitle'
-        numberOfLines={1}
-        style={{ marginTop: 6, fontSize: 12, textAlign: "center" }}
-      >
-        {person.name}
-      </Text>
-    </TouchableOpacity>
-  );
-};
+        <View
+          style={{
+            width: AVATAR,
+            height: AVATAR,
+            borderRadius: AVATAR / 2,
+            overflow: "hidden",
+            backgroundColor: NeonBoard.card2,
+            borderWidth: 1,
+            borderColor: NeonBoard.line2,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {person.profilePath && url ? (
+            <Image
+              id={person.id.toString()}
+              recyclingKey={url}
+              transition={0}
+              source={{ uri: url }}
+              style={{ width: AVATAR, height: AVATAR }}
+              contentFit='cover'
+            />
+          ) : (
+            <Text variant='tally' muted>
+              {initials(person.name)}
+            </Text>
+          )}
+        </View>
+        <Text
+          variant='cardTitle'
+          numberOfLines={1}
+          style={{ marginTop: 6, fontSize: 12, textAlign: "center" }}
+        >
+          {person.name}
+        </Text>
+      </TouchableOpacity>
+    );
+  },
+);
 
 export const JellyserrIndexPage: React.FC<Props> = ({
   searchQuery,
@@ -126,7 +179,10 @@ export const JellyserrIndexPage: React.FC<Props> = ({
   mediaTypeFilter,
   showDiscover = true,
 }) => {
-  const { jellyseerrApi, jellyseerrUser } = useJellyseerr();
+  const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
+  const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
+  const isFocused = useIsFocused();
+  const queryClient = useQueryClient();
   const { t } = useTranslation();
 
   const {
@@ -216,6 +272,85 @@ export const JellyserrIndexPage: React.FC<Props> = ({
   const showTv = mediaTypeFilter !== MediaType.MOVIE;
   const showPeople = mediaTypeFilter === undefined;
 
+  const warmTargets = useMemo(
+    () =>
+      pickJellyseerrWarmTargets(
+        showMovies ? jellyseerrMovieResults : [],
+        showTv ? jellyseerrTvResults : [],
+        4,
+      ),
+    [showMovies, jellyseerrMovieResults, showTv, jellyseerrTvResults],
+  );
+
+  // Bounded idle top-4 detail warmer for settled mobile search results.
+  // Gated strictly on adult confirmed `jellyseerrApi` (Plan 5.3 Rule 8).
+  useEffect(() => {
+    if (
+      Platform.isTV ||
+      !isFocused ||
+      !onlineManager.isOnline() ||
+      !jellyseerrApi ||
+      searchQuery.trim().length < 2 ||
+      l2 ||
+      f2 ||
+      isError ||
+      warmTargets.length === 0
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let interactionHandle: ReturnType<
+      typeof InteractionManager.runAfterInteractions
+    > | null = null;
+
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      interactionHandle = InteractionManager.runAfterInteractions(() => {
+        if (cancelled || !onlineManager.isOnline()) return;
+        let nextIndex = 0;
+        const worker = async () => {
+          while (!cancelled && nextIndex < warmTargets.length) {
+            const target = warmTargets[nextIndex++];
+            if (!target || !onlineManager.isOnline()) return;
+            // Never abort an already-in-flight prefetchQuery on blur/tap so
+            // tapping a result mid-warm adopts the in-flight promise seamlessly.
+            try {
+              await prefetchJellyseerrDetail(
+                queryClient,
+                jellyseerrApi,
+                target.mediaType,
+                target.id,
+                { isTV: false },
+              );
+            } catch {
+              // Best-effort idle detail warm.
+            }
+          }
+        };
+        const workerCount = Math.min(2, warmTargets.length);
+        for (let i = 0; i < workerCount; i++) {
+          void worker();
+        }
+      });
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      interactionHandle?.cancel();
+    };
+  }, [
+    isFocused,
+    jellyseerrApi,
+    searchQuery,
+    l2,
+    f2,
+    isError,
+    warmTargets,
+    queryClient,
+  ]);
+
   const progressFor = useTitleProgress(
     searchQuery.length
       ? [
@@ -223,6 +358,23 @@ export const JellyserrIndexPage: React.FC<Props> = ({
           ...(showTv ? jellyseerrTvResults : []),
         ]
       : [],
+  );
+
+  const renderMovieItem = useCallback(
+    (item: MovieResult) => (
+      <JellyseerrPoster progress={progressFor(item)} item={item} />
+    ),
+    [progressFor],
+  );
+  const renderTvItem = useCallback(
+    (item: TvResult) => (
+      <JellyseerrPoster progress={progressFor(item)} item={item} />
+    ),
+    [progressFor],
+  );
+  const renderPersonItem = useCallback(
+    (item: PersonResult) => <JellyseerrPersonAvatar person={item} />,
+    [],
   );
 
   const noResults =
@@ -270,13 +422,7 @@ export const JellyserrIndexPage: React.FC<Props> = ({
             header={t("search.request_movies")}
             accent={ACCENT}
             items={jellyseerrMovieResults}
-            renderItem={(item: MovieResult) => (
-              <JellyseerrPoster
-                progress={progressFor(item)}
-                item={item}
-                key={item.id}
-              />
-            )}
+            renderItem={renderMovieItem}
           />
         )}
         {showTv && (
@@ -284,13 +430,7 @@ export const JellyserrIndexPage: React.FC<Props> = ({
             header={t("search.request_series")}
             accent={ACCENT}
             items={jellyseerrTvResults}
-            renderItem={(item: TvResult) => (
-              <JellyseerrPoster
-                progress={progressFor(item)}
-                item={item}
-                key={item.id}
-              />
-            )}
+            renderItem={renderTvItem}
           />
         )}
         {showPeople && (
@@ -298,9 +438,7 @@ export const JellyserrIndexPage: React.FC<Props> = ({
             header={t("search.actors")}
             accent={ACCENT}
             items={jellyseerrPersonResults}
-            renderItem={(item: PersonResult) => (
-              <JellyseerrPersonAvatar key={item.id} person={item} />
-            )}
+            renderItem={renderPersonItem}
           />
         )}
       </View>

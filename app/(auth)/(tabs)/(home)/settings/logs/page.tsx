@@ -1,29 +1,31 @@
-import { Ionicons } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
+import { FlashList } from "@shopify/flash-list";
 import { File, Paths } from "expo-file-system";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { useNavigation } from "expo-router";
 import type * as SharingType from "expo-sharing";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, Pressable, ScrollView, View } from "react-native";
-import Collapsible from "react-native-collapsible";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { toast } from "sonner-native";
 import { Text } from "@/components/common/Text";
 import { FilterSheetContent } from "@/components/filters/FilterSheetContent";
 import { Loader } from "@/components/Loader";
-import { ListGroup } from "@/components/list/ListGroup";
-import { ListItem } from "@/components/list/ListItem";
-import { DropdownTrigger } from "@/components/PlatformDropdown";
 import {
+  SETTINGS_PAGE_PADDING,
+  SETTINGS_PANEL_RADIUS,
   SettingsCard,
   SettingsDivider,
   SettingsNote,
-  SettingsScrollPage,
   SettingsSectionLabel,
 } from "@/components/settings/SettingsLook";
 import { NeonBoard } from "@/constants/Colors";
+import { Sizes } from "@/constants/neon";
 import { useGlobalModal } from "@/providers/GlobalModalProvider";
-import { LogLevel, useLog, writeErrorLog } from "@/utils/log";
+import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import { type LogLevel, useLog, writeErrorLog } from "@/utils/log";
+import { useNavTimingStage } from "@/utils/navTiming";
 
 const INK = NeonBoard.settings;
 
@@ -41,27 +43,144 @@ const ORDERS: ("asc" | "desc")[] = ["asc", "desc"];
 
 type Log = NonNullable<ReturnType<typeof useLog>["logs"]>[number];
 
-// Conditionally import expo-sharing only on non-TV platforms
-const Sharing = Platform.isTV
-  ? null
-  : (require("expo-sharing") as typeof SharingType);
+type FlatLogRow =
+  | { kind: "day"; key: string; day: string }
+  | {
+      kind: "log";
+      key: string;
+      log: Log;
+      isFirst: boolean;
+      isLast: boolean;
+    };
 
-const dayOf = (timestamp: Log["timestamp"]) =>
-  new Date(timestamp).toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+type LogDateFormatters = {
+  locale: string | undefined;
+  dayFmt: Intl.DateTimeFormat;
+  timeFmt: Intl.DateTimeFormat;
+  dayCache: Map<number, string>;
+};
+
+let cachedFormatters: LogDateFormatters | null = null;
+
+function getLogDateFormatters(locale: string | undefined): LogDateFormatters {
+  if (cachedFormatters && cachedFormatters.locale === locale) {
+    return cachedFormatters;
+  }
+  const createFmt = (options?: Intl.DateTimeFormatOptions) => {
+    try {
+      return new Intl.DateTimeFormat(locale, options);
+    } catch {
+      return new Intl.DateTimeFormat(undefined, options);
+    }
+  };
+  cachedFormatters = {
+    locale,
+    dayFmt: createFmt({
+      weekday: "short",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }),
+    timeFmt: createFmt({
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    }),
+    dayCache: new Map(),
+  };
+  return cachedFormatters;
+}
+
+const dayOf = (timestamp: Log["timestamp"], formatters: LogDateFormatters) => {
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return String(timestamp);
+  const key = d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
+  let label = formatters.dayCache.get(key);
+  if (label === undefined) {
+    label = formatters.dayFmt.format(d);
+    formatters.dayCache.set(key, label);
+  }
+  return label;
+};
+
+const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.settingsStage };
+const FILTER_ROW_STYLE = {
+  minHeight: 64,
+  paddingVertical: 12,
+  paddingLeft: 16,
+  paddingRight: Sizes.gutter,
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  justifyContent: "space-between" as const,
+};
+const PICKER_INNER_STYLE = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 8,
+  minHeight: 44,
+};
+const PICKER_TEXT_STYLE = { flexShrink: 1, textAlign: "right" as const };
+const LOG_ROW_STYLE = {
+  minHeight: 64,
+  paddingVertical: 12,
+  paddingHorizontal: 16,
+};
+const LOG_META_ROW_STYLE = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  justifyContent: "space-between" as const,
+  gap: 12,
+  marginBottom: 4,
+};
+const LOG_MESSAGE_STYLE = { color: NeonBoard.text };
+const LOG_MORE_STYLE = { marginTop: 4 };
+const EXPANDED_CONTAINER_STYLE = { marginTop: 10, gap: 4 };
+const EXPANDED_SCROLL_STYLE = {
+  backgroundColor: NeonBoard.settingsStage,
+  borderWidth: 1,
+  borderColor: NeonBoard.settingsBorder,
+  borderRadius: 10,
+  padding: 10,
+  maxHeight: 300,
+};
+const EXPANDED_CODE_STYLE = {
+  fontFamily: "monospace",
+  color: NeonBoard.text,
+};
+const CARD_ROW_BASE_STYLE = {
+  backgroundColor: NeonBoard.settingsPanel,
+  borderLeftWidth: 1,
+  borderRightWidth: 1,
+  borderColor: NeonBoard.settingsBorder,
+  overflow: "hidden" as const,
+};
+const CARD_ROW_FIRST_STYLE = {
+  borderTopWidth: 1,
+  borderTopLeftRadius: SETTINGS_PANEL_RADIUS,
+  borderTopRightRadius: SETTINGS_PANEL_RADIUS,
+};
+const CARD_ROW_LAST_STYLE = {
+  borderBottomWidth: 1,
+  borderBottomLeftRadius: SETTINGS_PANEL_RADIUS,
+  borderBottomRightRadius: SETTINGS_PANEL_RADIUS,
+};
+
+const keyExtractor = (item: FlatLogRow) => item.key;
+const getItemType = (item: FlatLogRow) => item.kind;
 
 export default function Page() {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const { logs } = useLog();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const formatters = getLogDateFormatters(i18n.language || undefined);
+  useSetPageAccent(INK);
+  useNavTimingStage("settings-logs", "page", "content", true);
+  useNavTimingStage("settings-logs", "page", "full", logs !== undefined);
   const { showModal, hideModal } = useGlobalModal();
 
   const [loading, setLoading] = useState<boolean>(false);
-  const [state, setState] = useState<Record<string, boolean>>({});
+  const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [order, setOrder] = useState<"asc" | "desc">("desc");
   const [levels, setLevels] = useState<LogLevel[]>(DEFAULT_LEVELS);
 
@@ -76,27 +195,47 @@ export default function Page() {
     [logs, order, levels],
   );
 
-  // One section (date label + panel) per day, in the chosen order.
-  const days = useMemo(() => {
+  const filteredLogsRef = useRef(filteredLogs);
+  filteredLogsRef.current = filteredLogs;
+
+  // Flatten day sections + log rows once in useMemo; time labels are formatted
+  // lazily inside mounted LogRow cells instead of upfront for every entry.
+  const rows = useMemo<FlatLogRow[]>(() => {
+    if (!filteredLogs?.length) return [];
     const groups: { day: string; logs: Log[] }[] = [];
-    for (const log of filteredLogs ?? []) {
-      const day = dayOf(log.timestamp);
+    for (const log of filteredLogs) {
+      const day = dayOf(log.timestamp, formatters);
       const last = groups[groups.length - 1];
       if (last?.day === day) last.logs.push(log);
       else groups.push({ day, logs: [log] });
     }
-    return groups;
-  }, [filteredLogs]);
+    const flat: FlatLogRow[] = [];
+    for (const { day, logs: dayLogs } of groups) {
+      flat.push({ kind: "day", key: `day-${day}`, day });
+      for (let index = 0; index < dayLogs.length; index++) {
+        const log = dayLogs[index];
+        flat.push({
+          kind: "log",
+          key: `log-${log.timestamp}-${index}`,
+          log,
+          isFirst: index === 0,
+          isLast: index === dayLogs.length - 1,
+        });
+      }
+    }
+    return flat;
+  }, [filteredLogs, formatters]);
 
   // Sharing it as txt while its formatted allows us to share it with many more applications
   const share = useCallback(async () => {
-    if (!Sharing) return;
+    if (Platform.isTV) return;
+    const Sharing = require("expo-sharing") as typeof SharingType;
 
     const logsFile = new File(Paths.document, "logs.txt");
 
     setLoading(true);
     try {
-      logsFile.write(JSON.stringify(filteredLogs));
+      logsFile.write(JSON.stringify(filteredLogsRef.current));
       await Sharing.shareAsync(logsFile.uri, {
         mimeType: "text/plain",
         UTI: "public.plain-text",
@@ -106,7 +245,7 @@ export default function Page() {
     } finally {
       setLoading(false);
     }
-  }, [filteredLogs, Sharing]);
+  }, []);
 
   const copyLog = useCallback(
     async (log: Log) => {
@@ -124,8 +263,15 @@ export default function Page() {
       await Clipboard.setStringAsync(text);
       toast.success(t("home.settings.logs.copied"));
     },
-    [logs, t],
+    [t],
   );
+
+  const toggleLog = useCallback((timestamp: Log["timestamp"]) => {
+    setExpandedMap((prev) => ({
+      ...prev,
+      [timestamp]: !prev[timestamp],
+    }));
+  }, []);
 
   // The Settings heading shows this at the right of the yellow back link:
   // a yellow share glyph and label on a 44pt target, no button box.
@@ -167,35 +313,41 @@ export default function Page() {
           </Pressable>
         ),
     });
-  }, [share, loading, t]);
+  }, [navigation, share, loading, t]);
 
   // The same sheets the filter chips opened (FilterButton), from picker rows.
-  const openOrderSheet = () =>
-    showModal(
-      <FilterSheetContent<"asc" | "desc">
-        title={t("library.filters.sort_order")}
-        data={ORDERS}
-        initialValues={[order]}
-        set={(values) => setOrder(values[0])}
-        renderItemLabel={(o) => t(`library.filters.${o}`)}
-        onClose={hideModal}
-      />,
-      { menu: true },
-    );
+  const openOrderSheet = useCallback(
+    () =>
+      showModal(
+        <FilterSheetContent<"asc" | "desc">
+          title={t("library.filters.sort_order")}
+          data={ORDERS}
+          initialValues={[order]}
+          set={(values) => setOrder(values[0])}
+          renderItemLabel={(o) => t(`library.filters.${o}`)}
+          onClose={hideModal}
+        />,
+        { menu: true },
+      ),
+    [showModal, hideModal, order, t],
+  );
 
-  const openLevelsSheet = () =>
-    showModal(
-      <FilterSheetContent<LogLevel>
-        title={t("home.settings.logs.level")}
-        data={DEFAULT_LEVELS}
-        initialValues={levels}
-        set={setLevels}
-        renderItemLabel={(level) => level}
-        multiple
-        onClose={hideModal}
-      />,
-      { menu: true },
-    );
+  const openLevelsSheet = useCallback(
+    () =>
+      showModal(
+        <FilterSheetContent<LogLevel>
+          title={t("home.settings.logs.level")}
+          data={DEFAULT_LEVELS}
+          initialValues={levels}
+          set={setLevels}
+          renderItemLabel={(level) => level}
+          multiple
+          onClose={hideModal}
+        />,
+        { menu: true },
+      ),
+    [showModal, hideModal, levels, t],
+  );
 
   const levelsValue =
     levels.length === DEFAULT_LEVELS.length
@@ -204,54 +356,101 @@ export default function Page() {
         ? t("home.settings.logs.no_levels")
         : DEFAULT_LEVELS.filter((level) => levels.includes(level)).join(", ");
 
-  return (
-    <SettingsScrollPage>
-      <ListGroup title={t("home.settings.logs.filters")}>
-        <ListItem title={t("library.filters.sort_order")}>
-          <PickerValue
-            value={t(`library.filters.${order}`)}
-            label={t("library.filters.sort_order")}
-            onPress={openOrderSheet}
-          />
-        </ListItem>
-        <ListItem title={t("home.settings.logs.level")}>
-          <PickerValue
-            value={levelsValue}
-            label={t("home.settings.logs.level")}
-            onPress={openLevelsSheet}
-          />
-        </ListItem>
-      </ListGroup>
+  const copyLabel = t("home.settings.logs.copy");
+  const moreLabel = t("home.settings.logs.click_for_more_info");
 
-      {days.map(({ day, logs: dayLogs }) => (
-        <View key={day}>
-          <SettingsSectionLabel title={day} />
-          <SettingsCard>
-            {dayLogs.map((log, index) => (
-              <View key={`${log.timestamp}-${index}`}>
-                {index > 0 ? <SettingsDivider /> : null}
-                <LogRow
-                  log={log}
-                  expanded={!!state[log.timestamp]}
-                  onToggle={() =>
-                    setState((v) => ({
-                      ...v,
-                      [log.timestamp]: !v[log.timestamp],
-                    }))
-                  }
-                  onCopy={() => copyLog(log)}
-                  copyLabel={t("home.settings.logs.copy")}
-                  moreLabel={t("home.settings.logs.click_for_more_info")}
-                />
-              </View>
-            ))}
-          </SettingsCard>
-        </View>
-      ))}
-      {filteredLogs?.length === 0 && (
+  const listHeader = useMemo(
+    () => (
+      <View>
+        <SettingsSectionLabel title={t("home.settings.logs.filters")} />
+        <SettingsCard>
+          <View style={FILTER_ROW_STYLE}>
+            <Text variant='settingsLabel' style={LOG_MESSAGE_STYLE}>
+              {t("library.filters.sort_order")}
+            </Text>
+            <PickerValue
+              value={t(`library.filters.${order}`)}
+              label={t("library.filters.sort_order")}
+              onPress={openOrderSheet}
+            />
+          </View>
+          <SettingsDivider />
+          <View style={FILTER_ROW_STYLE}>
+            <Text variant='settingsLabel' style={LOG_MESSAGE_STYLE}>
+              {t("home.settings.logs.level")}
+            </Text>
+            <PickerValue
+              value={levelsValue}
+              label={t("home.settings.logs.level")}
+              onPress={openLevelsSheet}
+            />
+          </View>
+        </SettingsCard>
+      </View>
+    ),
+    [t, order, openOrderSheet, levelsValue, openLevelsSheet],
+  );
+
+  const emptyComponent = useMemo(
+    () =>
+      filteredLogs?.length === 0 ? (
         <SettingsNote>{t("home.settings.logs.no_logs_available")}</SettingsNote>
-      )}
-    </SettingsScrollPage>
+      ) : null,
+    [filteredLogs?.length, t],
+  );
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingLeft: insets.left + SETTINGS_PAGE_PADDING,
+      paddingRight: insets.right + SETTINGS_PAGE_PADDING,
+      paddingBottom: insets.bottom + 36,
+    }),
+    [insets.left, insets.right, insets.bottom],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: FlatLogRow }) => {
+      if (item.kind === "day") {
+        return <SettingsSectionLabel title={item.day} />;
+      }
+      return (
+        <View
+          style={[
+            CARD_ROW_BASE_STYLE,
+            item.isFirst && CARD_ROW_FIRST_STYLE,
+            item.isLast && CARD_ROW_LAST_STYLE,
+          ]}
+        >
+          {!item.isFirst ? <SettingsDivider /> : null}
+          <LogRow
+            log={item.log}
+            timeFmt={formatters.timeFmt}
+            expanded={!!expandedMap[item.log.timestamp]}
+            onToggle={toggleLog}
+            onCopy={copyLog}
+            copyLabel={copyLabel}
+            moreLabel={moreLabel}
+          />
+        </View>
+      );
+    },
+    [expandedMap, formatters.timeFmt, toggleLog, copyLog, copyLabel, moreLabel],
+  );
+
+  return (
+    <View style={STAGE_STYLE}>
+      <FlashList
+        data={rows}
+        extraData={expandedMap}
+        keyExtractor={keyExtractor}
+        getItemType={getItemType}
+        contentInsetAdjustmentBehavior='automatic'
+        contentContainerStyle={contentContainerStyle}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={emptyComponent}
+        renderItem={renderItem}
+      />
+    </View>
   );
 }
 
@@ -264,16 +463,68 @@ const PickerValue: React.FC<{
   value: string;
   label: string;
   onPress: () => void;
-}> = ({ value, label, onPress }) => (
-  <Pressable
-    onPress={onPress}
-    accessibilityRole='button'
-    accessibilityLabel={`${label}: ${value}`}
-    style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-  >
-    <DropdownTrigger value={value} />
-  </Pressable>
-);
+}> = memo(function PickerValue({ value, label, onPress }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole='button'
+      accessibilityLabel={`${label}: ${value}`}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <View style={PICKER_INNER_STYLE}>
+        <Text
+          variant='settingsValue'
+          accent={INK}
+          numberOfLines={2}
+          style={PICKER_TEXT_STYLE}
+        >
+          {value}
+        </Text>
+        <Feather name='chevron-down' size={20} color={INK} />
+      </View>
+    </Pressable>
+  );
+});
+
+const ExpandedLogPayload: React.FC<{
+  data: Log["data"];
+  onCopy: () => void;
+  copyLabel: string;
+}> = memo(function ExpandedLogPayload({ data, onCopy, copyLabel }) {
+  const formatted = useMemo(() => JSON.stringify(data, null, 2), [data]);
+  return (
+    <View style={EXPANDED_CONTAINER_STYLE}>
+      <ScrollView style={EXPANDED_SCROLL_STYLE} nestedScrollEnabled>
+        {/* Only the raw payload is selectable (per request); the
+            header/message stay tap-to-toggle. */}
+        <Text selectable variant='caption' style={EXPANDED_CODE_STYLE}>
+          {formatted}
+        </Text>
+      </ScrollView>
+      {!Platform.isTV && (
+        <Pressable
+          onPress={onCopy}
+          accessibilityRole='button'
+          accessibilityLabel={copyLabel}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            alignSelf: "flex-end",
+            gap: 6,
+            minHeight: 44,
+            paddingHorizontal: 4,
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <Ionicons name='copy-outline' size={18} color={INK} />
+          <Text variant='settingsValue' accent={INK}>
+            {copyLabel}
+          </Text>
+        </Pressable>
+      )}
+    </View>
+  );
+});
 
 /**
  * One log entry inside a day's panel: level and time in grey (errors red,
@@ -282,96 +533,71 @@ const PickerValue: React.FC<{
  */
 const LogRow: React.FC<{
   log: Log;
+  timeFmt: Intl.DateTimeFormat;
   expanded: boolean;
-  onToggle: () => void;
-  onCopy: () => void;
+  onToggle: (timestamp: Log["timestamp"]) => void;
+  onCopy: (log: Log) => void;
   copyLabel: string;
   moreLabel: string;
-}> = ({ log, expanded, onToggle, onCopy, copyLabel, moreLabel }) => (
-  <View style={{ minHeight: 64, paddingVertical: 12, paddingHorizontal: 16 }}>
-    <Pressable
-      disabled={!log.data}
-      onPress={onToggle}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-    >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 4,
-        }}
-      >
-        <Text
-          variant='chip'
-          style={{ color: LEVEL_COLORS[log.level] ?? NeonBoard.mid }}
-        >
-          {log.level}
-        </Text>
-        <Text variant='meta' muted>
-          {new Date(log.timestamp).toLocaleTimeString()}
-        </Text>
-      </View>
-      <Text variant='settingsDetail' style={{ color: NeonBoard.text }}>
-        {log.message}
-      </Text>
-      {/* Keep the whole collapsed row tappable: the hint lives inside
-          the toggle so tapping it expands too. */}
-      {log.data && !expanded && (
-        <Text variant='meta' muted style={{ marginTop: 4 }}>
-          {moreLabel}
-        </Text>
-      )}
-    </Pressable>
+}> = memo(function LogRow({
+  log,
+  timeFmt,
+  expanded,
+  onToggle,
+  onCopy,
+  copyLabel,
+  moreLabel,
+}) {
+  const timeLabel = useMemo(() => {
+    const d = new Date(log.timestamp);
+    return Number.isNaN(d.getTime())
+      ? String(log.timestamp)
+      : timeFmt.format(d);
+  }, [log.timestamp, timeFmt]);
+  const handlePress = useCallback(
+    () => onToggle(log.timestamp),
+    [onToggle, log.timestamp],
+  );
+  const handleCopy = useCallback(() => onCopy(log), [onCopy, log]);
 
-    {log.data && (
-      <Collapsible collapsed={!expanded}>
-        <View style={{ marginTop: 10, gap: 4 }}>
-          <ScrollView
-            style={{
-              backgroundColor: NeonBoard.settingsStage,
-              borderWidth: 1,
-              borderColor: NeonBoard.settingsBorder,
-              borderRadius: 10,
-              padding: 10,
-              maxHeight: 300,
-            }}
-            nestedScrollEnabled
+  return (
+    <View style={LOG_ROW_STYLE}>
+      <Pressable
+        disabled={!log.data}
+        onPress={handlePress}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      >
+        <View style={LOG_META_ROW_STYLE}>
+          <Text
+            variant='chip'
+            style={{ color: LEVEL_COLORS[log.level] ?? NeonBoard.mid }}
           >
-            {/* Only the raw payload is selectable (per request); the
-                header/message stay tap-to-toggle. */}
-            <Text
-              selectable
-              variant='caption'
-              style={{ fontFamily: "monospace", color: NeonBoard.text }}
-            >
-              {JSON.stringify(log.data, null, 2)}
-            </Text>
-          </ScrollView>
-          {!Platform.isTV && (
-            <Pressable
-              onPress={onCopy}
-              accessibilityRole='button'
-              accessibilityLabel={copyLabel}
-              style={({ pressed }) => ({
-                flexDirection: "row",
-                alignItems: "center",
-                alignSelf: "flex-end",
-                gap: 6,
-                minHeight: 44,
-                paddingHorizontal: 4,
-                opacity: pressed ? 0.6 : 1,
-              })}
-            >
-              <Ionicons name='copy-outline' size={18} color={INK} />
-              <Text variant='settingsValue' accent={INK}>
-                {copyLabel}
-              </Text>
-            </Pressable>
-          )}
+            {log.level}
+          </Text>
+          <Text variant='meta' muted>
+            {timeLabel}
+          </Text>
         </View>
-      </Collapsible>
-    )}
-  </View>
-);
+        <Text variant='settingsDetail' style={LOG_MESSAGE_STYLE}>
+          {log.message}
+        </Text>
+        {/* Keep the whole collapsed row tappable: the hint lives inside
+            the toggle so tapping it expands too. */}
+        {log.data && !expanded && (
+          <Text variant='meta' muted style={LOG_MORE_STYLE}>
+            {moreLabel}
+          </Text>
+        )}
+      </Pressable>
+
+      {/* Mount and stringify JSON payload ONLY while expanded. */}
+      {log.data && expanded ? (
+        <ExpandedLogPayload
+          data={log.data}
+          onCopy={handleCopy}
+          copyLabel={copyLabel}
+        />
+      ) : null}
+    </View>
+  );
+});

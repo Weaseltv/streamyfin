@@ -1,12 +1,16 @@
-import { useMemo } from "react";
+import { useAtomValue } from "jotai";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { Stepper } from "@/components/inputs/Stepper";
+import {
+  effectiveSettingsAtom,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
-import { DropdownTrigger, PlatformDropdown } from "../PlatformDropdown";
-import { useMedia } from "./MediaContext";
+import { PlatformDropdown } from "../PlatformDropdown";
 import { SettingsNote } from "./SettingsLook";
 
 interface Props extends ViewProps {}
@@ -41,51 +45,55 @@ const BACKGROUND_OPACITY = { min: 10, max: 100, step: 5 };
 type AlignX = "left" | "center" | "right";
 type AlignY = "top" | "center" | "bottom";
 
+const ALIGN_X_OPTIONS: AlignX[] = ["left", "center", "right"];
+const ALIGN_Y_OPTIONS: AlignY[] = ["top", "center", "bottom"];
+
+const ALIGN_X_LABEL_KEYS: Record<AlignX, string> = {
+  left: "home.settings.subtitles.align.left",
+  center: "home.settings.subtitles.align.center",
+  right: "home.settings.subtitles.align.right",
+};
+
+const ALIGN_Y_LABEL_KEYS: Record<AlignY, string> = {
+  top: "home.settings.subtitles.align.top",
+  center: "home.settings.subtitles.align.center",
+  bottom: "home.settings.subtitles.align.bottom",
+};
+
 export const MpvSubtitleSettings: React.FC<Props> = ({ ...props }) => {
   const isTv = Platform.isTV;
-  const media = useMedia();
-  const { settings, updateSettings } = media;
+  const settings = useAtomValue(effectiveSettingsAtom);
+  const updateSettings = useUpdateSettings();
   const { t } = useTranslation();
 
-  const alignXOptions: AlignX[] = ["left", "center", "right"];
-  const alignYOptions: AlignY[] = ["top", "center", "bottom"];
+  const alignX = settings.mpvSubtitleAlignX ?? "center";
+  const alignY = settings.mpvSubtitleAlignY ?? "bottom";
+  const marginY = settings.mpvSubtitleMarginY ?? 0;
+  const backgroundOpacity = settings.mpvSubtitleBackgroundOpacity ?? 75;
 
-  const alignXLabels: Record<AlignX, string> = {
-    left: t("home.settings.subtitles.align.left"),
-    center: t("home.settings.subtitles.align.center"),
-    right: t("home.settings.subtitles.align.right"),
-  };
-
-  const alignYLabels: Record<AlignY, string> = {
-    top: t("home.settings.subtitles.align.top"),
-    center: t("home.settings.subtitles.align.center"),
-    bottom: t("home.settings.subtitles.align.bottom"),
-  };
-
-  const alignXOptionGroups = useMemo(() => {
-    const options = alignXOptions.map((align) => ({
+  const getAlignXGroups = useCallback(() => {
+    const options = ALIGN_X_OPTIONS.map((align) => ({
       type: "radio" as const,
-      label: alignXLabels[align],
+      label: t(ALIGN_X_LABEL_KEYS[align]),
       value: align,
-      selected: align === (settings?.mpvSubtitleAlignX ?? "center"),
+      selected: align === alignX,
       onPress: () => updateSettings({ mpvSubtitleAlignX: align }),
     }));
     return [{ options }];
-  }, [settings?.mpvSubtitleAlignX, updateSettings]);
+  }, [alignX, t, updateSettings]);
 
-  const alignYOptionGroups = useMemo(() => {
-    const options = alignYOptions.map((align) => ({
+  const getAlignYGroups = useCallback(() => {
+    const options = ALIGN_Y_OPTIONS.map((align) => ({
       type: "radio" as const,
-      label: alignYLabels[align],
+      label: t(ALIGN_Y_LABEL_KEYS[align]),
       value: align,
-      selected: align === (settings?.mpvSubtitleAlignY ?? "bottom"),
+      selected: align === alignY,
       onPress: () => updateSettings({ mpvSubtitleAlignY: align }),
     }));
     return [{ options }];
-  }, [settings?.mpvSubtitleAlignY, updateSettings]);
+  }, [alignY, t, updateSettings]);
 
-  const marginY = settings?.mpvSubtitleMarginY ?? 0;
-  const marginYOptionGroups = useMemo(() => {
+  const getMarginYGroups = useCallback(() => {
     const options = steppedValues(
       MARGIN_Y.min,
       MARGIN_Y.max,
@@ -101,8 +109,7 @@ export const MpvSubtitleSettings: React.FC<Props> = ({ ...props }) => {
     return [{ options }];
   }, [marginY, updateSettings]);
 
-  const backgroundOpacity = settings?.mpvSubtitleBackgroundOpacity ?? 75;
-  const backgroundOpacityOptionGroups = useMemo(() => {
+  const getBackgroundOpacityGroups = useCallback(() => {
     const options = steppedValues(
       BACKGROUND_OPACITY.min,
       BACKGROUND_OPACITY.max,
@@ -118,8 +125,6 @@ export const MpvSubtitleSettings: React.FC<Props> = ({ ...props }) => {
     return [{ options }];
   }, [backgroundOpacity, updateSettings]);
 
-  if (!settings) return null;
-
   return (
     <View {...props}>
       <ListGroup title={t("home.settings.subtitles.mpv_settings_title")}>
@@ -129,8 +134,8 @@ export const MpvSubtitleSettings: React.FC<Props> = ({ ...props }) => {
             title={t("home.settings.subtitles.mpv_subtitle_margin_y")}
           >
             <PlatformDropdown
-              groups={marginYOptionGroups}
-              trigger={<DropdownTrigger value={String(marginY)} />}
+              getGroups={getMarginYGroups}
+              triggerLabel={String(marginY)}
               title={t("home.settings.subtitles.mpv_subtitle_margin_y")}
             />
           </ListItem>
@@ -141,12 +146,8 @@ export const MpvSubtitleSettings: React.FC<Props> = ({ ...props }) => {
             title={t("home.settings.subtitles.mpv_subtitle_align_x")}
           >
             <PlatformDropdown
-              groups={alignXOptionGroups}
-              trigger={
-                <DropdownTrigger
-                  value={alignXLabels[settings?.mpvSubtitleAlignX ?? "center"]}
-                />
-              }
+              getGroups={getAlignXGroups}
+              triggerLabel={t(ALIGN_X_LABEL_KEYS[alignX])}
               title={t("home.settings.subtitles.mpv_subtitle_align_x")}
             />
           </ListItem>
@@ -157,12 +158,8 @@ export const MpvSubtitleSettings: React.FC<Props> = ({ ...props }) => {
             title={t("home.settings.subtitles.mpv_subtitle_align_y")}
           >
             <PlatformDropdown
-              groups={alignYOptionGroups}
-              trigger={
-                <DropdownTrigger
-                  value={alignYLabels[settings?.mpvSubtitleAlignY ?? "bottom"]}
-                />
-              }
+              getGroups={getAlignYGroups}
+              triggerLabel={t(ALIGN_Y_LABEL_KEYS[alignY])}
               title={t("home.settings.subtitles.mpv_subtitle_align_y")}
             />
           </ListItem>
@@ -202,8 +199,8 @@ export const MpvSubtitleSettings: React.FC<Props> = ({ ...props }) => {
               />
             ) : (
               <PlatformDropdown
-                groups={backgroundOpacityOptionGroups}
-                trigger={<DropdownTrigger value={`${backgroundOpacity}%`} />}
+                getGroups={getBackgroundOpacityGroups}
+                triggerLabel={`${backgroundOpacity}%`}
                 title={t("home.settings.subtitles.background_opacity")}
               />
             )}

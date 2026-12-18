@@ -5,7 +5,7 @@ import type {
 
 export const LIBRARY_ALPHABET = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 export const ALPHABET_RAIL_WIDTH = 28;
-const INDEX_PAGE_SIZE = 1000;
+export const INDEX_PAGE_SIZE = 2500;
 
 export type AlphabetEntry = {
   letter: string;
@@ -84,13 +84,16 @@ export async function loadLibraryAlphabet(
 export function getNextLibraryPage(
   page: BaseItemDtoQueryResult | null,
   startIndex: number,
+  pageSize?: number,
 ) {
   const count = page?.Items?.length ?? 0;
   if (!count) return undefined;
   const next = startIndex + count;
-  return page?.TotalRecordCount !== undefined && next >= page.TotalRecordCount
-    ? undefined
-    : next;
+  if (page?.TotalRecordCount && page.TotalRecordCount > 0) {
+    return next >= page.TotalRecordCount ? undefined : next;
+  }
+  if (pageSize !== undefined && count < pageSize) return undefined;
+  return next;
 }
 
 export function getPreviousLibraryPage(startIndex: number, pageSize: number) {

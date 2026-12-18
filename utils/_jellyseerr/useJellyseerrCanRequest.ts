@@ -1,5 +1,6 @@
+import { useAtomValue } from "jotai";
 import { useMemo } from "react";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { jellyseerrUserAtom } from "@/hooks/useJellyseerr";
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -21,7 +22,7 @@ import type { TvDetails } from "../jellyseerr/server/models/Tv";
 export const useJellyseerrCanRequest = (
   item?: MovieResult | TvResult | MovieDetails | TvDetails | PersonCreditCast,
 ) => {
-  const { jellyseerrUser } = useJellyseerr();
+  const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
 
   const canRequest = useMemo(() => {
     if (!jellyseerrUser || !item) return false;
@@ -63,5 +64,8 @@ export const useJellyseerrCanRequest = (
     );
   }, [jellyseerrUser]);
 
-  return [canRequest, hasAdvancedRequestPermission];
+  return useMemo<[boolean, boolean]>(
+    () => [canRequest, hasAdvancedRequestPermission],
+    [canRequest, hasAdvancedRequestPermission],
+  );
 };

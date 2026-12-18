@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from "react";
 import { Platform } from "react-native";
-import { useSetting } from "@/utils/atoms/settings";
+import { effectiveSettingsAtom } from "@/utils/atoms/settings";
+import { store } from "@/utils/store";
 
 const noHaptic = () => {};
-const Haptics = !Platform.isTV ? require("expo-haptics") : null;
+const Haptics =
+  !Platform.isTV && Platform.OS !== "web" ? require("expo-haptics") : null;
 
 export type HapticFeedbackType =
   | "light"
@@ -14,58 +15,51 @@ export type HapticFeedbackType =
   | "warning"
   | "error";
 
-export const useHaptic = (feedbackType: HapticFeedbackType = "selection") => {
-  const disableHapticFeedback = useSetting("disableHapticFeedback");
-  const isTv = Platform.isTV;
-  const isDisabled =
-    isTv || !Haptics || disableHapticFeedback || Platform.OS === "web";
+const isHapticDisabled = () =>
+  store.get(effectiveSettingsAtom).disableHapticFeedback;
 
-  const createHapticHandler = useCallback(
-    (type: typeof Haptics.ImpactFeedbackStyle) => {
-      if (!Haptics || !type) return () => {};
-      return () => Haptics.impactAsync(type);
-    },
-    [],
-  );
+const createImpactHandler = (type: unknown) => {
+  if (!Haptics || !type) return noHaptic;
+  return () => {
+    if (isHapticDisabled()) return;
+    return Haptics.impactAsync(type);
+  };
+};
 
-  const createNotificationFeedback = useCallback(
-    (type: typeof Haptics.NotificationFeedbackType) => {
-      if (!Haptics || !type) return () => {};
-      return () => Haptics.notificationAsync(type);
-    },
-    [],
-  );
+const createNotificationHandler = (type: unknown) => {
+  if (!Haptics || !type) return noHaptic;
+  return () => {
+    if (isHapticDisabled()) return;
+    return Haptics.notificationAsync(type);
+  };
+};
 
-  const hapticHandlers = useMemo(() => {
-    if (!Haptics) {
-      return {
-        light: () => {},
-        medium: () => {},
-        heavy: () => {},
-        selection: () => {},
-        success: () => {},
-        warning: () => {},
-        error: () => {},
-      };
+const HAPTIC_HANDLERS: Record<HapticFeedbackType, () => void> = !Haptics
+  ? {
+      light: noHaptic,
+      medium: noHaptic,
+      heavy: noHaptic,
+      selection: noHaptic,
+      success: noHaptic,
+      warning: noHaptic,
+      error: noHaptic,
     }
-
-    return {
-      light: createHapticHandler(Haptics.ImpactFeedbackStyle.Light),
-      medium: createHapticHandler(Haptics.ImpactFeedbackStyle.Medium),
-      heavy: createHapticHandler(Haptics.ImpactFeedbackStyle.Heavy),
-      selection: Haptics.selectionAsync,
-      success: createNotificationFeedback(
+  : {
+      light: createImpactHandler(Haptics.ImpactFeedbackStyle.Light),
+      medium: createImpactHandler(Haptics.ImpactFeedbackStyle.Medium),
+      heavy: createImpactHandler(Haptics.ImpactFeedbackStyle.Heavy),
+      selection: () => {
+        if (isHapticDisabled()) return;
+        return Haptics.selectionAsync();
+      },
+      success: createNotificationHandler(
         Haptics.NotificationFeedbackType.Success,
       ),
-      warning: createNotificationFeedback(
+      warning: createNotificationHandler(
         Haptics.NotificationFeedbackType.Warning,
       ),
-      error: createNotificationFeedback(Haptics.NotificationFeedbackType.Error),
+      error: createNotificationHandler(Haptics.NotificationFeedbackType.Error),
     };
-  }, [createHapticHandler, createNotificationFeedback]);
 
-  if (disableHapticFeedback) {
-    return noHaptic;
-  }
-  return isDisabled ? noHaptic : hapticHandlers[feedbackType];
-};
+export const useHaptic = (feedbackType: HapticFeedbackType = "selection") =>
+  HAPTIC_HANDLERS[feedbackType] ?? noHaptic;

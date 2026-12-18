@@ -1,7 +1,15 @@
-import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import type { Api } from "@jellyfin/sdk";
+import type {
+  BaseItemDto,
+  ItemFields,
+  UserDto,
+} from "@jellyfin/sdk/lib/generated-client/models";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useStore } from "jotai";
-import { type PropsWithChildren, useCallback } from "react";
+import { memo, type PropsWithChildren, useCallback } from "react";
 import {
+  Dimensions,
+  type GestureResponderEvent,
   Platform,
   TouchableOpacity,
   type TouchableOpacityProps,
@@ -10,12 +18,54 @@ import useRouter from "@/hooks/useAppRouter";
 import { useItemNavigationOrigin } from "@/providers/ItemNavigationProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
+import { seasonIndexAtom } from "@/utils/atoms/seasonIndex";
+import { startupSessionKey } from "@/utils/atoms/startupReady";
+import { storage } from "@/utils/mmkv";
 import { markNavTap } from "@/utils/navTiming";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
 import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
+import {
+  DETAIL_ITEM_FIELDS,
+  itemDetailQueryKey,
+} from "@/utils/query/reusableItemMetadata";
 import { holdTappedCard } from "@/utils/tappedCard";
 import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
 import { useRequestItemActions } from "./ItemActionSheetHost";
 import { prefetchServerImage } from "./ServerImage";
+
+const KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
+const COLD_ARTWORK_DEFER_MS = 60;
+
+function isPrimaryQueryCached(
+  queryClient: QueryClient,
+  api: Api,
+  user: UserDto | null | undefined,
+  item: BaseItemDto,
+): boolean {
+  if (!item.Id || !user?.Id) return false;
+  if (user.Policy?.MaxParentalRating != null) {
+    const scope = startupSessionKey(api.basePath, user.Id);
+    if (!scope) return false;
+    return (
+      queryClient.getQueryData(
+        itemDetailQueryKey(item.Id, KID_TITLE_FIELDS, scope),
+      ) !== undefined
+    );
+  }
+  if (item.Type === "Series") {
+    return (
+      queryClient.getQueryData(["series", item.Id, false, 0]) !== undefined
+    );
+  }
+  if (item.Type === "Movie" || item.Type === "Episode") {
+    return (
+      queryClient.getQueryData(
+        itemDetailQueryKey(item.Id, DETAIL_ITEM_FIELDS),
+      ) !== undefined
+    );
+  }
+  return false;
+}
 
 interface Props extends TouchableOpacityProps {
   item: BaseItemDto;
@@ -120,75 +170,113 @@ export const getItemNavigation = (item: BaseItemDto, _from: string) => {
   };
 };
 
-export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = ({
-  item,
-  children,
-  ...props
-}) => {
-  const router = useRouter();
-  const isOffline = useOfflineMode();
-  const requestActions = useRequestItemActions();
-  const from = useItemNavigationOrigin();
-  // Read when pressed: a card must not re-render for the session's sake
-  const store = useStore();
+export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = memo(
+  function TouchableItemRouter({ item, children, onLongPress, ...props }) {
+    const router = useRouter();
+    const isOffline = useOfflineMode();
+    const requestActions = useRequestItemActions();
+    const from = useItemNavigationOrigin();
+    const queryClient = useQueryClient();
+    // Read when pressed: a card must not re-render for the session's sake
+    const store = useStore();
 
-  const handlePress = useCallback(() => {
-    const navigation = getItemNavigation(item, from);
-    markNavTap(navigation);
-    // Phones, online: the opened page may draw from this card until its own
-    // details arrive. The card is kept in memory beside the navigation, which
-    // only gains a `card` parameter naming the tapped item.
-    const card = isOffline || Platform.isTV ? undefined : holdTappedCard(item);
-    router.push(
-      (card && "params" in navigation
-        ? { ...navigation, params: { ...navigation.params, card } }
-        : navigation) as any,
-    );
+    const handlePress = useCallback(() => {
+      const navigation = getItemNavigation(item, from);
+      markNavTap(navigation);
+      // Phones, online: the opened page may draw from this card until its own
+      // details arrive, and tap-time query prefetch overlaps the HTTP RTT with
+      // iOS's native slide transition (before router.push mounts the screen).
+      const canOptimize = !isOffline && !Platform.isTV;
+      const card = canOptimize ? holdTappedCard(item) : undefined;
+      const api = canOptimize ? store.get(apiAtom) : null;
+      const user = canOptimize ? store.get(userAtom) : null;
 
-    // Start the opened page's top artwork now instead of when the page has
-    // mounted and fetched its details. After the push and never awaited, so
-    // the page change does not wait for it.
-    if (isOffline || Platform.isTV) return;
-    const api = store.get(apiAtom);
-    if (!api) return;
-    for (const uri of titlePageArtworkUris(api, item)) {
-      void prefetchServerImage(uri, api.basePath).catch(() => undefined);
-    }
-  }, [from, item, router, isOffline, store]);
+      const primaryCached =
+        canOptimize && api && user?.Id
+          ? isPrimaryQueryCached(queryClient, api, user, item)
+          : false;
 
-  const showActionSheet = useCallback(() => {
-    if (["Movie", "Episode", "Series", "Season"].includes(item.Type ?? "")) {
-      requestActions({ item, isOffline });
-    }
-  }, [item, isOffline, requestActions]);
-
-  if (
-    from === "(home)" ||
-    from === "(search)" ||
-    from === "(libraries)" ||
-    from === "(favorites)" ||
-    from === "(watchlists)" ||
-    from === "(requests)"
-  )
-    return (
-      <TouchableOpacity
-        // A card dims only once a finger has rested on it for 150 ms, the
-        // wait iOS itself uses inside scrolling lists. A swipe that starts on
-        // a card moves sooner than that, so scrolling no longer flashes the
-        // card under the finger. A tap still dims it and opens at once, and
-        // the long-press menu still appears after the usual half second.
-        delayPressIn={150}
-        onPress={handlePress}
-        {...props}
-        onLongPress={(event) => {
-          if (!isPhoneKid(store.get(userAtom))) {
-            (props.onLongPress ?? showActionSheet)(event);
+      if (canOptimize && api && user?.Id) {
+        let rememberedSeasonIndex: number | undefined;
+        if (item.Type === "Series" && item.Id) {
+          const raw = store.get(seasonIndexAtom)?.[item.Id];
+          if (raw !== null && raw !== undefined && raw !== "") {
+            const parsed = Number(raw);
+            if (!Number.isNaN(parsed)) rememberedSeasonIndex = parsed;
           }
-        }}
-      >
-        {children}
-      </TouchableOpacity>
+        }
+        void prefetchItemRoute(queryClient, api, user, item, {
+          isOffline,
+          isTV: Platform.isTV,
+          rememberedSeasonIndex,
+          screenWidth: Dimensions.get("window").width,
+          storage,
+        });
+      }
+
+      router.push(
+        (card && "params" in navigation
+          ? { ...navigation, params: { ...navigation.params, card } }
+          : navigation) as any,
+      );
+
+      // Start the opened page's top artwork now instead of when the page has
+      // mounted and fetched its details. On cold uncached taps, defer by 60ms
+      // so the ~100KB backdrop JPEG doesn't compete with critical JSON on HTTP/2.
+      if (!canOptimize || !api) return;
+      const uris = titlePageArtworkUris(api, item);
+      if (uris.length === 0) return;
+      const warmArtwork = () => {
+        for (const uri of uris) {
+          void prefetchServerImage(uri, api.basePath).catch(() => undefined);
+        }
+      };
+      if (primaryCached) {
+        warmArtwork();
+      } else {
+        setTimeout(warmArtwork, COLD_ARTWORK_DEFER_MS);
+      }
+    }, [from, item, router, isOffline, store, queryClient]);
+
+    const showActionSheet = useCallback(() => {
+      if (["Movie", "Episode", "Series", "Season"].includes(item.Type ?? "")) {
+        requestActions({ item, isOffline });
+      }
+    }, [item, isOffline, requestActions]);
+
+    const handleLongPress = useCallback(
+      (event: GestureResponderEvent) => {
+        if (!isPhoneKid(store.get(userAtom))) {
+          (onLongPress ?? showActionSheet)(event);
+        }
+      },
+      [onLongPress, showActionSheet, store],
     );
 
-  return null;
-};
+    if (
+      from === "(home)" ||
+      from === "(search)" ||
+      from === "(libraries)" ||
+      from === "(favorites)" ||
+      from === "(watchlists)" ||
+      from === "(requests)"
+    )
+      return (
+        <TouchableOpacity
+          // A card dims only once a finger has rested on it for 150 ms, the
+          // wait iOS itself uses inside scrolling lists. A swipe that starts on
+          // a card moves sooner than that, so scrolling no longer flashes the
+          // card under the finger. A tap still dims it and opens at once, and
+          // the long-press menu still appears after the usual half second.
+          delayPressIn={150}
+          onPress={handlePress}
+          {...props}
+          onLongPress={handleLongPress}
+        >
+          {children}
+        </TouchableOpacity>
+      );
+
+    return null;
+  },
+);

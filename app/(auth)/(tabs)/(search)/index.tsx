@@ -1,24 +1,33 @@
+import type { Api } from "@jellyfin/sdk";
 import type {
   BaseItemDto,
   BaseItemKind,
   BaseItemPerson,
+  ImageType,
 } from "@jellyfin/sdk/lib/generated-client/models";
-import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
-import { useQuery } from "@tanstack/react-query";
+import { getItemsApi, getSearchApi } from "@jellyfin/sdk/lib/utils/api";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useLocalSearchParams, useSegments } from "expo-router";
-import { useAtom } from "jotai";
+import { useAtomValue } from "jotai";
 import orderBy from "lodash/orderBy";
 import uniqBy from "lodash/uniqBy";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, ScrollView, type TextInput, View } from "react-native";
+import {
+  Dimensions,
+  Platform,
+  ScrollView,
+  type TextInput,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import ContinueWatchingPoster from "@/components/ContinueWatchingPoster";
 import { Chip } from "@/components/common/Chip";
 import { LoadingLine } from "@/components/common/LoadingLine";
 import { PageHead } from "@/components/common/PageHead";
+import { prefetchServerImage } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
 import {
   getItemNavigation,
@@ -34,25 +43,44 @@ import { TVSearchPage } from "@/components/search/TVSearchPage";
 import { PersonAvatar } from "@/components/series/CastAndCrew";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
 import { useJellyseerr } from "@/hooks/useJellyseerr";
 import { useSearchQuery } from "@/hooks/useSearchQuery";
-import { useIndexedTitles, useTitleIndex } from "@/hooks/useTitleSearch";
+import { useSearchResultPrefetch } from "@/hooks/useSearchResultPrefetch";
+import {
+  prefetchTitleIndexIfStale,
+  useBatchedIndexedTitles,
+  useIndexedTitles,
+  useTitleIndex,
+} from "@/hooks/useTitleSearch";
 import { useTVItemActionModal } from "@/hooks/useTVItemActionModal";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { usePageAccent, useSetPageAccent } from "@/utils/atoms/pageAccent";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting } from "@/utils/atoms/settings";
 import { getIntegrationHeaders } from "@/utils/customHeaders";
 import { eventBus } from "@/utils/eventBus";
+import { BACKDROP_QUALITY, imageWidthFor } from "@/utils/imageSizes";
 import { isCancellation } from "@/utils/isCancellation";
+import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
+import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
+import { partitionSearchHints } from "@/utils/jellyfin/searchHints";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type {
   MovieResult,
   PersonResult,
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
+import {
+  markNavStart,
+  useFocusNavTimingStage,
+  useNavTimingStage,
+} from "@/utils/navTiming";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
 import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import { createStreamystatsApi } from "@/utils/streamystats";
+import { holdTappedPerson } from "@/utils/tappedCard";
 import { matchTitles, mergeSearchResults } from "@/utils/titleSearch";
 
 type SearchType = "Library" | "Discover";
@@ -66,57 +94,283 @@ const exampleSearches = [
   "The Mandalorian",
 ];
 
-export default function SearchPage() {
-  const params = useLocalSearchParams();
-  const insets = useSafeAreaInsets();
-  const router = useRouter();
-  const { showItemActions } = useTVItemActionModal();
-  const segments = useSegments();
-  const from = (segments as string[])[2] || "(search)";
+const POSTER_CARD_STYLE = { width: Sizes.posterSmall.w };
+const EPISODE_CARD_STYLE = { width: Sizes.thumbSmall.w };
+const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.stage };
+const SKELETON_WRAPPER_STYLE = { marginTop: 4 };
+const RETRY_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  paddingTop: 12,
+  gap: 8,
+};
+const EXAMPLES_STYLE = {
+  flexDirection: "row" as const,
+  flexWrap: "wrap" as const,
+  gap: 8,
+  paddingHorizontal: Sizes.gutter,
+  paddingTop: 16,
+};
 
-  const [user] = useAtom(userAtom);
-  const kid = isPhoneKid(user);
+function imageTypesForSearch(types: BaseItemKind[]): ImageType[] {
+  if (types.length === 1) {
+    if (types[0] === "Person") return ["Primary"];
+    if (types[0] === "Episode") return ["Primary", "Thumb"];
+  }
+  return ["Primary", "Backdrop"];
+}
 
-  const { t } = useTranslation();
+function personHeroUri(api: Api, item: BaseItemDto): string | null {
+  const width = imageWidthFor(Dimensions.get("window").width);
+  if (item.BackdropImageTags?.[0]) {
+    return getBackdropUrl({
+      api,
+      item,
+      quality: BACKDROP_QUALITY,
+      width,
+    });
+  }
+  if (item.ImageTags?.Primary) {
+    return getPrimaryImageUrl({
+      api,
+      item,
+      quality: BACKDROP_QUALITY,
+      width,
+    });
+  }
+  return null;
+}
 
-  const { q } = params as { q: string };
+async function runCategorySearch({
+  api,
+  userId,
+  searchEngine,
+  streamyStatsServerUrl,
+  marlinServerUrl,
+  types,
+  query,
+  signal,
+}: {
+  api: Api | null;
+  userId: string | undefined;
+  searchEngine: "Jellyfin" | "Marlin" | "Streamystats";
+  streamyStatsServerUrl: string | undefined;
+  marlinServerUrl: string | undefined;
+  types: BaseItemKind[];
+  query: string;
+  signal?: AbortSignal;
+}): Promise<BaseItemDto[]> {
+  if (!api || !query) {
+    return [];
+  }
 
-  const [searchType, setSearchType] = useState<SearchType>("Library");
-  const [search, setSearch] = useState<string>("");
-
-  const { query: debouncedSearch, submit: submitSearch } = useSearchQuery(
-    search,
-    Platform.isTV
-      ? undefined
-      : {
-          delay: searchType === "Discover" ? 400 : 350,
-          // A one-letter route search is an explicit request, like Search.
-          minimumLength:
-            q?.trim().length === 1 && search.trim() === q.trim() ? 1 : 2,
+  try {
+    if (searchEngine === "Jellyfin") {
+      const searchApi = await getItemsApi(api).getItems(
+        {
+          searchTerm: query,
+          limit: 10,
+          includeItemTypes: types,
+          recursive: true,
+          userId,
+          enableTotalRecordCount: false,
+          enableUserData:
+            types.length === 1 && types[0] === "Person" ? false : undefined,
+          imageTypeLimit: 1,
+          enableImageTypes: imageTypesForSearch(types),
         },
-  );
+        { signal },
+      );
 
-  // Library search is cyan, the Requests side mint.
-  const accent = sectionAccent(
-    searchType === "Discover" ? "requests" : "search",
-  );
-  useSetPageAccent(Platform.isTV ? undefined : accent);
+      return (searchApi.data.Items as BaseItemDto[]) || [];
+    }
 
-  const [api] = useAtom(apiAtom);
+    if (searchEngine === "Streamystats") {
+      if (!streamyStatsServerUrl || !api.accessToken) {
+        return [];
+      }
 
-  const { settings } = useSettings();
-  const { jellyseerrApi } = useJellyseerr();
+      const streamyStatsApi = createStreamystatsApi({
+        serverUrl: streamyStatsServerUrl,
+        jellyfinToken: api.accessToken,
+      });
 
-  const searchEngine = kid ? "Jellyfin" : settings?.searchEngine || "Jellyfin";
+      const typeMap: Record<BaseItemKind, string> = {
+        Movie: "movies",
+        Series: "series",
+        Episode: "episodes",
+        Person: "actors",
+        BoxSet: "movies",
+      } as Record<BaseItemKind, string>;
+
+      const categoryType = types.length === 1 ? typeMap[types[0]] : "media";
+      const response = await streamyStatsApi.searchIds(
+        query,
+        categoryType as "movies" | "series" | "episodes" | "actors" | "media",
+        10,
+        signal,
+      );
+
+      const allIds: string[] = [
+        ...(response.data.movies || []),
+        ...(response.data.series || []),
+        ...(response.data.episodes || []),
+        ...(response.data.actors || []),
+      ];
+
+      if (!allIds.length) {
+        return [];
+      }
+
+      const itemsResponse = await getItemsApi(api).getItems(
+        {
+          ids: allIds,
+          enableTotalRecordCount: false,
+          imageTypeLimit: 1,
+          enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+        },
+        { signal },
+      );
+
+      return (itemsResponse.data.Items as BaseItemDto[]) || [];
+    }
+
+    // Marlin search
+    if (!marlinServerUrl) {
+      return [];
+    }
+
+    const url = `${marlinServerUrl}/search?q=${encodeURIComponent(query)}&includeItemTypes=${types
+      .map((type) => encodeURIComponent(type))
+      .join("&includeItemTypes=")}`;
+
+    const response1 = await axios.get(url, {
+      signal,
+      headers: getIntegrationHeaders("marlin"),
+    });
+
+    const ids = response1.data.ids;
+
+    if (!ids?.length) {
+      return [];
+    }
+
+    const response2 = await getItemsApi(api).getItems(
+      {
+        ids,
+        enableTotalRecordCount: false,
+        imageTypeLimit: 1,
+        enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+      },
+      { signal },
+    );
+
+    return (response2.data.Items as BaseItemDto[]) || [];
+  } catch (error) {
+    // Cancellation is normal here (every keystroke supersedes the last) and
+    // must stay quiet. Everything else has to surface: swallowing it made a
+    // network failure indistinguishable from "no matches".
+    if (isCancellation(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+export default function SearchPage() {
+  if (Platform.isTV) {
+    return <TVSearchPageContainer />;
+  }
+  return <MobileSearchPage />;
+}
+
+function SearchTabTimingProbe() {
+  useFocusNavTimingStage("search", "tab", "content", true);
+  useFocusNavTimingStage("search", "tab", "full", true);
+  return null;
+}
+
+/**
+ * Hydrates the title index off-render and refreshes it in the background when
+ * missing or >6h stale without mounting a `useQuery` observer on empty Search.
+ */
+function TitleIndexHydrator({ enabled }: { enabled: boolean }) {
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (q && q.length > 0) {
-      setSearch(q);
-    }
-  }, [q]);
+    if (!enabled || !api || !user?.Id) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void prefetchTitleIndexIfStale(
+        queryClient,
+        api,
+        user,
+        controller.signal,
+      ).catch(() => undefined);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [enabled, api, user, queryClient]);
+
+  return null;
+}
+
+const ExampleSearchChips = memo(function ExampleSearchChips({
+  accent,
+  onSelect,
+}: {
+  accent: string;
+  onSelect: (example: string) => void;
+}) {
+  return (
+    <View style={EXAMPLES_STYLE}>
+      {exampleSearches.map((example) => (
+        <Chip
+          key={example}
+          label={example}
+          accent={accent}
+          onPress={() => onSelect(example)}
+        />
+      ))}
+    </View>
+  );
+});
+
+interface ActiveSearchResultsProps {
+  debouncedSearch: string;
+  search: string;
+  searchEngine: "Jellyfin" | "Marlin" | "Streamystats";
+  kid: boolean;
+  accent: string;
+  onStatusChange: (query: string, loading: boolean, count: number) => void;
+}
+
+function ActiveSearchResults({
+  debouncedSearch,
+  search,
+  searchEngine,
+  kid,
+  accent,
+  onStatusChange,
+}: ActiveSearchResultsProps) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const isOffline = useOfflineMode();
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const { t } = useTranslation();
+
+  const streamyStatsServerUrl = useSetting("streamyStatsServerUrl");
+  const marlinServerUrl = useSetting("marlinServerUrl");
+
+  const useJellyfinHints = searchEngine === "Jellyfin";
+  const legacySearchEnabled = !useJellyfinHints;
 
   const searchFn = useCallback(
-    async ({
+    ({
       types,
       query,
       signal,
@@ -124,119 +378,465 @@ export default function SearchPage() {
       types: BaseItemKind[];
       query: string;
       signal?: AbortSignal;
-    }): Promise<BaseItemDto[]> => {
-      if (!api || !query) {
-        return [];
-      }
+    }) =>
+      runCategorySearch({
+        api,
+        userId: user?.Id,
+        searchEngine,
+        streamyStatsServerUrl,
+        marlinServerUrl,
+        types,
+        query,
+        signal,
+      }),
+    [api, user?.Id, searchEngine, streamyStatsServerUrl, marlinServerUrl],
+  );
 
+  // Fast single-query `/Search/Hints` path for Jellyfin (media + people in ONE
+  // SQLite pass, omitting `includeItemTypes` so Jellyfin returns Movie, Series,
+  // Episode, BoxSet, and Person without running two contending scans).
+  const {
+    data: searchHints,
+    isFetching: hintsFetching,
+    isError: hintsError,
+    refetch: refetchHints,
+  } = useQuery({
+    queryKey: ["search", "hints", user?.Id, !kid, debouncedSearch],
+    queryFn: async ({ signal }) => {
+      if (!api) return partitionSearchHints([], 10, !kid);
       try {
-        if (searchEngine === "Jellyfin") {
-          const searchApi = await getItemsApi(api).getItems(
-            {
-              searchTerm: query,
-              limit: 10,
-              includeItemTypes: types,
-              recursive: true,
-              userId: user?.Id,
-            },
-            { signal },
-          );
-
-          return (searchApi.data.Items as BaseItemDto[]) || [];
-        }
-
-        if (searchEngine === "Streamystats") {
-          if (!settings?.streamyStatsServerUrl || !api.accessToken) {
-            return [];
-          }
-
-          const streamyStatsApi = createStreamystatsApi({
-            serverUrl: settings.streamyStatsServerUrl,
-            jellyfinToken: api.accessToken,
-          });
-
-          const typeMap: Record<BaseItemKind, string> = {
-            Movie: "movies",
-            Series: "series",
-            Episode: "episodes",
-            Person: "actors",
-            BoxSet: "movies",
-          } as Record<BaseItemKind, string>;
-
-          const searchType = types.length === 1 ? typeMap[types[0]] : "media";
-          const response = await streamyStatsApi.searchIds(
-            query,
-            searchType as "movies" | "series" | "episodes" | "actors" | "media",
-            10,
-            signal,
-          );
-
-          const allIds: string[] = [
-            ...(response.data.movies || []),
-            ...(response.data.series || []),
-            ...(response.data.episodes || []),
-            ...(response.data.actors || []),
-          ];
-
-          if (!allIds.length) {
-            return [];
-          }
-
-          const itemsResponse = await getItemsApi(api).getItems(
-            {
-              ids: allIds,
-              enableImageTypes: ["Primary", "Backdrop", "Thumb"],
-            },
-            { signal },
-          );
-
-          return (itemsResponse.data.Items as BaseItemDto[]) || [];
-        }
-
-        // Marlin search
-        if (!settings?.marlinServerUrl) {
-          return [];
-        }
-
-        const url = `${settings.marlinServerUrl}/search?q=${encodeURIComponent(query)}&includeItemTypes=${types
-          .map((type) => encodeURIComponent(type))
-          .join("&includeItemTypes=")}`;
-
-        const response1 = await axios.get(url, {
-          signal,
-          headers: getIntegrationHeaders("marlin"),
-        });
-
-        const ids = response1.data.ids;
-
-        if (!ids?.length) {
-          return [];
-        }
-
-        const response2 = await getItemsApi(api).getItems(
+        const response = await getSearchApi(api).getSearchHints(
           {
-            ids,
-            enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+            searchTerm: debouncedSearch,
+            userId: user?.Id,
+            limit: 50,
+            includeMedia: true,
+            includePeople: !kid,
+            includeGenres: false,
+            includeStudios: false,
+            includeArtists: false,
           },
           { signal },
         );
-
-        return (response2.data.Items as BaseItemDto[]) || [];
+        return partitionSearchHints(response.data.SearchHints ?? [], 10, !kid);
       } catch (error) {
-        // Cancellation is normal here (every keystroke supersedes the last) and
-        // must stay quiet. Everything else has to surface: swallowing it made a
-        // network failure indistinguishable from "no matches".
-        if (isCancellation(error)) {
-          return [];
-        }
+        if (isCancellation(error)) return partitionSearchHints([], 10, !kid);
         throw error;
       }
     },
-    [api, searchEngine, settings, user?.Id],
+    staleTime: Freshness.default,
+    retry: false,
+    enabled: useJellyfinHints && Boolean(api),
+  });
+
+  // Legacy per-category queries (Streamystats & Marlin search engines only).
+  const {
+    data: legacyMovies,
+    isFetching: l1,
+    isError: e1,
+    refetch: r1,
+  } = useQuery({
+    queryKey: ["search", "movies", user?.Id, searchEngine, debouncedSearch],
+    queryFn: ({ signal }) =>
+      searchFn({
+        query: debouncedSearch,
+        types: ["Movie"],
+        signal,
+      }),
+    staleTime: Freshness.default,
+    enabled: legacySearchEnabled,
+  });
+
+  const {
+    data: legacySeries,
+    isFetching: l2,
+    isError: e2,
+    refetch: r2,
+  } = useQuery({
+    queryKey: ["search", "series", user?.Id, searchEngine, debouncedSearch],
+    queryFn: ({ signal }) =>
+      searchFn({
+        query: debouncedSearch,
+        types: ["Series"],
+        signal,
+      }),
+    staleTime: Freshness.default,
+    enabled: legacySearchEnabled,
+  });
+
+  const {
+    data: legacyEpisodes,
+    isFetching: l3,
+    isError: e3,
+    refetch: r3,
+  } = useQuery({
+    queryKey: ["search", "episodes", user?.Id, searchEngine, debouncedSearch],
+    queryFn: ({ signal }) =>
+      searchFn({
+        query: debouncedSearch,
+        types: ["Episode"],
+        signal,
+      }),
+    staleTime: Freshness.default,
+    enabled: legacySearchEnabled,
+  });
+
+  const {
+    data: legacyCollections,
+    isFetching: l7,
+    isError: e7,
+    refetch: r7,
+  } = useQuery({
+    queryKey: [
+      "search",
+      "collections",
+      user?.Id,
+      searchEngine,
+      debouncedSearch,
+    ],
+    queryFn: ({ signal }) =>
+      searchFn({
+        query: debouncedSearch,
+        types: ["BoxSet"],
+        signal,
+      }),
+    staleTime: Freshness.default,
+    enabled: legacySearchEnabled,
+  });
+
+  const {
+    data: legacyActors,
+    isFetching: l8,
+    isError: e8,
+    refetch: r8,
+  } = useQuery({
+    queryKey: ["search", "actors", user?.Id, searchEngine, debouncedSearch],
+    queryFn: ({ signal }) =>
+      searchFn({
+        query: debouncedSearch,
+        types: ["Person"],
+        signal,
+      }),
+    staleTime: Freshness.default,
+    enabled: legacySearchEnabled && !kid,
+  });
+
+  // Fuzzy title search, as on WeaselPlex TV (owner, 2026-10-16): the
+  // member's own index of titles finds M*A*S*H for "MASH" and MobLand for
+  // "mob land", which the server's search misses. One batched request fetches
+  // Movie, Series, and BoxSet index matches together with full BaseItemDtos.
+  const titleIndex = useTitleIndex(useJellyfinHints);
+  const titleMatches = useMemo(
+    () =>
+      titleIndex && useJellyfinHints
+        ? matchTitles(titleIndex.titles, debouncedSearch)
+        : undefined,
+    [titleIndex, useJellyfinHints, debouncedSearch],
+  );
+  const { data: batchedIndexed, isFetching: indexedFetching } =
+    useBatchedIndexedTitles(titleMatches, useJellyfinHints);
+
+  const serverMovies = useJellyfinHints ? searchHints?.Movie : legacyMovies;
+  const serverSeries = useJellyfinHints ? searchHints?.Series : legacySeries;
+  const serverCollections = useJellyfinHints
+    ? searchHints?.BoxSet
+    : legacyCollections;
+  const episodes = useJellyfinHints ? searchHints?.Episode : legacyEpisodes;
+  const actors = useJellyfinHints ? searchHints?.Person : legacyActors;
+
+  const movies = useMemo(
+    () => mergeSearchResults(batchedIndexed?.Movie, serverMovies),
+    [batchedIndexed?.Movie, serverMovies],
+  );
+  const series = useMemo(
+    () => mergeSearchResults(batchedIndexed?.Series, serverSeries),
+    [batchedIndexed?.Series, serverSeries],
+  );
+  const collections = useMemo(
+    () => mergeSearchResults(batchedIndexed?.BoxSet, serverCollections),
+    [batchedIndexed?.BoxSet, serverCollections],
   );
 
-  // The phone search strip (`SearchField`) under the page head. TV renders
-  // its own input inside `TVSearchPage`.
+  const noResults = useMemo(() => {
+    return !(
+      movies?.length ||
+      episodes?.length ||
+      series?.length ||
+      collections?.length ||
+      actors?.length
+    );
+  }, [episodes, movies, series, collections, actors]);
+
+  const loading = useJellyfinHints
+    ? hintsFetching || indexedFetching
+    : l1 || l2 || l3 || l7 || l8;
+
+  /**
+   * Retry handlers for whichever categories failed. Categories resolve
+   * independently, so one dead endpoint should cost the user that section and
+   * nothing else.
+   */
+  const failedRetries = useMemo(() => {
+    const entries = useJellyfinHints
+      ? ([[hintsError, refetchHints]] as const)
+      : ([
+          [e1, r1],
+          [e2, r2],
+          [e3, r3],
+          [e7, r7],
+          [e8, r8],
+        ] as const);
+    return entries.filter(([isError]) => isError).map(([, retry]) => retry);
+  }, [
+    useJellyfinHints,
+    hintsError,
+    refetchHints,
+    e1,
+    r1,
+    e2,
+    r2,
+    e3,
+    r3,
+    e7,
+    r7,
+    e8,
+    r8,
+  ]);
+
+  const showInitialSkeleton = loading && noResults;
+
+  const handleActorPressIn = useCallback(
+    (item: BaseItemDto) => {
+      if (
+        isOffline ||
+        kid ||
+        user?.Policy?.MaxParentalRating != null ||
+        !onlineManager.isOnline()
+      ) {
+        return;
+      }
+      void prefetchItemRoute(queryClient, api, user, item, {
+        isOffline: false,
+        isTV: false,
+      });
+    },
+    [api, isOffline, kid, queryClient, user],
+  );
+
+  const handleActorPress = useCallback(
+    (item: BaseItemDto) => {
+      const personId = item.Id;
+      if (!personId) return;
+      markNavStart("person", personId);
+      const card = isOffline ? undefined : holdTappedPerson(item);
+      if (!isOffline) {
+        void prefetchItemRoute(queryClient, api, user, item, {
+          isOffline,
+          isTV: false,
+        });
+      }
+      router.push({
+        pathname: "/persons/[personId]",
+        params: card ? { personId, card } : { personId },
+      } as any);
+      if (!isOffline && api) {
+        const heroUri = personHeroUri(api, item);
+        if (heroUri) {
+          void prefetchServerImage(heroUri, api.basePath).catch(
+            () => undefined,
+          );
+        }
+      }
+    },
+    [api, isOffline, queryClient, router, user],
+  );
+
+  const renderMovieResult = useCallback(
+    (item: BaseItemDto) => (
+      <TouchableItemRouter item={item} style={POSTER_CARD_STYLE}>
+        <MoviePoster item={item} size='small' />
+        <ItemCardText item={item} />
+      </TouchableItemRouter>
+    ),
+    [],
+  );
+
+  const renderSeriesResult = useCallback(
+    (item: BaseItemDto) => (
+      <TouchableItemRouter item={item} style={POSTER_CARD_STYLE}>
+        <SeriesPoster item={item} size='small' />
+        <ItemCardText item={item} />
+      </TouchableItemRouter>
+    ),
+    [],
+  );
+
+  const renderEpisodeResult = useCallback(
+    (item: BaseItemDto) => (
+      <TouchableItemRouter item={item} style={EPISODE_CARD_STYLE}>
+        <ContinueWatchingPoster item={item} size='small' />
+        <ItemCardText item={item} />
+      </TouchableItemRouter>
+    ),
+    [],
+  );
+
+  const renderCollectionResult = useCallback(
+    (item: BaseItemDto) => (
+      <TouchableItemRouter item={item} style={POSTER_CARD_STYLE}>
+        <MoviePoster item={item} size='small' badge={null} />
+        <ItemCardText item={item} />
+      </TouchableItemRouter>
+    ),
+    [],
+  );
+
+  const renderActorResult = useCallback(
+    (item: BaseItemDto) => (
+      <PersonAvatar
+        person={item as BaseItemPerson}
+        onPressIn={() => handleActorPressIn(item)}
+        onPress={() => handleActorPress(item)}
+      />
+    ),
+    [handleActorPress, handleActorPressIn],
+  );
+
+  const resultCount =
+    (movies?.length ?? 0) +
+    (series?.length ?? 0) +
+    (episodes?.length ?? 0) +
+    (collections?.length ?? 0) +
+    (actors?.length ?? 0);
+
+  const searchQueryMatches =
+    debouncedSearch.length > 0 && debouncedSearch === search.trim();
+  useNavTimingStage(
+    "search-query",
+    debouncedSearch || undefined,
+    "content",
+    searchQueryMatches && resultCount > 0,
+  );
+  useNavTimingStage(
+    "search-query",
+    debouncedSearch || undefined,
+    "full",
+    searchQueryMatches && !loading,
+  );
+
+  useSearchResultPrefetch({
+    searchQueryMatches,
+    loading,
+    movies,
+    series,
+    episodes,
+    actors,
+  });
+
+  useEffect(() => {
+    onStatusChange(debouncedSearch, loading, resultCount);
+  }, [debouncedSearch, loading, resultCount, onStatusChange]);
+
+  return (
+    <>
+      <View style={SKELETON_WRAPPER_STYLE}>
+        <LoadingSkeleton isLoading={showInitialSkeleton} />
+      </View>
+
+      <View>
+        <SearchItemWrapper
+          header={t("search.movies")}
+          accent={NeonBoard.movie}
+          items={movies}
+          renderItem={renderMovieResult}
+        />
+        <SearchItemWrapper
+          items={series}
+          header={t("search.series")}
+          accent={NeonBoard.show}
+          renderItem={renderSeriesResult}
+        />
+        <SearchItemWrapper
+          items={episodes}
+          header={t("search.episodes")}
+          accent={NeonBoard.show}
+          renderItem={renderEpisodeResult}
+        />
+        <SearchItemWrapper
+          items={collections}
+          header={t("search.collections")}
+          accent={accent}
+          renderItem={renderCollectionResult}
+        />
+        <SearchItemWrapper
+          items={actors}
+          header={t("search.actors")}
+          accent={accent}
+          renderItem={renderActorResult}
+        />
+      </View>
+
+      {failedRetries.length > 0 && (
+        <View style={RETRY_STYLE}>
+          <Text variant='meta' muted>
+            {t("search.some_categories_failed")}
+          </Text>
+          <Button
+            variant='border'
+            onPress={() => {
+              for (const retry of failedRetries) retry();
+            }}
+          >
+            {t("home.retry")}
+          </Button>
+        </View>
+      )}
+
+      {!loading && noResults && failedRetries.length === 0 ? (
+        <SearchEmpty query={debouncedSearch} />
+      ) : null}
+    </>
+  );
+}
+
+function MobileSearchPage() {
+  const params = useLocalSearchParams();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+
+  const user = useAtomValue(userAtom);
+  const kid = isPhoneKid(user);
+
+  const { t } = useTranslation();
+
+  const { q } = params as { q?: string };
+
+  const [search, setSearch] = useState<string>("");
+
+  const {
+    query: debouncedSearch,
+    submit: submitSearch,
+    submitImmediate,
+  } = useSearchQuery(search, {
+    delay: 250,
+    // A one-letter route search is an explicit request, like Search.
+    minimumLength: q?.trim().length === 1 && search.trim() === q.trim() ? 1 : 2,
+  });
+
+  const accent = sectionAccent("search");
+  useSetPageAccent(accent);
+
+  const configuredSearchEngine = useSetting("searchEngine");
+  const searchEngine = kid ? "Jellyfin" : configuredSearchEngine || "Jellyfin";
+
+  useEffect(() => {
+    if (q && q.length > 0) {
+      setSearch(q);
+      submitImmediate(q);
+    }
+  }, [q, submitImmediate]);
+
+  // The phone search strip (`SearchField`) under the page head.
   const searchFieldRef = useRef<TextInput>(null);
 
   const onChangeSearch = useCallback(
@@ -247,13 +847,26 @@ export default function SearchPage() {
     [q, router],
   );
 
+  const onSubmitEditing = useCallback(() => {
+    const trimmed = search.trim();
+    if (trimmed) markNavStart("search-query", trimmed);
+    submitSearch();
+  }, [search, submitSearch]);
+
+  const handleSelectExample = useCallback(
+    (example: string) => {
+      markNavStart("search-query", example);
+      setSearch(example);
+      submitImmediate(example);
+    },
+    [submitImmediate],
+  );
+
   useEffect(() => {
     const unsubscribe = eventBus.on("searchTabPressed", () => {
-      // Screen not active
       if (!searchFieldRef.current) {
         return;
       }
-      // Screen is active, focus the search field
       searchFieldRef.current?.focus();
     });
 
@@ -262,91 +875,170 @@ export default function SearchPage() {
     };
   }, []);
 
-  const {
-    data: serverMovies,
-    isFetching: l1,
-    isError: e1,
-    refetch: r1,
-  } = useQuery({
+  const [searchStatus, setSearchStatus] = useState<{
+    query: string;
+    loading: boolean;
+    count: number;
+  }>({ query: "", loading: false, count: 0 });
+
+  const handleStatusChange = useCallback(
+    (query: string, loading: boolean, count: number) => {
+      setSearchStatus((prev) =>
+        prev.query === query && prev.loading === loading && prev.count === count
+          ? prev
+          : { query, loading, count },
+      );
+    },
+    [],
+  );
+
+  const isSearching = debouncedSearch.length > 0;
+  const activeStatus =
+    isSearching && searchStatus.query === debouncedSearch ? searchStatus : null;
+  const showLoadingLine = isSearching && (activeStatus?.loading ?? false);
+  const showCount =
+    isSearching && activeStatus !== null && !activeStatus.loading;
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+      paddingBottom: 60,
+    }),
+    [insets.left, insets.right],
+  );
+
+  return (
+    <View style={STAGE_STYLE}>
+      <SearchTabTimingProbe />
+      <TitleIndexHydrator enabled={searchEngine === "Jellyfin" && !kid} />
+      {showLoadingLine && <LoadingLine accent={accent} active />}
+      <ScrollView
+        keyboardDismissMode='on-drag'
+        keyboardShouldPersistTaps='handled'
+        contentInsetAdjustmentBehavior='automatic'
+        stickyHeaderIndices={[1]}
+        contentContainerStyle={contentContainerStyle}
+      >
+        <PageHead
+          eyebrow={t("search.library_eyebrow")}
+          title={t("tabs.search")}
+          accent={accent}
+          trailing={
+            showCount
+              ? t("search.n_results", { count: activeStatus.count })
+              : undefined
+          }
+        />
+        <SearchField
+          ref={searchFieldRef}
+          value={search}
+          onChangeText={onChangeSearch}
+          onSubmitEditing={onSubmitEditing}
+          placeholder={t("search.search")}
+          accent={accent}
+        />
+
+        {isSearching ? (
+          <ActiveSearchResults
+            debouncedSearch={debouncedSearch}
+            search={search}
+            searchEngine={searchEngine}
+            kid={kid}
+            accent={accent}
+            onStatusChange={handleStatusChange}
+          />
+        ) : !kid ? (
+          <ExampleSearchChips accent={accent} onSelect={handleSelectExample} />
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+}
+
+function TVSearchPageContainer() {
+  const params = useLocalSearchParams();
+  const router = useRouter();
+  const { showItemActions } = useTVItemActionModal();
+  const segments = useSegments();
+  const from = (segments as string[])[2] || "(search)";
+
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const { jellyseerrApi } = useJellyseerr();
+
+  const { q } = params as { q?: string };
+
+  const [searchType, setSearchType] = useState<SearchType>("Library");
+  const [search, setSearch] = useState<string>("");
+
+  const { query: debouncedSearch } = useSearchQuery(search, undefined);
+
+  const configuredSearchEngine = useSetting("searchEngine");
+  const streamyStatsServerUrl = useSetting("streamyStatsServerUrl");
+  const marlinServerUrl = useSetting("marlinServerUrl");
+
+  const searchEngine = configuredSearchEngine || "Jellyfin";
+
+  useEffect(() => {
+    if (q && q.length > 0) {
+      setSearch(q);
+    }
+  }, [q]);
+
+  const searchFn = useCallback(
+    ({
+      types,
+      query,
+      signal,
+    }: {
+      types: BaseItemKind[];
+      query: string;
+      signal?: AbortSignal;
+    }) =>
+      runCategorySearch({
+        api,
+        userId: user?.Id,
+        searchEngine,
+        streamyStatsServerUrl,
+        marlinServerUrl,
+        types,
+        query,
+        signal,
+      }),
+    [api, user?.Id, searchEngine, streamyStatsServerUrl, marlinServerUrl],
+  );
+
+  const librarySearchEnabled = searchType === "Library" && !!debouncedSearch;
+
+  const { data: serverMovies, isFetching: l1 } = useQuery({
     queryKey: ["search", "movies", debouncedSearch],
     queryFn: ({ signal }) =>
-      searchFn({
-        query: debouncedSearch,
-        types: ["Movie"],
-        signal,
-      }),
-    enabled: searchType === "Library" && debouncedSearch.length > 0,
+      searchFn({ query: debouncedSearch, types: ["Movie"], signal }),
+    enabled: librarySearchEnabled,
   });
 
-  const {
-    data: serverSeries,
-    isFetching: l2,
-    isError: e2,
-    refetch: r2,
-  } = useQuery({
+  const { data: serverSeries, isFetching: l2 } = useQuery({
     queryKey: ["search", "series", debouncedSearch],
     queryFn: ({ signal }) =>
-      searchFn({
-        query: debouncedSearch,
-        types: ["Series"],
-        signal,
-      }),
-    enabled: searchType === "Library" && debouncedSearch.length > 0,
+      searchFn({ query: debouncedSearch, types: ["Series"], signal }),
+    enabled: librarySearchEnabled,
   });
 
-  const [secondaryQuery, setSecondaryQuery] = useState("");
-  useEffect(() => {
-    if (searchType !== "Library" || !debouncedSearch) return;
-    // A slow or failed primary endpoint cannot starve the remaining categories.
-    const timeout = setTimeout(() => setSecondaryQuery(debouncedSearch), 650);
-    return () => clearTimeout(timeout);
-  }, [debouncedSearch, searchType]);
-  const librarySearchEnabled = searchType === "Library" && !!debouncedSearch;
-  const secondaryEnabled =
-    librarySearchEnabled &&
-    (Platform.isTV ||
-      ((serverMovies !== undefined || e1) &&
-        (serverSeries !== undefined || e2)) ||
-      secondaryQuery === debouncedSearch);
-
-  const {
-    data: episodes,
-    isFetching: l3,
-    isError: e3,
-    refetch: r3,
-  } = useQuery({
+  const { data: episodes, isFetching: l3 } = useQuery({
     queryKey: ["search", "episodes", debouncedSearch],
     queryFn: ({ signal }) =>
-      searchFn({
-        query: debouncedSearch,
-        types: ["Episode"],
-        signal,
-      }),
-    enabled: secondaryEnabled,
+      searchFn({ query: debouncedSearch, types: ["Episode"], signal }),
+    enabled: librarySearchEnabled,
   });
 
-  const {
-    data: serverCollections,
-    isFetching: l7,
-    isError: e7,
-    refetch: r7,
-  } = useQuery({
+  const { data: serverCollections, isFetching: l7 } = useQuery({
     queryKey: ["search", "collections", debouncedSearch],
     queryFn: ({ signal }) =>
-      searchFn({
-        query: debouncedSearch,
-        types: ["BoxSet"],
-        signal,
-      }),
-    enabled: secondaryEnabled,
+      searchFn({ query: debouncedSearch, types: ["BoxSet"], signal }),
+    enabled: librarySearchEnabled,
   });
 
-  // Fuzzy title search, as on WeaselPlex TV (owner, 2026-10-16): the
-  // member's own index of titles finds M*A*S*H for "MASH" and MobLand for
-  // "mob land", which the server's search misses. In the movie, show and
-  // collection sections its matches come first, then the server's results,
-  // then its typo matches. Typed and dictated searches both arrive here as
-  // the debounced query.
   const titleIndex = useTitleIndex(searchEngine === "Jellyfin");
   const titleMatches = useMemo(
     () =>
@@ -368,7 +1060,7 @@ export default function SearchPage() {
   const { data: indexedCollections, isFetching: i7 } = useIndexedTitles(
     "collections",
     titleMatches?.BoxSet,
-    secondaryEnabled,
+    librarySearchEnabled,
   );
   const movies = useMemo(
     () => mergeSearchResults(indexedMovies, serverMovies),
@@ -383,20 +1075,11 @@ export default function SearchPage() {
     [indexedCollections, serverCollections],
   );
 
-  const {
-    data: actors,
-    isFetching: l8,
-    isError: e8,
-    refetch: r8,
-  } = useQuery({
+  const { data: actors, isFetching: l8 } = useQuery({
     queryKey: ["search", "actors", debouncedSearch],
     queryFn: ({ signal }) =>
-      searchFn({
-        query: debouncedSearch,
-        types: ["Person"],
-        signal,
-      }),
-    enabled: secondaryEnabled && !kid,
+      searchFn({ query: debouncedSearch, types: ["Person"], signal }),
+    enabled: librarySearchEnabled,
   });
 
   const noResults = useMemo(() => {
@@ -409,103 +1092,14 @@ export default function SearchPage() {
     );
   }, [episodes, movies, series, collections, actors]);
 
-  const loading = useMemo(() => {
-    return (
-      (librarySearchEnabled && !secondaryEnabled) ||
-      l1 ||
-      l2 ||
-      l3 ||
-      l7 ||
-      l8 ||
-      i1 ||
-      i2 ||
-      i7
-    );
-  }, [librarySearchEnabled, secondaryEnabled, l1, l2, l3, l7, l8, i1, i2, i7]);
+  const loading = l1 || l2 || l3 || l7 || l8 || i1 || i2 || i7;
 
-  /**
-   * Retry handlers for whichever categories failed. Categories resolve
-   * independently, so one dead endpoint should cost the user that section and
-   * nothing else.
-   */
-  const failedRetries = useMemo(() => {
-    return (
-      [
-        [e1, r1],
-        [e2, r2],
-        [e3, r3],
-        [e7, r7],
-        [e8, r8],
-      ] as const
-    )
-      .filter(([isError]) => isError)
-      .map(([, retry]) => retry);
-  }, [e1, r1, e2, r2, e3, r3, e7, r7, e8, r8]);
-
-  /**
-   * The old skeleton hid the whole result area until the slowest of nine
-   * categories finished. Now it only covers the window where there is genuinely
-   * nothing to show yet.
-   */
-  const showInitialSkeleton = loading && noResults;
-
-  // TV item press handler
   const handleItemPress = useCallback(
     (item: BaseItemDto) => {
       const navigation = getItemNavigation(item, from);
       router.push(navigation as any);
     },
     [from, router],
-  );
-
-  const renderMovieResult = useCallback(
-    (item: BaseItemDto) => (
-      <TouchableItemRouter item={item} style={{ width: Sizes.posterSmall.w }}>
-        <MoviePoster item={item} size='small' />
-        <ItemCardText item={item} />
-      </TouchableItemRouter>
-    ),
-    [],
-  );
-
-  const renderSeriesResult = useCallback(
-    (item: BaseItemDto) => (
-      <TouchableItemRouter item={item} style={{ width: Sizes.posterSmall.w }}>
-        <SeriesPoster item={item} size='small' />
-        <ItemCardText item={item} />
-      </TouchableItemRouter>
-    ),
-    [],
-  );
-
-  const renderEpisodeResult = useCallback(
-    (item: BaseItemDto) => (
-      <TouchableItemRouter item={item} style={{ width: Sizes.thumbSmall.w }}>
-        <ContinueWatchingPoster item={item} size='small' />
-        <ItemCardText item={item} />
-      </TouchableItemRouter>
-    ),
-    [],
-  );
-
-  const renderCollectionResult = useCallback(
-    (item: BaseItemDto) => (
-      <TouchableItemRouter item={item} style={{ width: Sizes.posterSmall.w }}>
-        <MoviePoster item={item} size='small' badge={null} />
-        <ItemCardText item={item} />
-      </TouchableItemRouter>
-    ),
-    [],
-  );
-
-  const renderActorResult = useCallback(
-    (item: BaseItemDto) => (
-      <PersonAvatar
-        person={item as BaseItemPerson}
-        onPress={() => handleItemPress(item)}
-      />
-    ),
-    [handleItemPress],
   );
 
   // Jellyseerr search for TV
@@ -529,13 +1123,11 @@ export default function SearchPage() {
         );
       },
       enabled:
-        Platform.isTV &&
         !!jellyseerrApi &&
         searchType === "Discover" &&
         debouncedSearch.length > 0,
     });
 
-  // Process Jellyseerr results for TV
   const jellyseerrMovieResults = useMemo(
     () =>
       orderBy(
@@ -580,18 +1172,15 @@ export default function SearchPage() {
     );
   }, [jellyseerrMovieResults, jellyseerrTvResults, jellyseerrPersonResults]);
 
-  // Fetch discover settings for TV (when no search query in Discover mode)
   const { data: discoverSliders } = useQuery({
     queryKey: ["search", "jellyseerr", "discoverSettings", "tv"],
     queryFn: async () => jellyseerrApi?.discoverSettings(),
     enabled:
-      Platform.isTV &&
       !!jellyseerrApi &&
       searchType === "Discover" &&
       debouncedSearch.length === 0,
   });
 
-  // TV Jellyseerr press handlers
   const handleJellyseerrMoviePress = useCallback(
     (item: MovieResult) => {
       router.push({
@@ -637,177 +1226,33 @@ export default function SearchPage() {
     [router],
   );
 
-  // Render TV search page
-  if (Platform.isTV) {
-    return (
-      <TVSearchPage
-        search={search}
-        setSearch={setSearch}
-        debouncedSearch={debouncedSearch}
-        movies={movies}
-        series={series}
-        episodes={episodes}
-        collections={collections}
-        actors={actors}
-        loading={loading}
-        noResults={noResults}
-        onItemPress={handleItemPress}
-        onItemLongPress={showItemActions}
-        searchType={searchType}
-        setSearchType={setSearchType}
-        showDiscover={!!jellyseerrApi}
-        jellyseerrMovies={jellyseerrMovieResults}
-        jellyseerrTv={jellyseerrTvResults}
-        jellyseerrPersons={jellyseerrPersonResults}
-        jellyseerrLoading={jellyseerrTVLoading}
-        jellyseerrNoResults={jellyseerrTVNoResults}
-        onJellyseerrMoviePress={handleJellyseerrMoviePress}
-        onJellyseerrTvPress={handleJellyseerrTvPress}
-        onJellyseerrPersonPress={handleJellyseerrPersonPress}
-        discoverSliders={discoverSliders}
-      />
-    );
-  }
-
-  const resultCount =
-    (movies?.length ?? 0) +
-    (series?.length ?? 0) +
-    (episodes?.length ?? 0) +
-    (collections?.length ?? 0) +
-    (actors?.length ?? 0);
-
-  const showCount =
-    searchType === "Library" && debouncedSearch.length > 0 && !loading;
-
-  const eyebrow =
-    searchType === "Discover"
-      ? t("search.discover_eyebrow")
-      : t("search.library_eyebrow");
-
   return (
-    <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
-      <LoadingLine
-        accent={accent}
-        active={searchType === "Library" && loading}
-      />
-      <ScrollView
-        keyboardDismissMode='on-drag'
-        keyboardShouldPersistTaps='handled'
-        contentInsetAdjustmentBehavior='automatic'
-        stickyHeaderIndices={[1]}
-        contentContainerStyle={{
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-          paddingBottom: 60,
-        }}
-      >
-        <PageHead
-          eyebrow={eyebrow}
-          title={t("tabs.search")}
-          accent={accent}
-          trailing={
-            showCount
-              ? t("search.n_results", { count: resultCount })
-              : undefined
-          }
-        />
-        <SearchField
-          ref={searchFieldRef}
-          value={search}
-          onChangeText={onChangeSearch}
-          onSubmitEditing={submitSearch}
-          placeholder={t("search.search")}
-          accent={accent}
-        />
-
-        {searchType === "Library" && (
-          <View style={{ marginTop: 4 }}>
-            <LoadingSkeleton isLoading={showInitialSkeleton} />
-          </View>
-        )}
-
-        {searchType === "Library" && (
-          <View>
-            <SearchItemWrapper
-              header={t("search.movies")}
-              accent={NeonBoard.movie}
-              items={movies}
-              renderItem={renderMovieResult}
-            />
-            <SearchItemWrapper
-              items={series}
-              header={t("search.series")}
-              accent={NeonBoard.show}
-              renderItem={renderSeriesResult}
-            />
-            <SearchItemWrapper
-              items={episodes}
-              header={t("search.episodes")}
-              accent={NeonBoard.show}
-              renderItem={renderEpisodeResult}
-            />
-            <SearchItemWrapper
-              items={collections}
-              header={t("search.collections")}
-              accent={accent}
-              renderItem={renderCollectionResult}
-            />
-            <SearchItemWrapper
-              items={actors}
-              header={t("search.actors")}
-              accent={accent}
-              renderItem={renderActorResult}
-            />
-          </View>
-        )}
-
-        {searchType === "Library" &&
-          debouncedSearch.length > 0 &&
-          failedRetries.length > 0 && (
-            <View
-              style={{
-                paddingHorizontal: Sizes.gutter,
-                paddingTop: 12,
-                gap: 8,
-              }}
-            >
-              <Text variant='meta' muted>
-                {t("search.some_categories_failed")}
-              </Text>
-              <Button
-                variant='border'
-                onPress={() => {
-                  for (const retry of failedRetries) retry();
-                }}
-              >
-                {t("home.retry")}
-              </Button>
-            </View>
-          )}
-
-        {searchType === "Library" &&
-          (!loading &&
-          noResults &&
-          failedRetries.length === 0 &&
-          debouncedSearch.length > 0 ? (
-            <SearchEmpty query={debouncedSearch} />
-          ) : debouncedSearch.length === 0 && !kid ? (
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 8,
-                paddingHorizontal: Sizes.gutter,
-                paddingTop: 16,
-              }}
-            >
-              {exampleSearches.map((e) => (
-                <Chip key={e} label={e} onPress={() => setSearch(e)} />
-              ))}
-            </View>
-          ) : null)}
-      </ScrollView>
-    </View>
+    <TVSearchPage
+      search={search}
+      setSearch={setSearch}
+      debouncedSearch={debouncedSearch}
+      movies={movies}
+      series={series}
+      episodes={episodes}
+      collections={collections}
+      actors={actors}
+      loading={loading}
+      noResults={noResults}
+      onItemPress={handleItemPress}
+      onItemLongPress={showItemActions}
+      searchType={searchType}
+      setSearchType={setSearchType}
+      showDiscover={!!jellyseerrApi}
+      jellyseerrMovies={jellyseerrMovieResults}
+      jellyseerrTv={jellyseerrTvResults}
+      jellyseerrPersons={jellyseerrPersonResults}
+      jellyseerrLoading={jellyseerrTVLoading}
+      jellyseerrNoResults={jellyseerrTVNoResults}
+      onJellyseerrMoviePress={handleJellyseerrMoviePress}
+      onJellyseerrTvPress={handleJellyseerrTvPress}
+      onJellyseerrPersonPress={handleJellyseerrPersonPress}
+      discoverSliders={discoverSliders}
+    />
   );
 }
 

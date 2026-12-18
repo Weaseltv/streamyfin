@@ -1,9 +1,10 @@
 import { Feather } from "@expo/vector-icons";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
-import { useAtomValue } from "jotai";
-import type { ReactNode } from "react";
+import { useAtomValue, useStore } from "jotai";
+import { memo, type ReactNode, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChristmasLights, useChristmas } from "@/components/common/Christmas";
@@ -12,18 +13,72 @@ import { NeonBoard } from "@/constants/Colors";
 import { glowOverline, Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
 import { useHaptic } from "@/hooks/useHaptic";
+import { sessionsQueryOptions } from "@/hooks/useSessions";
 import {
+  apiAtom,
   getServerUrlFromStorage,
   useJellyfin,
   userAtom,
 } from "@/providers/JellyfinProvider";
 import { usePageAccent } from "@/utils/atoms/pageAccent";
+import { markNavStart } from "@/utils/navTiming";
 import {
   isPhoneKid,
   phoneProfilesEnabled,
 } from "@/utils/profiles/phoneProfiles";
 import { HeaderIcon, type HeaderIconName } from "./HeaderIcon";
 import { Text } from "./Text";
+
+const CHRISTMAS_MASCOT = require("@/assets/images/weaselplex-christmas-header-128.png");
+const WHITE_MASCOT = require("@/assets/images/weaselplex-mascot-white.png");
+
+const styles = StyleSheet.create({
+  headerRoot: {
+    backgroundColor: NeonBoard.stage,
+    borderBottomWidth: 1,
+    borderBottomColor: NeonBoard.line,
+  },
+  brandRow: {
+    height: Sizes.brandRow,
+    paddingRight: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  brandRowRoot: {
+    paddingLeft: Sizes.gutter,
+  },
+  brandRowWithBack: {
+    paddingLeft: 4,
+  },
+  leftCluster: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  rightCluster: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  dimmed: {
+    opacity: 0.4,
+  },
+  lockup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  iconButton: {
+    width: Sizes.iconButton,
+    height: Sizes.iconButton,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  loadingBar: {
+    height: 2,
+    marginBottom: -2,
+  },
+});
 
 interface Props {
   /** Show a back chevron before the brand (sub-pages that keep the brand row). */
@@ -46,68 +101,68 @@ interface Props {
 }
 
 /** The mascot beside the text wordmark: `WEASEL` in `text`, `PLEX` in volt. */
-export const BrandLockup: React.FC<{ size?: number; dim?: boolean }> = ({
-  size = 36,
-  dim,
-}) => {
-  const christmas = useChristmas();
-  return (
-    <View
-      className='flex flex-row items-center'
-      style={{ gap: 8, opacity: dim ? 0.4 : 1 }}
-    >
-      <Image
-        source={
-          christmas
-            ? require("@/assets/images/weaselplex-christmas-ios-1024.png")
-            : require("@/assets/images/weaselplex-mascot-white.png")
-        }
-        style={{
-          width: size,
-          height: size,
-          borderRadius: christmas ? size * 0.22 : 0,
-        }}
-        contentFit='contain'
-      />
-      <Text
-        variant='section'
-        allowFontScaling={false}
-        // Audiowide is wide: at this size the wordmark and three header icons
-        // fit a 360-wide phone.
-        style={{
-          fontSize: size * 0.4,
-          lineHeight: size * 0.5,
-          letterSpacing: 0.5,
-        }}
-      >
-        WEASEL
+export const BrandLockup: React.FC<{ size?: number; dim?: boolean }> = memo(
+  function BrandLockup({ size = 36, dim }) {
+    const christmas = useChristmas();
+    return (
+      <View style={[styles.lockup, dim ? styles.dimmed : null]}>
+        <Image
+          source={christmas ? CHRISTMAS_MASCOT : WHITE_MASCOT}
+          style={{
+            width: size,
+            height: size,
+            borderRadius: christmas ? size * 0.22 : 0,
+          }}
+          contentFit='contain'
+        />
         <Text
           variant='section'
           allowFontScaling={false}
-          accent={NeonBoard.volt}
+          // Audiowide is wide: at this size the wordmark and three header icons
+          // fit a 360-wide phone.
           style={{
             fontSize: size * 0.4,
             lineHeight: size * 0.5,
             letterSpacing: 0.5,
           }}
         >
-          PLEX
+          WEASEL
+          <Text
+            variant='section'
+            allowFontScaling={false}
+            accent={NeonBoard.volt}
+            style={{
+              fontSize: size * 0.4,
+              lineHeight: size * 0.5,
+              letterSpacing: 0.5,
+            }}
+          >
+            PLEX
+          </Text>
         </Text>
-      </Text>
-    </View>
-  );
-};
+      </View>
+    );
+  },
+);
 
 /** A 44 square icon button with a white glyph, for the brand row. */
 export const HeaderIconButton: React.FC<{
   name: HeaderIconName;
   onPress: () => void;
+  onPressIn?: () => void;
   tintColor?: string;
   accessibilityLabel?: string;
-}> = ({ name, onPress, tintColor = NeonBoard.text, accessibilityLabel }) => {
+}> = ({
+  name,
+  onPress,
+  onPressIn,
+  tintColor = NeonBoard.text,
+  accessibilityLabel,
+}) => {
   const haptic = useHaptic("light");
   return (
     <Pressable
+      onPressIn={onPressIn}
       onPress={() => {
         haptic();
         onPress();
@@ -115,12 +170,7 @@ export const HeaderIconButton: React.FC<{
       accessibilityRole='button'
       accessibilityLabel={accessibilityLabel}
       hitSlop={4}
-      style={{
-        width: Sizes.iconButton,
-        height: Sizes.iconButton,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
+      style={styles.iconButton}
     >
       <HeaderIcon name={name} tintColor={tintColor} size={Sizes.headerGlyph} />
     </Pressable>
@@ -128,26 +178,85 @@ export const HeaderIconButton: React.FC<{
 };
 
 /**
- * The brand row that heads every tab root: 56 high under the status inset,
- * 1pt `line` bottom rule, mascot + wordmark on the left, Sessions /
- * Downloads / Settings as 44 square icon buttons on the right.
- */
-/**
  * Sessions action: the remote control for your other devices, with the cast
  * glyph. White like the other header icons (owner, 2026-10-16).
  */
 const SessionsHeaderButton: React.FC = () => {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const store = useStore();
+
+  const handlePressIn = useCallback(() => {
+    if (!onlineManager.isOnline()) return;
+    const api = store.get(apiAtom);
+    const user = store.get(userAtom);
+    if (!api || !user?.Id) return;
+    void queryClient.prefetchQuery(sessionsQueryOptions(api, user));
+  }, [queryClient, store]);
+
   return (
     <HeaderIconButton
       name='sessions'
       accessibilityLabel='Sessions'
-      onPress={() => router.push("/(auth)/(tabs)/(home)/sessions")}
+      onPressIn={handlePressIn}
+      onPress={() => {
+        markNavStart("sessions", "page");
+        router.push("/(auth)/(tabs)/(home)/sessions");
+      }}
     />
   );
 };
 
-export const NeonHeader: React.FC<Props> = ({
+const ProfileHeaderButton: React.FC = memo(function ProfileHeaderButton() {
+  const { t } = useTranslation();
+  const user = useAtomValue(userAtom);
+  const { openProfileChooser } = useJellyfin();
+  const serverUrl = getServerUrlFromStorage();
+
+  if (!user?.Id || !serverUrl) return null;
+
+  return (
+    <Pressable
+      accessibilityRole='button'
+      accessibilityLabel={t("profiles.whos_watching")}
+      onPress={() => {
+        markNavStart("profile-chooser", "chooser");
+        openProfileChooser();
+      }}
+      style={styles.iconButton}
+    >
+      <ProfileAvatar
+        size={28}
+        profile={{
+          serverUrl,
+          userId: user.Id,
+          username: user.Name ?? "Profile",
+          primaryImageTag: user.PrimaryImageTag ?? undefined,
+        }}
+      />
+    </Pressable>
+  );
+});
+
+const HeaderLoadingBar: React.FC = memo(function HeaderLoadingBar() {
+  const accent = usePageAccent();
+  return (
+    <View
+      style={[
+        styles.loadingBar,
+        { backgroundColor: accent },
+        glowOverline(accent),
+      ]}
+    />
+  );
+});
+
+/**
+ * The brand row that heads every tab root: 56 high under the status inset,
+ * 1pt `line` bottom rule, mascot + wordmark on the left, Sessions /
+ * Downloads / Settings as 44 square icon buttons on the right.
+ */
+export const NeonHeader: React.FC<Props> = memo(function NeonHeader({
   onBack,
   right,
   downloads = true,
@@ -156,37 +265,22 @@ export const NeonHeader: React.FC<Props> = ({
   profile = false,
   loading = false,
   dim = false,
-}) => {
+}) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const accent = usePageAccent();
-  const { t } = useTranslation();
   const user = useAtomValue(userAtom);
-  const { openProfileChooser } = useJellyfin();
   const kid = isPhoneKid(user);
-  const serverUrl = getServerUrlFromStorage();
 
   return (
-    <View
-      style={{
-        paddingTop: insets.top,
-        backgroundColor: NeonBoard.stage,
-        borderBottomWidth: 1,
-        borderBottomColor: NeonBoard.line,
-      }}
-    >
+    <View style={[styles.headerRoot, { paddingTop: insets.top }]}>
       <View
-        style={{
-          height: Sizes.brandRow,
-          paddingLeft: onBack ? 4 : Sizes.gutter,
-          paddingRight: 6,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
+        style={[
+          styles.brandRow,
+          onBack ? styles.brandRowWithBack : styles.brandRowRoot,
+        ]}
       >
         <ChristmasLights />
-        <View className='flex flex-row items-center' style={{ gap: 4 }}>
+        <View style={styles.leftCluster}>
           {onBack ? (
             <HeaderIconButton
               name='back'
@@ -197,62 +291,36 @@ export const NeonHeader: React.FC<Props> = ({
           ) : null}
           <BrandLockup dim={dim} />
         </View>
-        <View
-          className='flex flex-row items-center'
-          style={{ opacity: dim ? 0.4 : 1 }}
-        >
+        <View style={[styles.rightCluster, dim ? styles.dimmed : null]}>
           {right}
           {sessions && !kid ? <SessionsHeaderButton /> : null}
           {downloads && !kid ? (
             <HeaderIconButton
               name='downloads'
               accessibilityLabel='Downloads'
-              onPress={() => router.push("/(auth)/(tabs)/(home)/downloads")}
+              onPress={() => {
+                markNavStart("downloads", "page");
+                router.push("/(auth)/(tabs)/(home)/downloads");
+              }}
             />
           ) : null}
           {settings && !kid ? (
             <HeaderIconButton
               name='settings'
               accessibilityLabel='Settings'
-              onPress={() => router.push("/(auth)/settings")}
+              onPress={() => {
+                markNavStart("settings", "hub");
+                router.push("/(auth)/settings");
+              }}
             />
           ) : null}
-          {profile && phoneProfilesEnabled && user?.Id && serverUrl ? (
-            <Pressable
-              accessibilityRole='button'
-              accessibilityLabel={t("profiles.whos_watching")}
-              onPress={openProfileChooser}
-              style={{
-                width: Sizes.iconButton,
-                height: Sizes.iconButton,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <ProfileAvatar
-                size={28}
-                profile={{
-                  serverUrl,
-                  userId: user.Id,
-                  username: user.Name ?? "Profile",
-                  primaryImageTag: user.PrimaryImageTag ?? undefined,
-                }}
-              />
-            </Pressable>
-          ) : null}
+          {profile && phoneProfilesEnabled ? <ProfileHeaderButton /> : null}
         </View>
       </View>
-      {loading ? (
-        <View
-          style={[
-            { height: 2, backgroundColor: accent, marginBottom: -2 },
-            glowOverline(accent),
-          ]}
-        />
-      ) : null}
+      {loading ? <HeaderLoadingBar /> : null}
     </View>
   );
-};
+});
 
 /** Back glyph as a Feather stroke for places without HeaderIcon. */
 export const BackGlyph = () => (

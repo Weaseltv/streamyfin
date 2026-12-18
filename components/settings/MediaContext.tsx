@@ -3,7 +3,7 @@ import type {
   UserDto,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { useAtomValue } from "jotai";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useMediaPreferences } from "@/hooks/useMediaPreferences";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import type { Settings } from "@/utils/atoms/settings";
@@ -43,19 +43,29 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     isReady,
   } = useMediaPreferences();
 
+  const contextValue = useMemo<MediaContextType>(
+    () => ({
+      settings,
+      updateSettings: updateMediaSettings,
+      user,
+      cultures,
+      supportsOriginalAudioLanguage,
+      isReady,
+    }),
+    [
+      settings,
+      updateMediaSettings,
+      user,
+      cultures,
+      supportsOriginalAudioLanguage,
+      isReady,
+    ],
+  );
+
   if (!api) return null;
 
   return (
-    <MediaContext.Provider
-      value={{
-        settings,
-        updateSettings: updateMediaSettings,
-        user,
-        cultures,
-        supportsOriginalAudioLanguage,
-        isReady,
-      }}
-    >
+    <MediaContext.Provider value={contextValue}>
       {children}
     </MediaContext.Provider>
   );

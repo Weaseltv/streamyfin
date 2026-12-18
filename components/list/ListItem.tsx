@@ -1,30 +1,31 @@
 import { Ionicons } from "@expo/vector-icons";
+import i18next from "i18next";
 import {
   createContext,
   type PropsWithChildren,
   type ReactNode,
   useContext,
   useState,
+  useSyncExternalStore,
 } from "react";
-import { useTranslation } from "react-i18next";
 import {
+  Dimensions,
   Platform,
   Pressable,
   type StyleProp,
+  StyleSheet,
   TouchableOpacity,
-  useWindowDimensions,
   View,
   type ViewProps,
   type ViewStyle,
 } from "react-native";
 import {
   SettingsIconTile,
-  settingsAwareAccent,
   useInSettingsPage,
 } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { glowFilledRow, glowRule, Sizes } from "@/constants/neon";
-import { usePageAccent } from "@/utils/atoms/pageAccent";
+import { useAccent } from "@/utils/atoms/pageAccent";
 import { Text } from "../common/Text";
 
 /**
@@ -39,6 +40,184 @@ export const useRowFilled = () => useContext(RowFilledContext);
  * long, and a quick tap still shows it for the press's minimum duration.
  */
 const FILL_PRESS_DELAY_MS = 100;
+
+type WindowMetrics = { width: number; fontScale: number };
+
+const DEFAULT_WINDOW_METRICS: WindowMetrics = { width: 400, fontScale: 1 };
+let cachedWindowMetrics: WindowMetrics = (() => {
+  const { width, fontScale } = Dimensions.get("window");
+  return { width, fontScale };
+})();
+const windowMetricsListeners = new Set<() => void>();
+let dimensionsSubscription: { remove: () => void } | null = null;
+
+function subscribeWindowMetrics(listener: () => void): () => void {
+  windowMetricsListeners.add(listener);
+  if (!dimensionsSubscription) {
+    dimensionsSubscription = Dimensions.addEventListener(
+      "change",
+      ({ window }) => {
+        if (
+          window.width !== cachedWindowMetrics.width ||
+          window.fontScale !== cachedWindowMetrics.fontScale
+        ) {
+          cachedWindowMetrics = {
+            width: window.width,
+            fontScale: window.fontScale,
+          };
+          for (const cb of windowMetricsListeners) cb();
+        }
+      },
+    );
+  }
+  return () => {
+    windowMetricsListeners.delete(listener);
+    if (windowMetricsListeners.size === 0 && dimensionsSubscription) {
+      dimensionsSubscription.remove();
+      dimensionsSubscription = null;
+    }
+  };
+}
+
+function getWindowMetrics(): WindowMetrics {
+  const { width, fontScale } = Dimensions.get("window");
+  if (
+    width !== cachedWindowMetrics.width ||
+    fontScale !== cachedWindowMetrics.fontScale
+  ) {
+    cachedWindowMetrics = { width, fontScale };
+  }
+  return cachedWindowMetrics;
+}
+
+const subscribeNoop = () => () => {};
+const getDefaultWindowMetrics = () => DEFAULT_WINDOW_METRICS;
+
+const SETTINGS_FILLED_STYLE: ViewStyle = {
+  backgroundColor: NeonBoard.settings,
+  borderBottomColor: NeonBoard.settings,
+  ...glowFilledRow(NeonBoard.settings),
+};
+
+const styles = StyleSheet.create({
+  rowBase: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingRight: Sizes.gutter,
+  },
+  rowDefault: {
+    minHeight: Sizes.row,
+    paddingVertical: 10,
+    paddingLeft: Sizes.rowLead,
+  },
+  rowSettings: {
+    minHeight: 64,
+    paddingVertical: 12,
+    paddingLeft: 16,
+  },
+  disabled: {
+    opacity: 0.5,
+  },
+  tally: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: Sizes.tally,
+  },
+  innerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    width: "100%",
+  },
+  innerStacked: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    width: "100%",
+    gap: 8,
+  },
+  settingsIconWrap: {
+    marginRight: 14,
+  },
+  defaultIconWrap: {
+    width: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 14,
+  },
+  labelWrapFlex: {
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  labelWrapAuto: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  subtitleDefault: {
+    marginTop: 2,
+    color: NeonBoard.mid,
+  },
+  subtitleRed: {
+    marginTop: 2,
+    color: NeonBoard.red,
+  },
+  subtitleFilled: {
+    marginTop: 2,
+    color: NeonBoard.onAccent,
+  },
+  titleDefault: {
+    color: NeonBoard.text,
+  },
+  titleRed: {
+    color: NeonBoard.red,
+  },
+  titleFilled: {
+    color: NeonBoard.onAccent,
+  },
+  titleSettingsAccent: {
+    color: NeonBoard.settings,
+  },
+  valueWrap: {
+    flex: 1,
+    alignItems: "flex-end",
+    paddingLeft: 12,
+  },
+  valueSettings: {
+    textAlign: "right",
+    color: NeonBoard.mid,
+  },
+  valueDefault: {
+    fontSize: 13,
+    textAlign: "right",
+  },
+  inkText: {
+    color: NeonBoard.onAccent,
+  },
+  childrenRow: {
+    flexShrink: 0,
+    marginLeft: 12,
+    maxWidth: "100%",
+  },
+  childrenRowSettings: {
+    flexShrink: 0,
+    marginLeft: 12,
+    maxWidth: "58%",
+  },
+  childrenStacked: {
+    flexShrink: 0,
+    marginLeft: 0,
+    alignSelf: "flex-end",
+    maxWidth: "100%",
+  },
+  arrowAfterChildren: {
+    marginLeft: 4,
+  },
+  arrowAuto: {
+    marginLeft: "auto",
+  },
+});
 
 interface Props extends ViewProps {
   title?: string | null | undefined;
@@ -93,26 +272,19 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
   style,
   ...viewProps
 }) => {
-  const { t } = useTranslation();
   const effectiveSubtitle = disabledByAdmin
-    ? t("home.settings.disabled_by_admin")
+    ? i18next.t("home.settings.disabled_by_admin")
     : subtitle;
   const isDisabled = disabled || disabledByAdmin;
   const inSettingsPage = useInSettingsPage();
-  const pageAccent = settingsAwareAccent(inSettingsPage, null, usePageAccent());
-  const accent = iconTint ?? pageAccent;
+  const accent = useAccent(
+    iconTint ?? (inSettingsPage ? NeonBoard.settings : null),
+  );
   const settingsLook = inSettingsPage && isSettingsLook(accent);
-  const rowStyle = [
-    {
-      minHeight: settingsLook ? 64 : Sizes.row,
-      paddingVertical: settingsLook ? 12 : 10,
-      paddingLeft: settingsLook ? 16 : Sizes.rowLead,
-      paddingRight: Sizes.gutter,
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      justifyContent: "space-between" as const,
-      opacity: isDisabled ? 0.5 : 1,
-    },
+  const rowStyle: StyleProp<ViewStyle> = [
+    styles.rowBase,
+    settingsLook ? styles.rowSettings : styles.rowDefault,
+    isDisabled ? styles.disabled : null,
     style,
   ];
   const content = (filled = false) => (
@@ -122,12 +294,13 @@ export const ListItem: React.FC<PropsWithChildren<Props>> = ({
       subtitleColor={disabledByAdmin ? "red" : undefined}
       value={value}
       icon={icon}
-      iconTint={iconTint}
       textColor={textColor}
       showArrow={showArrow}
       iconAfter={iconAfter}
       tally={tally}
       stackControlOnCompact={stackControlOnCompact}
+      accent={accent}
+      settingsLook={settingsLook}
       filled={filled}
     >
       {children}
@@ -178,11 +351,14 @@ const FilledPressableRow = ({
   renderContent: (filled: boolean) => ReactNode;
 }) => {
   const [focused, setFocused] = useState(false);
-  const filledStyle: ViewStyle = {
-    backgroundColor: accent,
-    borderBottomColor: accent,
-    ...glowFilledRow(accent),
-  };
+  const filledStyle: ViewStyle =
+    accent === NeonBoard.settings
+      ? SETTINGS_FILLED_STYLE
+      : {
+          backgroundColor: accent,
+          borderBottomColor: accent,
+          ...glowFilledRow(accent),
+        };
   return (
     <Pressable
       // As for the TouchableOpacity row: View's onPressIn/onPressOut event
@@ -210,103 +386,76 @@ const ListItemContent = ({
   subtitleColor,
   textColor,
   icon,
-  iconTint,
   value,
   showArrow,
   iconAfter,
   tally,
   children,
   stackControlOnCompact,
+  accent,
+  settingsLook,
   filled = false,
-}: Props & { filled?: boolean }) => {
-  const { width, fontScale } = useWindowDimensions();
-  const inSettingsPage = useInSettingsPage();
-  const pageAccent = settingsAwareAccent(inSettingsPage, null, usePageAccent());
-  const settingsLook = inSettingsPage && isSettingsLook(iconTint ?? pageAccent);
+}: Props & { accent: string; settingsLook: boolean; filled?: boolean }) => {
+  const shouldObserveWindow = !Platform.isTV && Boolean(stackControlOnCompact);
+  const { width, fontScale } = useSyncExternalStore(
+    shouldObserveWindow ? subscribeWindowMetrics : subscribeNoop,
+    shouldObserveWindow ? getWindowMetrics : getDefaultWindowMetrics,
+    shouldObserveWindow ? getWindowMetrics : getDefaultWindowMetrics,
+  );
   // A Settings row keeps its control beside the title (the WeaselTV layout)
   // unless the system text is enlarged.
   const stackControl =
-    !Platform.isTV &&
-    stackControlOnCompact &&
-    ((!settingsLook && width < 400) || fontScale > 1.15);
+    shouldObserveWindow && ((!settingsLook && width < 400) || fontScale > 1.15);
   // Dark ink on the Settings row's solid accent fill.
   const ink = filled ? NeonBoard.onAccent : undefined;
-  const titleColor =
-    ink ??
-    (textColor === "red"
-      ? NeonBoard.red
+  const titleStyle = ink
+    ? styles.titleFilled
+    : textColor === "red"
+      ? styles.titleRed
       : textColor === "blue"
-        ? (iconTint ?? pageAccent)
-        : NeonBoard.text);
-  const glyphColor =
-    ink ?? (textColor === "red" ? NeonBoard.red : (iconTint ?? pageAccent));
+        ? accent === NeonBoard.settings
+          ? styles.titleSettingsAccent
+          : { color: accent }
+        : styles.titleDefault;
+  const glyphColor = ink ?? (textColor === "red" ? NeonBoard.red : accent);
+  const subtitleStyle = ink
+    ? styles.subtitleFilled
+    : subtitleColor === "red"
+      ? styles.subtitleRed
+      : styles.subtitleDefault;
   return (
     <>
       {tally ? (
         <View
-          style={[
-            {
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: Sizes.tally,
-              backgroundColor: tally,
-            },
-            glowRule(tally),
-          ]}
+          style={[styles.tally, { backgroundColor: tally }, glowRule(tally)]}
         />
       ) : null}
-      <View
-        style={{
-          flexDirection: stackControl ? "column" : "row",
-          alignItems: stackControl ? "stretch" : "center",
-          width: "100%",
-          gap: stackControl ? 8 : 0,
-        }}
-      >
+      <View style={stackControl ? styles.innerStacked : styles.innerRow}>
         {icon && settingsLook && (
-          <View style={{ marginRight: 14 }}>
+          <View style={styles.settingsIconWrap}>
             <SettingsIconTile icon={icon} color={glyphColor} />
           </View>
         )}
         {icon && !settingsLook && (
-          <View
-            style={{
-              width: 24,
-              alignItems: "center",
-              justifyContent: "center",
-              marginRight: 14,
-            }}
-          >
+          <View style={styles.defaultIconWrap}>
             <Ionicons name={icon} size={24} color={glyphColor} />
           </View>
         )}
         {/* The label sizes to its content and only shrinks if it alone
             overflows; the value column takes whatever is left. */}
         <View
-          style={{
-            flex: stackControl || value ? undefined : 1,
-            flexShrink: 1,
-            minWidth: 0,
-          }}
+          style={
+            stackControl || value ? styles.labelWrapAuto : styles.labelWrapFlex
+          }
         >
           <Text
             variant={settingsLook ? "settingsLabel" : "rowTitle"}
-            style={{ color: titleColor }}
+            style={titleStyle}
           >
             {title}
           </Text>
           {subtitle && (
-            <Text
-              variant='meta'
-              style={{
-                marginTop: 2,
-                color:
-                  ink ??
-                  (subtitleColor === "red" ? NeonBoard.red : NeonBoard.mid),
-              }}
-            >
+            <Text variant='meta' style={subtitleStyle}>
               {subtitle}
             </Text>
           )}
@@ -315,7 +464,7 @@ const ListItemContent = ({
           // Values here are diagnostics — build string, token, server URL —
           // that are only useful in full, so wrap rather than truncate. The row
           // has a min height, not a fixed one, so it grows to fit.
-          <View className='flex-1 items-end pl-3'>
+          <View style={styles.valueWrap}>
             {/* Not selectable on Android: a selectable TextView lays its text
                 out again when drawn, so a value that just fits the measured
                 width wraps and its second line is clipped ("1.39 · ba302af"
@@ -324,10 +473,8 @@ const ListItemContent = ({
               selectable={Platform.OS !== "android"}
               variant={settingsLook ? "settingsDetail" : "meta"}
               style={[
-                settingsLook
-                  ? { textAlign: "right", color: NeonBoard.mid }
-                  : { fontSize: 13, textAlign: "right" },
-                ink ? { color: ink } : null,
+                settingsLook ? styles.valueSettings : styles.valueDefault,
+                ink ? styles.inkText : null,
               ]}
             >
               {value}
@@ -336,20 +483,19 @@ const ListItemContent = ({
         )}
         {children && (
           <View
-            style={{
-              flexShrink: 0,
-              marginLeft: stackControl ? 0 : 12,
-              alignSelf: stackControl ? "flex-end" : undefined,
-              // Settings: a long picker value ("Follow device orientation")
-              // wraps inside 58 % of the row, so the title keeps whole words.
-              maxWidth: settingsLook && !stackControl ? "58%" : "100%",
-            }}
+            style={
+              stackControl
+                ? styles.childrenStacked
+                : settingsLook
+                  ? styles.childrenRowSettings
+                  : styles.childrenRow
+            }
           >
             {children}
           </View>
         )}
         {showArrow && (
-          <View className={children ? "ml-1" : "ml-auto"}>
+          <View style={children ? styles.arrowAfterChildren : styles.arrowAuto}>
             <Ionicons
               name='chevron-forward'
               size={settingsLook ? 20 : 22}
@@ -358,7 +504,7 @@ const ListItemContent = ({
                 (textColor === "red"
                   ? NeonBoard.red
                   : settingsLook
-                    ? (iconTint ?? pageAccent)
+                    ? accent
                     : NeonBoard.low)
               }
             />

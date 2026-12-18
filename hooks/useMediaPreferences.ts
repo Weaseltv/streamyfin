@@ -9,13 +9,17 @@ import {
   getSystemApi,
   getUserApi,
 } from "@jellyfin/sdk/lib/utils/api";
-import { useQuery } from "@tanstack/react-query";
-import { useAtomValue } from "jotai";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAtomValue, useStore } from "jotai";
 import { useCallback, useEffect, useRef } from "react";
 import { Platform } from "react-native";
-import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
-import { apiAtom } from "@/providers/JellyfinProvider";
-import { type Settings, useSettings } from "@/utils/atoms/settings";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import {
+  effectiveSettingsAtom,
+  pluginSettingsAtom,
+  type Settings,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import {
   ORIGINAL_LANGUAGE,
   supportsOriginalAudioLanguage,
@@ -24,6 +28,8 @@ import {
   buildUserConfigurationPayload,
   subtitleModeFromProfile,
 } from "@/utils/jellyfin/userConfiguration";
+import { invalidateQueriesWhenOnline } from "@/utils/query/networkAwareInvalidate";
+import { phoneSignal } from "@/utils/query/phoneSignal";
 
 /**
  * The settings that are not really Streamyfin's own: they mirror fields of the
@@ -77,28 +83,42 @@ export interface MediaPreferences {
  * from a preference the phone had already set on the server.
  */
 export function useMediaPreferences(): MediaPreferences {
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const settings = useAtomValue(effectiveSettingsAtom);
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
+  const updateSettings = useUpdateSettings();
   const api = useAtomValue(apiAtom);
-  const queryClient = useNetworkAwareQueryClient();
+  const store = useStore();
+  const queryClient = useQueryClient();
 
-  const { data: user } = useQuery({
+  const { data: user } = useQuery<UserDto | undefined>({
     queryKey: ["authUser"],
-    queryFn: async () => {
-      if (!api) return;
-      const res = await getUserApi(api).getCurrentUser();
+    queryFn: async (context) => {
+      if (!api) return undefined;
+      const res = await getUserApi(api).getCurrentUser({
+        signal: phoneSignal(context, Platform.isTV),
+      });
       return res.data;
     },
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      const current = store.get(userAtom);
+      return current?.Configuration ? current : undefined;
+    },
     enabled: !!api,
-    staleTime: 0,
+    staleTime: 60 * 1000,
   });
 
   // Kept aligned with the other consumers of this key (useJellyfinServerId,
   // the Streamystats components): same shape, same nullable contract.
   const { data: serverInfo, isSuccess: isServerInfoAvailable } = useQuery({
     queryKey: ["jellyfin", "serverInfo"],
-    queryFn: async (): Promise<PublicSystemInfo | null> => {
+    queryFn: async (context): Promise<PublicSystemInfo | null> => {
       if (!api) return null;
-      return (await getSystemApi(api).getPublicSystemInfo()).data;
+      return (
+        await getSystemApi(api).getPublicSystemInfo({
+          signal: phoneSignal(context, Platform.isTV),
+        })
+      ).data;
     },
     enabled: !!api,
     staleTime: 43200000, // 12 hours
@@ -109,9 +129,11 @@ export function useMediaPreferences(): MediaPreferences {
   const { data: cultures = EMPTY_CULTURES, isSuccess: areCulturesAvailable } =
     useQuery({
       queryKey: ["cultures"],
-      queryFn: async () => {
+      queryFn: async (context) => {
         if (!api) return EMPTY_CULTURES;
-        const res = await getLocalizationApi(api).getCultures();
+        const res = await getLocalizationApi(api).getCultures({
+          signal: phoneSignal(context, Platform.isTV),
+        });
         return res.data;
       },
       enabled: !!api,
@@ -134,7 +156,9 @@ export function useMediaPreferences(): MediaPreferences {
    * comes back on its own. Folding each write into the baseline keeps a burst of
    * edits additive.
    */
-  const serverConfigRef = useRef<UserConfiguration | undefined>(undefined);
+  const serverConfigRef = useRef<UserConfiguration | undefined>(
+    user?.Configuration ?? undefined,
+  );
   useEffect(() => {
     if (user?.Configuration) serverConfigRef.current = user.Configuration;
   }, [user]);
@@ -157,11 +181,13 @@ export function useMediaPreferences(): MediaPreferences {
           userConfiguration: merged,
         });
         serverConfigRef.current = merged;
-        queryClient.invalidateQueries({ queryKey: ["authUser"] });
+        void invalidateQueriesWhenOnline(queryClient, {
+          queryKey: ["authUser"],
+        });
         if (invalidateItems) {
           // Audio/subtitle preferences feed the server-computed
           // DefaultAudio/SubtitleStreamIndex carried by each item's MediaSources.
-          queryClient.invalidateQueries({ queryKey: ["item"] });
+          void invalidateQueriesWhenOnline(queryClient, { queryKey: ["item"] });
         }
         return true;
       } catch {
@@ -280,6 +306,7 @@ export function useMediaPreferences(): MediaPreferences {
     if (seededForUserId.current !== user.Id) {
       seededForUserId.current = user.Id;
 
+      const currentSettings = store.get(effectiveSettingsAtom);
       // Only keys the server actually sent. Spreading an absent field in as
       // `undefined` would blank a perfectly good local value — and a toggle
       // whose value is `undefined` renders off and refuses to stay on.
@@ -290,17 +317,29 @@ export function useMediaPreferences(): MediaPreferences {
       // Only a chosen subtitle language is taken. Mode is resolved separately
       // so phones with an untouched profile adopt the new None default.
       if (config?.SubtitleLanguagePreference) {
-        seed.defaultSubtitleLanguage = findCulture(
+        const nextSubtitleLanguage = findCulture(
           config.SubtitleLanguagePreference,
         );
+        if (
+          nextSubtitleLanguage?.ThreeLetterISOLanguageName !==
+          currentSettings?.defaultSubtitleLanguage?.ThreeLetterISOLanguageName
+        ) {
+          seed.defaultSubtitleLanguage = nextSubtitleLanguage;
+        }
       }
       if (userAudioPreference !== undefined) {
         // The original-language sentinel is not an ISO code and so is absent
         // from the cultures list — it has to be carried through as-is.
-        seed.defaultAudioLanguage =
+        const nextAudioLanguage =
           userAudioPreference === ORIGINAL_LANGUAGE && supportsOriginalLanguage
             ? ({ ThreeLetterISOLanguageName: ORIGINAL_LANGUAGE } as CultureDto)
             : findCulture(userAudioPreference);
+        if (
+          nextAudioLanguage?.ThreeLetterISOLanguageName !==
+          currentSettings?.defaultAudioLanguage?.ThreeLetterISOLanguageName
+        ) {
+          seed.defaultAudioLanguage = nextAudioLanguage;
+        }
       }
       const subtitleMode = subtitleModeFromProfile(
         config?.SubtitleMode,
@@ -346,14 +385,14 @@ export function useMediaPreferences(): MediaPreferences {
         if (!ok) correctedForUserId.current = null;
       });
     }
-    // updateSettings is intentionally omitted: it is recreated on every settings
-    // write, and depending on it would re-run this effect on our own writes.
   }, [
     user,
     isReady,
     cultures,
+    store,
     supportsOriginalLanguage,
     playDefaultAudioTrackLocked,
+    updateSettings,
     updateUserConfiguration,
   ]);
 

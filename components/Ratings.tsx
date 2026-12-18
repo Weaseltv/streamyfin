@@ -2,9 +2,14 @@ import { Ionicons } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
+import { useAtomValue } from "jotai";
 import { useMemo } from "react";
-import { View, type ViewProps } from "react-native";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { Platform, View, type ViewProps } from "react-native";
+import {
+  getJellyseerrMediaType,
+  type JellyseerrMediaItem,
+  jellyseerrApiAtom,
+} from "@/hooks/useJellyseerr";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type { MovieDetails } from "@/utils/jellyseerr/server/models/Movie";
 import type {
@@ -12,6 +17,7 @@ import type {
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
+import { phoneSignal } from "@/utils/query/phoneSignal";
 import { AwardsBadge } from "./AwardsBadge";
 import { Badge } from "./Badge";
 
@@ -60,28 +66,54 @@ export const Ratings: React.FC<Props> = ({ item, ...props }) => {
   );
 };
 
-export const JellyserrRatings: React.FC<{
-  result: MovieResult | TvResult | TvDetails | MovieDetails;
-}> = ({ result }) => {
-  const { jellyseerrApi, getMediaType } = useJellyseerr();
+const RATINGS_STALE_MS = 30 * 60 * 1000;
 
-  const mediaType = useMemo(() => getMediaType(result), [result]);
+export const JellyserrRatings: React.FC<{
+  result:
+    | MovieResult
+    | TvResult
+    | TvDetails
+    | MovieDetails
+    | {
+        id?: number | string;
+        mediaType?: MediaType;
+        voteAverage?: number;
+        voteCount?: number;
+      };
+  mediaType?: MediaType;
+}> = ({ result, mediaType: explicitMediaType }) => {
+  const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
+
+  const mediaType = useMemo(
+    () =>
+      explicitMediaType ??
+      getJellyseerrMediaType(result as JellyseerrMediaItem),
+    [explicitMediaType, result],
+  );
+  const numericId = useMemo(() => {
+    const n = Number(result?.id);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  }, [result?.id]);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["jellyseerr", result.id, mediaType, "ratings"],
-    queryFn: async () => {
+    queryKey: ["jellyseerr", numericId, mediaType, "ratings"],
+    queryFn: async (ctx) => {
+      const signal = phoneSignal(ctx, Platform.isTV);
       return mediaType === MediaType.MOVIE
-        ? jellyseerrApi?.movieRatings(result.id)
-        : jellyseerrApi?.tvRatings(result.id);
+        ? jellyseerrApi?.movieRatings(numericId!, signal)
+        : jellyseerrApi?.tvRatings(numericId!, signal);
     },
-    staleTime: (5).minutesToMilliseconds(),
+    staleTime: RATINGS_STALE_MS,
     retry: false,
-    enabled: !!jellyseerrApi,
+    enabled: !!jellyseerrApi && numericId !== undefined && !!mediaType,
   });
 
   // Expo Router serializes the vote count, so even an unrated title can arrive with a truthy "0".
+  const voteAverage = Number(result?.voteAverage);
   const hasVotes =
-    Number(result.voteCount) > 0 && Number(result.voteAverage) > 0;
+    Number(result?.voteCount) > 0 &&
+    Number.isFinite(voteAverage) &&
+    voteAverage > 0;
 
   return (
     (isLoading ||
@@ -131,7 +163,7 @@ export const JellyserrRatings: React.FC<{
         )}
         {hasVotes && (
           <Badge
-            text={`${Math.round(result.voteAverage * 10)}%`}
+            text={`${Math.round(voteAverage * 10)}%`}
             variant='gray'
             iconLeft={
               <Image

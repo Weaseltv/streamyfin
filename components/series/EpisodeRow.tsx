@@ -2,7 +2,7 @@ import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import type { TFunction } from "i18next";
 import { useAtomValue } from "jotai";
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, View } from "react-native";
 import { NeonProgress } from "@/components/common/NeonProgress";
@@ -20,7 +20,10 @@ import {
   getEpisodePillLayout,
 } from "@/utils/episodePill";
 import { formatEpisodeNumber } from "@/utils/episodes";
+import { episodeThumbUrl } from "@/utils/getItemImage";
 import { formatAirDate, runtimeTicksToMinutes } from "@/utils/time";
+
+const THUMB_FULL_STYLE = { width: "100%", height: "100%" } as const;
 
 interface Props {
   episode: BaseItemDto;
@@ -57,9 +60,16 @@ export const EpisodeRow = memo(function EpisodeRow({
   const pill = getEpisodePillLayout(episodeLabel);
   const played = episode.UserData?.Played === true;
   const pct = (episode.UserData?.PlayedPercentage ?? 0) / 100;
-  const thumb = api
-    ? `${api.basePath}/Items/${episode.Id}/Images/Primary?fillHeight=200&quality=80`
+  const thumb = useMemo(() => episodeThumbUrl(api, episode), [api, episode]);
+  const thumbSource = useMemo(() => (thumb ? { uri: thumb } : null), [thumb]);
+  const primaryTag = episode.ImageTags?.Primary;
+  const thumbBlurhash = primaryTag
+    ? episode.ImageBlurHashes?.Primary?.[primaryTag]
     : undefined;
+  const thumbPlaceholder = useMemo(
+    () => (thumbBlurhash ? { blurhash: thumbBlurhash } : undefined),
+    [thumbBlurhash],
+  );
   const meta = [
     formatAirDate(episode.PremiereDate),
     episode.RunTimeTicks ? runtimeTicksToMinutes(episode.RunTimeTicks) : null,
@@ -144,14 +154,16 @@ export const EpisodeRow = memo(function EpisodeRow({
           overflow: "hidden",
         }}
       >
-        {thumb ? (
+        {thumbSource ? (
           <Image
             id={episode.Id}
             recyclingKey={episode.Id}
-            source={{ uri: thumb }}
-            style={{ width: "100%", height: "100%" }}
+            source={thumbSource}
+            placeholder={thumbPlaceholder}
+            style={THUMB_FULL_STYLE}
             contentFit='cover'
             cachePolicy='memory-disk'
+            transition={0}
           />
         ) : null}
         {played ? (

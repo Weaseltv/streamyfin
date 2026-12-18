@@ -16,6 +16,7 @@ import {
   checkJellyfinServer,
   ServerTooOldError,
 } from "@/utils/jellyfin/checkServer";
+import { markNavStage, markNavStart } from "@/utils/navTiming";
 import { serverHost } from "@/utils/serverHost";
 import {
   isWeaselPlexConnectDenied,
@@ -64,8 +65,12 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
   const navigation = useNavigation();
-  const { setServer, initiateQuickConnect, stopQuickConnectPolling } =
-    useJellyfin();
+  const {
+    setServer,
+    initiateQuickConnect,
+    stopQuickConnectPolling,
+    pollQuickConnectNow,
+  } = useJellyfin();
 
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +78,7 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   // Set while the server is being connected, so the approve page opens as
   // soon as the provider has the server (its Quick Connect needs it).
   const signInWhenReady = useRef(false);
+  const preconnectPromiseRef = useRef<Promise<boolean> | null>(null);
 
   const weaselPlexHost = serverHost(DEFAULT_SERVER_URL);
   const onWeaselPlex =
@@ -82,6 +88,32 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   useEffect(() => {
     navigation.setOptions({ headerTitle: "", headerLeft: () => null });
   }, [navigation]);
+
+  // Pre-connect the pinned WeaselPlex server quietly on mount so tapping
+  // "Connect to your account" skips the /System/Info/Public RTT and the
+  // setServer -> useEffect bounce. Silent on error; tapping Connect retries.
+  useEffect(() => {
+    if (!DEFAULT_SERVER_URL || onWeaselPlex) return;
+    let cancelled = false;
+    const run = (async () => {
+      try {
+        const server = await checkJellyfinServer(
+          DEFAULT_SERVER_URL.replace(/\/$/, ""),
+        );
+        if (cancelled || !server) return false;
+        await setServer({ address: server.url });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        preconnectPromiseRef.current = null;
+      }
+    })();
+    preconnectPromiseRef.current = run;
+    return () => {
+      cancelled = true;
+    };
+  }, [onWeaselPlex, setServer]);
 
   // Stop Quick Connect polling when leaving the login screen.
   useEffect(() => {
@@ -107,6 +139,7 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
         Platform.OS,
         (Platform as { isPad?: boolean }).isPad === true,
       );
+      markNavStage("login-connect", "connect", "full");
       const result = await WebBrowser.openAuthSessionAsync(
         weaselPlexConnectUrl(code, device),
         WEASELPLEX_CONNECT_RETURN_URL,
@@ -114,16 +147,21 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
       if (result?.type === "success" && isWeaselPlexConnectDenied(result.url)) {
         stopQuickConnectPolling();
         setNotice(t("login.connect_denied"));
+      } else if (result?.type === "success") {
+        // Approved: poll immediately instead of waiting up to 1s for interval.
+        markNavStart("login-approve", "approve");
+        await pollQuickConnectNow();
+      } else {
+        // Closed without the return link: check immediately once in case
+        // approval already completed; background polling also keeps running.
+        void pollQuickConnectNow();
       }
-      // Approved: polling finishes the login within a second. Closed without
-      // the return link: polling keeps running quietly, so an approval that
-      // already happened still signs in; tapping Connect again starts over.
     } catch (_error) {
       setError(t("login.could_not_reach_weaselplex"));
     } finally {
       setConnecting(false);
     }
-  }, [initiateQuickConnect, stopQuickConnectPolling]);
+  }, [initiateQuickConnect, stopQuickConnectPolling, pollQuickConnectNow]);
 
   // The server was just connected: open the approve page now.
   useEffect(() => {
@@ -138,9 +176,16 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
     setError(null);
     setNotice(null);
     setConnecting(true);
+    markNavStart("login-connect", "connect");
     if (onWeaselPlex) {
       await openApprovePage();
       return;
+    }
+    if (preconnectPromiseRef.current) {
+      signInWhenReady.current = true;
+      const connected = await preconnectPromiseRef.current;
+      if (connected) return;
+      signInWhenReady.current = false;
     }
     try {
       const server = DEFAULT_SERVER_URL

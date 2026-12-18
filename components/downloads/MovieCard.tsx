@@ -2,15 +2,15 @@ import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { Image } from "expo-image";
 import type React from "react";
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { View } from "react-native";
 import { DownloadSize } from "@/components/downloads/DownloadSize";
 import { NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { useConfirmDelete } from "@/hooks/useConfirmDelete";
-import { useDownload } from "@/providers/DownloadProvider";
+import { useDownloadActions } from "@/providers/DownloadProvider";
+import { resolveDownloadedThumbnailUri } from "@/providers/Downloads/fileOperations";
 import { formatEpisodeNumber } from "@/utils/episodes";
-import { storage } from "@/utils/mmkv";
 import { runtimeTicksToMinutes } from "@/utils/time";
 import { Text } from "../common/Text";
 import { TouchableItemRouter } from "../common/TouchableItemRouter";
@@ -19,9 +19,21 @@ const POSTER = { w: 40, h: 58 };
 /** Episode stills are 16:9; same height as the poster, wider box. */
 const STILL = { w: 103, h: 58 };
 const ROW = 60;
+const FULL_IMAGE_STYLE = { width: "100%", height: "100%" } as const;
+const ROW_STYLE = {
+  minHeight: ROW,
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  paddingLeft: Sizes.rowLead,
+  paddingRight: Sizes.gutter,
+  paddingVertical: 6,
+  borderBottomWidth: 1,
+  borderBottomColor: NeonBoard.line,
+};
 
 interface MovieCardProps {
   item: BaseItemDto;
+  sizeBytes?: number;
 }
 
 /**
@@ -30,15 +42,27 @@ interface MovieCardProps {
  * "2026 · 2h 0m · 1.4 GB" meta ("S1:E2 · 42m · 150 MB" for episodes), the
  * green `download` glyph and a chevron. Long press asks to delete it.
  */
-export const MovieCard: React.FC<MovieCardProps> = ({ item }) => {
-  const { deleteFile } = useDownload();
+export const MovieCard: React.FC<MovieCardProps> = memo(function MovieCard({
+  item,
+  sizeBytes,
+}: MovieCardProps) {
+  const { deleteFile } = useDownloadActions();
   const confirmDelete = useConfirmDelete();
 
   const isEpisode = item.Type === "Episode";
   const art = isEpisode ? STILL : POSTER;
-  const base64Image = useMemo(() => {
-    return item?.Id ? storage.getString(item.Id) : undefined;
-  }, [item?.Id]);
+  const thumbnailUri = useMemo(
+    () => resolveDownloadedThumbnailUri(item?.Id),
+    [item?.Id],
+  );
+  const imageSource = useMemo(
+    () => (thumbnailUri ? { uri: thumbnailUri } : undefined),
+    [thumbnailUri],
+  );
+  const sizeItems = useMemo(
+    () => (sizeBytes === undefined ? [item] : null),
+    [item, sizeBytes],
+  );
 
   const handleDeleteFile = useCallback(() => {
     if (item.Id) {
@@ -59,16 +83,7 @@ export const MovieCard: React.FC<MovieCardProps> = ({ item }) => {
     <TouchableItemRouter
       onLongPress={showActionSheet}
       item={item}
-      style={{
-        minHeight: ROW,
-        flexDirection: "row",
-        alignItems: "center",
-        paddingLeft: Sizes.rowLead,
-        paddingRight: Sizes.gutter,
-        paddingVertical: 6,
-        borderBottomWidth: 1,
-        borderBottomColor: NeonBoard.line,
-      }}
+      style={ROW_STYLE}
     >
       <View
         style={{
@@ -82,10 +97,13 @@ export const MovieCard: React.FC<MovieCardProps> = ({ item }) => {
           justifyContent: "center",
         }}
       >
-        {base64Image ? (
+        {imageSource ? (
           <Image
-            source={{ uri: `data:image/jpeg;base64,${base64Image}` }}
-            style={{ width: "100%", height: "100%" }}
+            source={imageSource}
+            recyclingKey={item.Id}
+            cachePolicy='memory-disk'
+            transition={0}
+            style={FULL_IMAGE_STYLE}
             contentFit='cover'
           />
         ) : (
@@ -116,7 +134,13 @@ export const MovieCard: React.FC<MovieCardProps> = ({ item }) => {
               .join(" · ")}
             {" · "}
           </Text>
-          <DownloadSize items={[item]} />
+          {sizeBytes !== undefined ? (
+            <Text variant='meta' muted>
+              {sizeBytes.bytesToReadable()}
+            </Text>
+          ) : (
+            <DownloadSize items={sizeItems!} />
+          )}
         </View>
       </View>
       <Feather name='download' size={18} color={NeonBoard.green} />
@@ -128,4 +152,4 @@ export const MovieCard: React.FC<MovieCardProps> = ({ item }) => {
       />
     </TouchableItemRouter>
   );
-};
+});

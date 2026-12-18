@@ -117,8 +117,26 @@ export function useRequestUpdatesSetting(): [
   return [enabled, set];
 }
 
+/** Minimum interval between automatic focus / tab-intent request queue syncs. */
+export const FOCUS_SYNC_THROTTLE_MS = 15_000;
+
 /** Read the request list now (queue opened, pull to refresh, after a submit or cancel). */
 export const wakeRequestSync = () => eventBus.emit(WAKE_REQUEST_SYNC);
+
+/**
+ * Wake the request sync only when no sync is already in flight and either no
+ * sync has settled yet or the last settled sync is older than `FOCUS_SYNC_THROTTLE_MS`.
+ */
+export function wakeRequestSyncIfStale(): void {
+  const q = store.get(requestQueueAtom);
+  if (q.loading) return;
+  if (
+    q.lastSyncSettledAt === null ||
+    Date.now() - q.lastSyncSettledAt > FOCUS_SYNC_THROTTLE_MS
+  ) {
+    wakeRequestSync();
+  }
+}
 
 /**
  * "Open Requests on this row" (plan 5.6): held for the current scope until the Requests index

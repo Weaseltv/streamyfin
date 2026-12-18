@@ -1,6 +1,6 @@
 import axios, { type AxiosError, type AxiosInstance } from "axios";
-import { atom, useAtomValue } from "jotai";
-import { useAtom } from "jotai/index";
+import { atom, useAtom, useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
 import inRange from "lodash/inRange";
 import type { User as JellyseerrUser } from "@/utils/jellyseerr/server/entity/User";
 import type {
@@ -13,10 +13,14 @@ import { store } from "@/utils/store";
 import "@/augmentations";
 import { t } from "i18next";
 import { useCallback, useMemo } from "react";
+import { Platform } from "react-native";
 import { toast } from "sonner-native";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
 import { requestAccessAtom } from "@/utils/atoms/requestStatus";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  effectiveSettingsAtom,
+  useSettingsActions,
+} from "@/utils/atoms/settings";
 import {
   customHeadersVersionAtom,
   getIntegrationHeaders,
@@ -64,9 +68,64 @@ import { isVersionBelow } from "@/utils/serverUrl/semver";
 const JELLYSEERR_USER = "JELLYSEERR_USER";
 const JELLYSEERR_COOKIES = "JELLYSEERR_COOKIES";
 
+/**
+ * Canonical Seerr `_next/image` sizes. Every `width` MUST be in Seerr's
+ * Next.js `imageSizes` / `deviceSizes` allowlist
+ * (`256, 384, 640, 750, 828, 1080, 1200, 1920`) — other widths return HTTP 400.
+ */
+export const SEERR_IMAGE_SIZES = {
+  poster: { filter: "w300_and_h450_face", width: 384 },
+  portrait: { filter: "w300_and_h450_face", width: 256 },
+  still: { filter: "w500", width: 384 },
+  backdrop: { filter: "w1280", width: 1080 },
+} as const;
+
+function defaultImageProxyWidth(filter: string): number {
+  if (
+    filter === "w1920_and_h800_multi_faces" ||
+    filter === "w1280" ||
+    filter === "original"
+  ) {
+    return SEERR_IMAGE_SIZES.backdrop.width;
+  }
+  if (filter.startsWith("w780")) {
+    return 750;
+  }
+  if (filter === "w185") {
+    return SEERR_IMAGE_SIZES.portrait.width;
+  }
+  return SEERR_IMAGE_SIZES.poster.width;
+}
+
+/**
+ * Bumped whenever `JELLYSEERR_COOKIES` is written or cleared so the shared
+ * `jellyseerrApiAtom` recomputes and cached in-memory XSRF tokens stay fresh.
+ */
+export const jellyseerrCookiesVersionAtom = atom(0);
+
+let cookiesVersionCounter = 0;
+
+function extractXsrfToken(
+  cookies: string[] | undefined,
+  headerName: string,
+): string | undefined {
+  if (!cookies) return undefined;
+  return cookies
+    .find((c) => c.includes(headerName))
+    ?.split(`${headerName}=`)?.[1];
+}
+
+function saveJellyseerrCookies(cookies: string[]): void {
+  storage.setAny(JELLYSEERR_COOKIES, cookies);
+  cookiesVersionCounter += 1;
+  store.set(jellyseerrCookiesVersionAtom, cookiesVersionCounter);
+}
+
 export const clearJellyseerrStorageData = () => {
   storage.remove(JELLYSEERR_USER);
   storage.remove(JELLYSEERR_COOKIES);
+  cookiesVersionCounter += 1;
+  store.set(jellyseerrCookiesVersionAtom, cookiesVersionCounter);
   // Keep the in-memory user in sync with storage. Without this the atom held a
   // stale user after a cleared session, so the silent reconnect skipped (it
   // only runs when there is no user) and the Requests tab stayed gone until a
@@ -130,6 +189,9 @@ export class JellyseerrApi {
   /** Proxy auth headers for a Jellyseerr behind an access gateway. */
   private customHeaders: Record<string, string>;
   private isCurrent: () => boolean;
+  /** Cached XSRF token paired with `cookiesVersionCounter` to avoid MMKV reads per request. */
+  private cachedXsrfToken: string | undefined;
+  private cachedXsrfVersion = -1;
 
   constructor(
     baseUrl: string,
@@ -147,6 +209,24 @@ export class JellyseerrApi {
     this.isCurrent = options?.isCurrent ?? (() => true);
 
     this.setInterceptors();
+  }
+
+  private updateCookies(cookies: string[]): void {
+    if (!this.isCurrent()) return;
+    const headerName = this.axios.defaults.xsrfHeaderName!;
+    saveJellyseerrCookies(cookies);
+    this.cachedXsrfToken = extractXsrfToken(cookies, headerName);
+    this.cachedXsrfVersion = cookiesVersionCounter;
+  }
+
+  private getXsrfToken(): string | undefined {
+    if (this.cachedXsrfVersion !== cookiesVersionCounter) {
+      const headerName = this.axios.defaults.xsrfHeaderName!;
+      const cookies = storage.get<string[]>(JELLYSEERR_COOKIES);
+      this.cachedXsrfToken = extractXsrfToken(cookies, headerName);
+      this.cachedXsrfVersion = cookiesVersionCounter;
+    }
+    return this.cachedXsrfToken;
   }
 
   async test(): Promise<TestResult> {
@@ -177,8 +257,7 @@ export class JellyseerrApi {
           }
 
           if (this.isCurrent()) {
-            storage.setAny(
-              JELLYSEERR_COOKIES,
+            this.updateCookies(
               headers["set-cookie"]?.flatMap((c) => c.split("; ")) ?? [],
             );
           }
@@ -246,8 +325,7 @@ export class JellyseerrApi {
       throw new Error(`Request server returned ${status}`);
     }
     if (!this.isCurrent()) return;
-    storage.setAny(
-      JELLYSEERR_COOKIES,
+    this.updateCookies(
       headers["set-cookie"]?.flatMap((c) => c.split("; ")) ?? [],
     );
   }
@@ -358,9 +436,13 @@ export class JellyseerrApi {
   async discover(
     endpoint: DiscoverEndpoint | string,
     params: any,
+    signal?: AbortSignal,
   ): Promise<SearchResults> {
     return this.axios
-      ?.get<SearchResults>(Endpoints.API_V1 + endpoint, { params })
+      ?.get<SearchResults>(Endpoints.API_V1 + endpoint, {
+        params,
+        ...(signal ? { signal } : {}),
+      })
       .then(({ data }) => data);
   }
 
@@ -429,9 +511,11 @@ export class JellyseerrApi {
       .then(({ data }) => data);
   }
 
-  async movieDetails(id: number) {
+  async movieDetails(id: number, signal?: AbortSignal) {
     return this.axios
-      ?.get<MovieDetails>(`${Endpoints.API_V1 + Endpoints.MOVIE}/${id}`)
+      ?.get<MovieDetails>(`${Endpoints.API_V1 + Endpoints.MOVIE}/${id}`, {
+        ...(signal ? { signal } : {}),
+      })
       .then((response) => {
         return response?.data;
       });
@@ -443,7 +527,7 @@ export class JellyseerrApi {
   ): Promise<PersonDetails> {
     return this.axios
       ?.get<PersonDetails>(`${Endpoints.API_V1 + Endpoints.PERSON}/${id}`, {
-        signal,
+        ...(signal ? { signal } : {}),
       })
       .then((response) => {
         return response?.data;
@@ -459,59 +543,67 @@ export class JellyseerrApi {
         `${
           Endpoints.API_V1 + Endpoints.PERSON
         }/${id}${Endpoints.COMBINED_CREDITS}`,
-        { signal },
+        { ...(signal ? { signal } : {}) },
       )
       .then((response) => {
         return response?.data;
       });
   }
 
-  async movieRatings(id: number) {
+  async movieRatings(id: number, signal?: AbortSignal) {
     return this.axios
       ?.get<RTRating>(
         `${Endpoints.API_V1}${Endpoints.MOVIE}/${id}${Endpoints.RATINGS}`,
+        { ...(signal ? { signal } : {}) },
       )
       .then(({ data }) => data);
   }
 
-  async tvDetails(id: number) {
+  async tvDetails(id: number, signal?: AbortSignal) {
     return this.axios
-      ?.get<TvDetails>(`${Endpoints.API_V1}${Endpoints.TV}/${id}`)
+      ?.get<TvDetails>(`${Endpoints.API_V1}${Endpoints.TV}/${id}`, {
+        ...(signal ? { signal } : {}),
+      })
       .then((response) => {
         return response?.data;
       });
   }
 
-  async tvRatings(id: number) {
+  async tvRatings(id: number, signal?: AbortSignal) {
     return this.axios
       ?.get<RTRating>(
         `${Endpoints.API_V1}${Endpoints.TV}/${id}${Endpoints.RATINGS}`,
+        { ...(signal ? { signal } : {}) },
       )
       .then(({ data }) => data);
   }
 
-  async tvSeason(id: number, seasonId: number) {
+  async tvSeason(id: number, seasonId: number, signal?: AbortSignal) {
     return this.axios
       ?.get<SeasonWithEpisodes>(
         `${Endpoints.API_V1}${Endpoints.TV}/${id}/season/${seasonId}`,
+        { ...(signal ? { signal } : {}) },
       )
       .then((response) => {
         return response?.data;
       });
   }
 
-  async user(params: any) {
+  async user(params: any, signal?: AbortSignal) {
     return this.axios
       ?.get<UserResultsResponse>(`${Endpoints.API_V1}${Endpoints.USER}`, {
         params,
+        ...(signal ? { signal } : {}),
       })
       .then(({ data }) => data.results);
   }
 
-  imageProxy(path?: string, filter = "original", width = 1920, quality = 75) {
+  imageProxy(path?: string, filter = "original", width?: number, quality = 75) {
+    const resolvedWidth =
+      width ?? (Platform.isTV ? 1920 : defaultImageProxyWidth(filter));
     return path
       ? `${this.axios.defaults.baseURL}/_next/image?${new URLSearchParams(
-          `url=https://image.tmdb.org/t/p/${filter}/${path}&w=${width}&q=${quality}`,
+          `url=https://image.tmdb.org/t/p/${filter}/${path}&w=${resolvedWidth}&q=${quality}`,
         ).toString()}`
       : `${this.axios?.defaults.baseURL}/images/overseerr_poster_not_found_logo_top.png`;
   }
@@ -533,18 +625,24 @@ export class JellyseerrApi {
       });
   }
 
-  async service(type: "radarr" | "sonarr") {
+  async service(type: "radarr" | "sonarr", signal?: AbortSignal) {
     return this.axios
       ?.get<ServiceCommonServer[]>(
         `${Endpoints.API_V1 + Endpoints.SERVICE}/${type}`,
+        { ...(signal ? { signal } : {}) },
       )
       .then(({ data }) => data);
   }
 
-  async serviceDetails(type: "radarr" | "sonarr", id: number) {
+  async serviceDetails(
+    type: "radarr" | "sonarr",
+    id: number,
+    signal?: AbortSignal,
+  ) {
     return this.axios
       ?.get<ServiceCommonServerWithDetails>(
         `${Endpoints.API_V1 + Endpoints.SERVICE}/${type}/${id}`,
+        { ...(signal ? { signal } : {}) },
       )
       .then(({ data }) => data);
   }
@@ -554,10 +652,7 @@ export class JellyseerrApi {
       async (response) => {
         const cookies = response.headers["set-cookie"];
         if (cookies && this.isCurrent()) {
-          storage.setAny(
-            JELLYSEERR_COOKIES,
-            response.headers["set-cookie"]?.flatMap((c) => c.split("; ")),
-          );
+          this.updateCookies(cookies.flatMap((c) => c.split("; ")));
         }
         return response;
       },
@@ -591,15 +686,10 @@ export class JellyseerrApi {
           config.headers.set(key, value);
         }
 
-        const cookies = storage.get<string[]>(JELLYSEERR_COOKIES);
-        if (cookies) {
+        const xsrfToken = this.getXsrfToken();
+        if (xsrfToken) {
           const headerName = this.axios.defaults.xsrfHeaderName!;
-          const xsrfToken = cookies
-            .find((c) => c.includes(headerName))
-            ?.split(`${headerName}=`)?.[1];
-          if (xsrfToken) {
-            config.headers[headerName] = xsrfToken;
-          }
+          config.headers[headerName] = xsrfToken;
         }
         return config;
       },
@@ -616,6 +706,46 @@ export const jellyseerrUserAtom = atom(
   storage.get<JellyseerrUser>(JELLYSEERR_USER),
 );
 
+const jellyseerrServerUrlAtom = selectAtom(
+  effectiveSettingsAtom,
+  (settings) => settings.jellyseerrServerUrl,
+);
+
+/**
+ * Boolean presence gate for `JELLYSEERR_COOKIES`. Routine `Set-Cookie`
+ * refreshes while already signed in update `cachedXsrfToken` in memory without
+ * flipping this boolean, so the shared `JellyseerrApi` singleton stays stable
+ * across requests while still rebuilding immediately on login or sign-out.
+ */
+const hasJellyseerrCookiesAtom = atom((get) => {
+  get(jellyseerrCookiesVersionAtom);
+  return storage.get<string[]>(JELLYSEERR_COOKIES) !== undefined;
+});
+
+/**
+ * Shared singleton `JellyseerrApi` instance for the active session.
+ *
+ * Phones: returns `undefined` until this session's policy is confirmed as an
+ * adult's (`requestAccessAtom`, plan 5.3 rule 8). Per-exchange sign-in clients
+ * in `provisionPinnedSeerr` / `passwordSignIn` continue to instantiate their
+ * own isolated `JellyseerrApi` (plan 5.3 rule 1).
+ */
+export const jellyseerrApiAtom = atom<JellyseerrApi | undefined>((get) => {
+  const requestAccess = get(requestAccessAtom);
+  if (!requestAccess) return undefined;
+
+  const serverUrl = get(jellyseerrServerUrlAtom);
+  const jellyseerrUser = get(jellyseerrUserAtom);
+  const hasCookies = get(hasJellyseerrCookiesAtom);
+  // Subscribe so editing integration headers rebuilds the client.
+  get(customHeadersVersionAtom);
+
+  if (serverUrl && hasCookies && jellyseerrUser) {
+    return new JellyseerrApi(serverUrl, getIntegrationHeaders("jellyseerr"));
+  }
+  return undefined;
+});
+
 /**
  * Save a signed-in request-server user and publish it. Phones call this only once their sign-in
  * exchange is still the current one (plan 5.3 rule 1).
@@ -625,40 +755,90 @@ export const storeJellyseerrUser = (user: JellyseerrUser) => {
   store.set(jellyseerrUserAtom, user);
 };
 
+export type JellyseerrImageProxyFn = (
+  path?: string,
+  filter?: string,
+  width?: number,
+  quality?: number,
+) => string;
+
+/**
+ * Lightweight hook for pure poster/avatar cards that only need Seerr's
+ * `imageProxy` URL builder. Subscribes only to the singleton `jellyseerrApiAtom`
+ * — zero `useSettings()`, zero `QueryClient` Proxy, zero `axios.create()`.
+ */
+export function useJellyseerrImageProxy(): JellyseerrImageProxyFn | undefined {
+  const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
+  return useMemo(() => {
+    if (!jellyseerrApi) return undefined;
+    return (path?: string, filter = "original", width?: number, quality = 75) =>
+      jellyseerrApi.imageProxy(path, filter, width, quality);
+  }, [jellyseerrApi]);
+}
+
+export type JellyseerrMediaItem =
+  | TvResult
+  | TvDetails
+  | MovieResult
+  | MovieDetails
+  | PersonCreditCast;
+
+export const isJellyseerrMovieOrTvResult = (
+  items: any | null | undefined,
+): items is MovieResult | TvResult => {
+  return (
+    items &&
+    Object.hasOwn(items, "mediaType") &&
+    (items.mediaType === MediaType.MOVIE || items.mediaType === MediaType.TV)
+  );
+};
+
+export const getJellyseerrTitle = (item?: JellyseerrMediaItem) => {
+  return isJellyseerrMovieOrTvResult(item)
+    ? item.mediaType === MediaType.MOVIE
+      ? item?.title
+      : item?.name
+    : item?.mediaInfo?.mediaType === MediaType.MOVIE
+      ? (item as MovieDetails)?.title
+      : (item as TvDetails)?.name;
+};
+
+export const getJellyseerrYear = (
+  item?: JellyseerrMediaItem,
+): number | undefined => {
+  const year = new Date(
+    (isJellyseerrMovieOrTvResult(item)
+      ? item.mediaType === MediaType.MOVIE
+        ? item?.releaseDate
+        : item?.firstAirDate
+      : item?.mediaInfo?.mediaType === MediaType.MOVIE
+        ? (item as MovieDetails)?.releaseDate
+        : (item as TvDetails)?.firstAirDate) || "",
+  ).getFullYear();
+  // No release date yet (or an unreadable one): no year, rather than NaN,
+  // which the title page used to show as "NaN".
+  return Number.isNaN(year) ? undefined : year;
+};
+
+export const getJellyseerrMediaType = (
+  item?: JellyseerrMediaItem,
+): MediaType => {
+  return isJellyseerrMovieOrTvResult(item)
+    ? (item.mediaType as MediaType)
+    : item?.mediaInfo?.mediaType;
+};
+
 export const useJellyseerr = () => {
-  const { settings, updateSettings } = useSettings();
+  const { updateSettings } = useSettingsActions();
   const [jellyseerrUser, setJellyseerrUser] = useAtom(jellyseerrUserAtom);
-  const customHeadersVersion = useAtomValue(customHeadersVersionAtom);
+  const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
   const queryClient = useNetworkAwareQueryClient();
-
-  // Phones: no request client until this session's policy is confirmed as an
-  // adult's (plan 5.3 rule 8). Without a client, request title pages, ratings
-  // and request buttons are not offered. The TV builds are unchanged.
-  const requestAccess = useAtomValue(requestAccessAtom);
-
-  const jellyseerrApi = useMemo(() => {
-    if (!requestAccess) return undefined;
-    const cookies = storage.get<string[]>(JELLYSEERR_COOKIES);
-    if (settings?.jellyseerrServerUrl && cookies && jellyseerrUser) {
-      return new JellyseerrApi(
-        settings.jellyseerrServerUrl,
-        getIntegrationHeaders("jellyseerr"),
-      );
-    }
-    return undefined;
-    // customHeadersVersion: rebuild the client when the headers change.
-  }, [
-    settings?.jellyseerrServerUrl,
-    jellyseerrUser,
-    customHeadersVersion,
-    requestAccess,
-  ]);
 
   const clearAllJellyseerData = useCallback(async () => {
     clearJellyseerrStorageData();
     setJellyseerrUser(undefined);
     updateSettings({ jellyseerrServerUrl: undefined });
-  }, []);
+  }, [setJellyseerrUser, updateSettings]);
 
   const requestMedia = useCallback(
     (title: string, request: MediaRequestBody, onSuccess?: () => void) => {
@@ -688,55 +868,8 @@ export const useJellyseerr = () => {
         }
       });
     },
-    [jellyseerrApi],
+    [jellyseerrApi, queryClient],
   );
-
-  const isJellyseerrMovieOrTvResult = (
-    items: any | null | undefined,
-  ): items is MovieResult | TvResult => {
-    return (
-      items &&
-      Object.hasOwn(items, "mediaType") &&
-      (items.mediaType === MediaType.MOVIE || items.mediaType === MediaType.TV)
-    );
-  };
-
-  const getTitle = (
-    item?: TvResult | TvDetails | MovieResult | MovieDetails | PersonCreditCast,
-  ) => {
-    return isJellyseerrMovieOrTvResult(item)
-      ? item.mediaType === MediaType.MOVIE
-        ? item?.title
-        : item?.name
-      : item?.mediaInfo?.mediaType === MediaType.MOVIE
-        ? (item as MovieDetails)?.title
-        : (item as TvDetails)?.name;
-  };
-
-  const getYear = (
-    item?: TvResult | TvDetails | MovieResult | MovieDetails | PersonCreditCast,
-  ): number | undefined => {
-    const year = new Date(
-      (isJellyseerrMovieOrTvResult(item)
-        ? item.mediaType === MediaType.MOVIE
-          ? item?.releaseDate
-          : item?.firstAirDate
-        : item?.mediaInfo?.mediaType === MediaType.MOVIE
-          ? (item as MovieDetails)?.releaseDate
-          : (item as TvDetails)?.firstAirDate) || "",
-    ).getFullYear();
-    // No release date yet (or an unreadable one): no year, rather than NaN,
-    // which the title page used to show as "NaN".
-    return Number.isNaN(year) ? undefined : year;
-  };
-
-  const getMediaType = (
-    item?: TvResult | TvDetails | MovieResult | MovieDetails | PersonCreditCast,
-  ): MediaType => {
-    return isJellyseerrMovieOrTvResult(item)
-      ? (item.mediaType as MediaType)
-      : item?.mediaInfo?.mediaType;
-  };
 
   const jellyseerrRegion = useMemo(
     // streamingRegion and discoverRegion exists. region doesn't
@@ -748,17 +881,28 @@ export const useJellyseerr = () => {
     return jellyseerrUser?.settings?.locale || "en";
   }, [jellyseerrUser]);
 
-  return {
-    jellyseerrApi,
-    jellyseerrUser,
-    setJellyseerrUser,
-    clearAllJellyseerData,
-    isJellyseerrMovieOrTvResult,
-    getTitle,
-    getYear,
-    getMediaType,
-    jellyseerrRegion,
-    jellyseerrLocale,
-    requestMedia,
-  };
+  return useMemo(
+    () => ({
+      jellyseerrApi,
+      jellyseerrUser,
+      setJellyseerrUser,
+      clearAllJellyseerData,
+      isJellyseerrMovieOrTvResult,
+      getTitle: getJellyseerrTitle,
+      getYear: getJellyseerrYear,
+      getMediaType: getJellyseerrMediaType,
+      jellyseerrRegion,
+      jellyseerrLocale,
+      requestMedia,
+    }),
+    [
+      jellyseerrApi,
+      jellyseerrUser,
+      setJellyseerrUser,
+      clearAllJellyseerData,
+      jellyseerrRegion,
+      jellyseerrLocale,
+      requestMedia,
+    ],
+  );
 };

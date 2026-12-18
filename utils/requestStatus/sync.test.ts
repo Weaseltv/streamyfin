@@ -1,9 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import {
+  clearAllQueueSnapshots,
+  clearQueueSnapshot,
+  QUEUE_SNAPSHOT_PREFIX,
+  QUEUE_SNAPSHOT_TTL_MS,
+  type QueueSnapshotStorage,
+  readQueueSnapshot,
+  writeQueueSnapshot,
+} from "./queueSnapshotCache";
 import { deriveRequestStage } from "./stage";
 import {
+  DETAIL_CONCURRENCY,
   httpStatus,
   lookupLibraryItemId,
   MAX_ROWS,
+  MISSING_CONCURRENCY,
+  PAGE_CONCURRENCY,
   type RequestReadApi,
   refreshOneRequest,
   replaceItem,
@@ -164,8 +176,8 @@ describe("paging", () => {
 });
 
 describe("show seasons", () => {
-  test("one detail read per show, at most four at a time", async () => {
-    const shows = Array.from({ length: 9 }, (_, i) => show(i + 1, 500 + i));
+  test("one detail read per show, up to DETAIL_CONCURRENCY at a time", async () => {
+    const shows = Array.from({ length: 13 }, (_, i) => show(i + 1, 500 + i));
     const details = Object.fromEntries(
       shows.map((s) => [
         s.id,
@@ -181,8 +193,9 @@ describe("show seasons", () => {
       details,
     });
     const r = ok(await syncOwnRequests(api, input()));
-    expect(calls.detail).toHaveLength(9);
-    expect(calls.maxInFlight).toBeLessThanOrEqual(4);
+    expect(calls.detail).toHaveLength(13);
+    expect(calls.maxInFlight).toBeLessThanOrEqual(DETAIL_CONCURRENCY);
+    expect(calls.maxInFlight).toBeGreaterThan(1);
     expect(r.items.find((i) => i.request.id === 1)?.stage.kind).toBe("READY");
     // Requests for the same show share its season read.
     expect(
@@ -435,5 +448,141 @@ describe("one request, library id", () => {
       await lookupLibraryItemId(titles, movie(1, { is4k: true })),
     ).toBeNull();
     expect(await lookupLibraryItemId(titles, show(2, 600))).toBeNull();
+  });
+});
+
+describe("parallel pagination and missing-id checks", () => {
+  test("fetches pages 2..N concurrently bounded by PAGE_CONCURRENCY", async () => {
+    const list = Array.from({ length: 360 }, (_, i) => movie(i + 1));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const skips: number[] = [];
+    const api: RequestReadApi = {
+      async listOwn({ take, skip }) {
+        skips.push(skip);
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 2));
+        inFlight--;
+        return {
+          results: list.slice(skip, skip + take),
+          pageInfo: {
+            page: Math.floor(skip / take) + 1,
+            pages: Math.ceil(list.length / take),
+          },
+        };
+      },
+      async detail() {
+        throw httpError(404);
+      },
+    };
+    const r = ok(await syncOwnRequests(api, input()));
+    expect(r.items).toHaveLength(360);
+    expect(r.complete).toBe(true);
+    expect(skips).toHaveLength(8);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(PAGE_CONCURRENCY);
+  });
+
+  test("checks missing tracked ids concurrently bounded by MISSING_CONCURRENCY", async () => {
+    const trackedIds = Array.from({ length: 12 }, (_, i) => i + 100);
+    const { api, calls } = fakeApi({ list: [] });
+    const r = ok(await syncOwnRequests(api, input({ trackedIds })));
+    expect(calls.detail).toHaveLength(12);
+    expect(calls.maxInFlight).toBeGreaterThan(1);
+    expect(calls.maxInFlight).toBeLessThanOrEqual(MISSING_CONCURRENCY);
+    expect(r.missing.size).toBe(12);
+  });
+});
+
+describe("queueSnapshotCache (Plan 5.3 Rule 3)", () => {
+  function memoryStorage(): QueueSnapshotStorage & {
+    data: Map<string, string>;
+  } {
+    const data = new Map<string, string>();
+    return {
+      data,
+      getString: (k) => data.get(k),
+      set: (k, v) => {
+        data.set(k, v);
+      },
+      remove: (k) => {
+        data.delete(k);
+      },
+      getAllKeys: () => [...data.keys()],
+    };
+  }
+
+  test("hydrates verified READY TV seasons fresh for unchanged-skip and marks non-READY stale", async () => {
+    const store = memoryStorage();
+    const readyShow = asItem(
+      show(1, 500, {
+        media: {
+          status: 4,
+          tmdbId: 500,
+          updatedAt: "x",
+          seasons: [{ seasonNumber: 1, status: 5 }],
+        },
+      }),
+    );
+    const activeMovie = asItem(movie(2));
+    writeQueueSnapshot(
+      store,
+      "scope-a",
+      ME,
+      [readyShow, activeMovie],
+      true,
+      1000,
+    );
+
+    const hydrated = readQueueSnapshot(store, "scope-a", ME, 2000);
+    expect(hydrated).not.toBeNull();
+    expect(hydrated?.items).toHaveLength(2);
+    expect(hydrated?.items[0].fresh).toBe(true);
+    expect(hydrated?.items[1].fresh).toBe(false);
+
+    // Feeding hydrated snapshot into syncOwnRequests skips /request/{id} for unchanged READY show.
+    const { api, calls } = fakeApi({
+      list: [
+        {
+          ...readyShow.request,
+          media: { ...readyShow.request.media, seasons: undefined },
+        },
+      ],
+    });
+    const r = ok(
+      await syncOwnRequests(api, input({ previous: hydrated?.items ?? [] })),
+    );
+    expect(calls.detail).toEqual([2]); // only checks missing active movie, NOT readyShow 1!
+    expect(r.items.find((i) => i.request.id === 1)?.stage.kind).toBe("READY");
+  });
+
+  test("enforces ownership, TTL, and full wipe on logout/switch/kid", () => {
+    const store = memoryStorage();
+    const own = asItem(movie(1));
+    const other = asItem(movie(2, { requestedBy: { id: 999 } }));
+    writeQueueSnapshot(store, "scope-a", ME, [own, other], true, 1000);
+    writeQueueSnapshot(store, "scope-b", 999, [other], true, 1000);
+
+    // Wrong seerrUserId is rejected.
+    expect(readQueueSnapshot(store, "scope-a", 999, 2000)).toBeNull();
+    // Other user's item never stored/returned.
+    expect(readQueueSnapshot(store, "scope-a", ME, 2000)?.items).toHaveLength(
+      1,
+    );
+    // Expired snapshot is rejected.
+    expect(
+      readQueueSnapshot(store, "scope-a", ME, 1000 + QUEUE_SNAPSHOT_TTL_MS + 1),
+    ).toBeNull();
+
+    // Clear single scope leaves others intact until clearAllQueueSnapshots runs.
+    clearQueueSnapshot(store, "scope-a");
+    expect(readQueueSnapshot(store, "scope-a", ME, 2000)).toBeNull();
+    expect(readQueueSnapshot(store, "scope-b", 999, 2000)).not.toBeNull();
+
+    clearAllQueueSnapshots(store);
+    expect(
+      [...store.data.keys()].filter((k) => k.startsWith(QUEUE_SNAPSHOT_PREFIX)),
+    ).toEqual([]);
   });
 });

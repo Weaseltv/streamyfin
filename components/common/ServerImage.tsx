@@ -4,7 +4,8 @@ import {
   type ImageProps,
   type ImageSource,
 } from "expo-image";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
+import { Platform } from "react-native";
 import { useHeadersForUrl } from "@/hooks/useHeadersForUrl";
 import {
   getHeadersForUrl,
@@ -12,9 +13,27 @@ import {
   optionsWithOptionalHeaders,
 } from "@/utils/customHeaders";
 
-function ServerImage({ source, ...props }: ImageProps) {
+function serializeHeadersKey(headers?: Record<string, string>): string {
+  if (!headers) return "";
+  const entries = Object.entries(headers);
+  if (entries.length === 0) return "";
+  if (entries.length === 1) return `${entries[0][0]}=${entries[0][1]}`;
+  return entries
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
+}
+
+const ServerImage = memo(function ServerImage({
+  source,
+  cachePolicy,
+  ...props
+}: ImageProps) {
   const objectSource =
-    source && !Array.isArray(source) && typeof source === "object"
+    source &&
+    !Array.isArray(source) &&
+    typeof source === "object" &&
+    "uri" in source
       ? (source as ImageSource)
       : undefined;
   const uri = typeof source === "string" ? source : objectSource?.uri;
@@ -25,15 +44,59 @@ function ServerImage({ source, ...props }: ImageProps) {
     objectSource?.headers ? undefined : uri,
   );
 
+  const effectiveHeaders = objectSource?.headers ?? resolvedHeaders;
+  const headersKey = serializeHeadersKey(effectiveHeaders);
+  const cacheKey = objectSource?.cacheKey;
+
+  // Stabilize plain `{ uri, headers?, cacheKey? }` objects (and string URIs
+  // that need custom headers) strictly by primitive `[uri, headersKey, cacheKey]`
+  // so fresh inline `source={{ uri }}` objects from parent re-renders do not
+  // defeat ExpoImage's PureComponent check or trigger Fabric `view.reload()`.
+  const isSimpleUriSource =
+    (typeof source === "string" && Boolean(resolvedHeaders)) ||
+    (objectSource !== undefined &&
+      objectSource.width === undefined &&
+      objectSource.height === undefined &&
+      objectSource.blurhash === undefined &&
+      objectSource.thumbhash === undefined &&
+      objectSource.isAnimated === undefined &&
+      objectSource.webMaxViewportWidth === undefined);
+
+  const stableSimpleSource = useMemo<ImageSource | undefined>(() => {
+    if (!isSimpleUriSource || !uri) return undefined;
+    const next: ImageSource = { uri };
+    if (effectiveHeaders) next.headers = effectiveHeaders;
+    if (cacheKey !== undefined) next.cacheKey = cacheKey;
+    return next;
+    // headersKey encodes effectiveHeaders' exact key/value pairs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSimpleUriSource, uri, headersKey, cacheKey]);
+
   const sourceWithHeaders = useMemo(() => {
+    if (isSimpleUriSource) {
+      return stableSimpleSource;
+    }
     if (!resolvedHeaders || !uri) return source;
     return typeof source === "string"
       ? { uri: source, headers: resolvedHeaders }
       : { ...(source as ImageSource), headers: resolvedHeaders };
-  }, [source, uri, resolvedHeaders]);
+  }, [isSimpleUriSource, stableSimpleSource, source, uri, resolvedHeaders]);
 
-  return <ExpoImage source={sourceWithHeaders} {...props} />;
-}
+  // expo-image defaults to `.disk` on iOS, skipping the 128 MB RAM cache
+  // configured in app/_layout.tsx. Default mobile images to `"memory-disk"`
+  // while leaving TV builds (8 MB RAM cap) and explicit caller overrides alone.
+  const effectiveCachePolicy = Platform.isTV
+    ? cachePolicy
+    : (cachePolicy ?? "memory-disk");
+
+  return (
+    <ExpoImage
+      source={sourceWithHeaders}
+      cachePolicy={effectiveCachePolicy}
+      {...props}
+    />
+  );
+});
 
 /**
  * `Image.prefetch` with the headers configured for the Jellyfin server, so a

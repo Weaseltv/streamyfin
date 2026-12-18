@@ -1,5 +1,5 @@
-import { useSegments } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useAtomValue } from "jotai";
+import { memo, useEffect, useMemo, useState } from "react";
 import { AccessibilityInfo, AppState, StyleSheet, View } from "react-native";
 import Animated, {
   type SharedValue,
@@ -9,8 +9,18 @@ import Animated, {
 } from "react-native-reanimated";
 import { useChristmas } from "@/components/common/Christmas";
 import { useNativePlayer } from "@/providers/NativePlayerProvider";
-import { canShowSnow } from "@/utils/christmas";
-import { type Snowflake, snowField, snowPose } from "@/utils/snowfall";
+import {
+  MAX_MOBILE_SNOWFLAKES,
+  type Snowflake,
+  snowBreeze,
+  snowField,
+  snowPose,
+} from "@/utils/snowfall";
+import {
+  isPlayerRouteAtom,
+  isSnowfallPausedForTransition,
+  subscribeSnowfallTransition,
+} from "@/utils/snowfallTransition";
 
 const textures = [
   require("@/assets/images/christmas/Flurry0.png"),
@@ -21,17 +31,19 @@ const textures = [
   require("@/assets/images/christmas/Crystal2.png"),
 ];
 
-function Flake({
+const Flake = memo(function Flake({
   flake,
   height,
   time,
+  breeze,
 }: {
   flake: Snowflake;
   height: number;
   time: SharedValue<number>;
+  breeze: SharedValue<number>;
 }) {
   const style = useAnimatedStyle(() => {
-    const pose = snowPose(flake, time.value, height);
+    const pose = snowPose(flake, time.value, height, breeze.value);
     return {
       opacity: pose.opacity,
       transform: [
@@ -59,19 +71,44 @@ function Flake({
       ]}
     />
   );
-}
+});
 
 function SnowLayer({ width, height }: { width: number; height: number }) {
-  const flakes = useMemo(() => snowField(width, height), [width, height]);
-  // One clock on the UI thread. No JS timers or React state updates per frame.
+  const flakes = useMemo(
+    () => snowField(width, height, MAX_MOBILE_SNOWFLAKES),
+    [width, height],
+  );
+  // One clock + one hoisted breeze value on the UI thread. No JS timers or
+  // React state updates per frame, and paused during push/pop transitions.
   const time = useSharedValue(0);
-  useFrameCallback(({ timestamp }) => {
+  const breeze = useSharedValue(0);
+  const frameCallback = useFrameCallback(({ timestamp }) => {
     if (timestamp - time.value * 1000 >= 32) {
-      time.value = timestamp / 1000;
+      const seconds = timestamp / 1000;
+      breeze.value = snowBreeze(seconds);
+      time.value = seconds;
     }
-  });
+  }, !isSnowfallPausedForTransition());
+
+  useEffect(() => {
+    frameCallback.setActive(!isSnowfallPausedForTransition());
+    const unsubscribe = subscribeSnowfallTransition((paused) => {
+      frameCallback.setActive(!paused);
+    });
+    return () => {
+      unsubscribe();
+      frameCallback.setActive(false);
+    };
+  }, [frameCallback]);
+
   return flakes.map((flake, index) => (
-    <Flake key={index} flake={flake} time={time} height={height} />
+    <Flake
+      key={index}
+      flake={flake}
+      time={time}
+      breeze={breeze}
+      height={height}
+    />
   ));
 }
 
@@ -119,9 +156,9 @@ function ActiveSnowfall() {
 }
 
 export function ChristmasSnowfall() {
-  const segments = useSegments();
+  const isPlayerRoute = useAtomValue(isPlayerRouteAtom);
   const { isActive } = useNativePlayer();
-  return useChristmas() && canShowSnow(segments, isActive) ? (
+  return useChristmas() && !isActive && !isPlayerRoute ? (
     <ActiveSnowfall />
   ) : null;
 }

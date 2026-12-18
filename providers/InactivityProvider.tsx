@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
 } from "react";
 import { AppState, type AppStateStatus, Platform } from "react-native";
@@ -24,6 +25,12 @@ const InactivityContext = createContext<InactivityContextValue | undefined>(
   undefined,
 );
 
+const NOOP_INACTIVITY: InactivityContextValue = {
+  resetInactivityTimer: () => {},
+  pauseInactivityTimer: () => {},
+  resumeInactivityTimer: () => {},
+};
+
 /**
  * TV-only provider that tracks user inactivity and auto-logs out
  * when the configured timeout is exceeded.
@@ -33,9 +40,16 @@ const InactivityContext = createContext<InactivityContextValue | undefined>(
  * - Resets timer on any focus change (via resetInactivityTimer)
  * - Pauses timer during video playback (via pauseInactivityTimer/resumeInactivityTimer)
  * - Handles app backgrounding: logs out immediately if timeout exceeded while away
- * - No-op on mobile platforms
+ * - Zero-overhead passthrough on mobile platforms
  */
 export const InactivityProvider: React.FC<{ children: ReactNode }> = ({
+  children,
+}) => {
+  if (!Platform.isTV) return <>{children}</>;
+  return <TVInactivityProvider>{children}</TVInactivityProvider>;
+};
+
+const TVInactivityProvider: React.FC<{ children: ReactNode }> = ({
   children,
 }) => {
   const { settings } = useSettings();
@@ -188,11 +202,14 @@ export const InactivityProvider: React.FC<{ children: ReactNode }> = ({
     }
   }, []);
 
-  const contextValue: InactivityContextValue = {
-    resetInactivityTimer,
-    pauseInactivityTimer,
-    resumeInactivityTimer,
-  };
+  const contextValue = useMemo<InactivityContextValue>(
+    () => ({
+      resetInactivityTimer,
+      pauseInactivityTimer,
+      resumeInactivityTimer,
+    }),
+    [resetInactivityTimer, pauseInactivityTimer, resumeInactivityTimer],
+  );
 
   return (
     <InactivityContext.Provider value={contextValue}>
@@ -203,19 +220,9 @@ export const InactivityProvider: React.FC<{ children: ReactNode }> = ({
 
 /**
  * Hook to access the inactivity timer controls.
- * Returns no-op functions if not within the provider (safe on mobile).
+ * Returns a stable no-op object if not within the provider (safe on mobile).
  */
 export const useInactivity = (): InactivityContextValue => {
   const context = useContext(InactivityContext);
-
-  // Return no-ops if not within provider (e.g., on mobile)
-  if (!context) {
-    return {
-      resetInactivityTimer: () => {},
-      pauseInactivityTimer: () => {},
-      resumeInactivityTimer: () => {},
-    };
-  }
-
-  return context;
+  return context ?? NOOP_INACTIVITY;
 };

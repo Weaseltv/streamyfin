@@ -165,11 +165,13 @@ export async function downloadCoverImage(
     item,
     api,
     variant: "Primary",
-    quality: 90,
-    width: 500,
+    quality: 80,
+    width: 256,
   });
   if (!source?.uri) return undefined;
-  const file = new File(Paths.cache, `${context.prefix}_cover.jpg`);
+  const thumbnailsDir = new Directory(Paths.document, "thumbnails");
+  thumbnailsDir.create({ intermediates: true, idempotent: true });
+  const file = new File(thumbnailsDir, `${item.Id}.jpg`);
   own(context, file);
   await downloadPreparationFile(
     source.uri,
@@ -177,10 +179,11 @@ export async function downloadCoverImage(
     getJellyfinHeadersForUrl(source.uri, api.basePath),
     stage,
   );
-  const base64 = await file.base64();
   stage.assertActive();
-  file.delete();
-  return { key: item.Id, base64 };
+  // Store the local `file://` URI so expo-image streams directly from disk
+  // instead of shuttling 100 KB base64 strings through MMKV -> JS -> JSI.
+  // Existing MMKV base64 strings remain supported by `resolveDownloadedThumbnailUri`.
+  return { key: item.Id, base64: file.uri };
 }
 export async function downloadSeriesImage(
   item: BaseItemDto,
@@ -194,7 +197,13 @@ export async function downloadSeriesImage(
     storage.getString(item.SeriesId)
   )
     return undefined;
-  const url = getPrimaryImageUrlById({ api, id: item.SeriesId });
+  const url = getPrimaryImageUrlById({
+    api,
+    id: item.SeriesId,
+    width: 256,
+    quality: 80,
+    tag: item.SeriesPrimaryImageTag,
+  });
   if (!url) return undefined;
   const file = new File(Paths.cache, `${context.prefix}_series.jpg`);
   own(context, file);

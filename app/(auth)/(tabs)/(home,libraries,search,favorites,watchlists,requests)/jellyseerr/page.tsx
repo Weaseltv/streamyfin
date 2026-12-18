@@ -1,8 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import { BottomSheetModal, BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import type { BottomSheetModalMethods } from "@gorhom/bottom-sheet/lib/typescript/types";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useNavigation } from "expo-router";
+import { useAtomValue } from "jotai";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,9 +32,15 @@ import JellyseerrSeasons from "@/components/series/JellyseerrSeasons";
 import { ItemActions } from "@/components/series/SeriesActions";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import { FontFace, Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
 import { useDismissKeyboardOnLeave } from "@/hooks/useDismissKeyboardOnLeave";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import {
+  type JellyseerrApi,
+  jellyseerrApiAtom,
+  jellyseerrUserAtom,
+  SEERR_IMAGE_SIZES,
+} from "@/hooks/useJellyseerr";
 import { useOpenRequestRow, useRequestQueue } from "@/hooks/useRequestStatus";
 import {
   toastSubmitError,
@@ -63,6 +70,8 @@ import type {
   TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
+import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
+import { phoneSignal } from "@/utils/query/phoneSignal";
 import {
   initialSeasonSelection,
   type RequestSeason,
@@ -73,6 +82,154 @@ import {
   ownRequestForTitle,
   titleStageAction,
 } from "@/utils/requestStatus/titlePage";
+import { useTappedSeerrCard } from "@/utils/tappedSeerrCard";
+
+const ReportIssueSheet: React.FC<{
+  sheetRef: React.RefObject<BottomSheetModal | null>;
+  jellyseerrApi: JellyseerrApi | undefined;
+  mediaInfoId: number | undefined;
+  openNonce: number;
+}> = ({ sheetRef, jellyseerrApi, mediaInfoId, openNonce }) => {
+  const { t } = useTranslation();
+  const [issueType, setIssueType] = useState<IssueType>();
+  const [issueMessage, setIssueMessage] = useState<string>();
+  const [issueTypeDropdownOpen, setIssueTypeDropdownOpen] = useState(false);
+
+  useEffect(() => {
+    if (openNonce > 0) {
+      sheetRef.current?.present();
+    }
+  }, [openNonce, sheetRef]);
+
+  const submitIssue = useCallback(() => {
+    if (issueType && issueMessage && mediaInfoId != null) {
+      jellyseerrApi
+        ?.submitIssue(mediaInfoId, Number(issueType), issueMessage)
+        .then(() => {
+          setIssueType(undefined);
+          setIssueMessage(undefined);
+          sheetRef.current?.close();
+        });
+    }
+  }, [jellyseerrApi, mediaInfoId, issueType, issueMessage, sheetRef]);
+
+  const handleIssueModalDismiss = useCallback(() => {
+    setIssueTypeDropdownOpen(false);
+  }, []);
+
+  const issueTypeOptionGroups = useMemo(
+    () => [
+      {
+        title: t("jellyseerr.types"),
+        options: Object.entries(IssueTypeName)
+          .reverse()
+          .map(([key, value]) => ({
+            type: "radio" as const,
+            label: value,
+            value: key,
+            selected: key === String(issueType),
+            onPress: () => setIssueType(key as unknown as IssueType),
+          })),
+      },
+    ],
+    [issueType, t],
+  );
+
+  return (
+    <BottomSheetModal
+      ref={sheetRef}
+      enableDynamicSizing
+      {...neonSheetModalProps}
+      stackBehavior='push'
+      onDismiss={handleIssueModalDismiss}
+    >
+      <NeonSheet
+        eyebrow={t("jellyseerr.report_issue_button")}
+        title={t("jellyseerr.whats_wrong")}
+        accent={NeonBoard.warn}
+        onClose={() => sheetRef.current?.close()}
+        primary={
+          <Button accent={NeonBoard.warn} onPress={submitIssue}>
+            {t("jellyseerr.submit_button")}
+          </Button>
+        }
+      >
+        <PlatformDropdown
+          groups={issueTypeOptionGroups}
+          trigger={
+            <View
+              style={{
+                minHeight: 52,
+                paddingLeft: Sizes.rowLead,
+                paddingRight: Sizes.gutter,
+                flexDirection: "row",
+                alignItems: "center",
+                backgroundColor: NeonBoard.card2,
+                borderBottomWidth: 1,
+                borderBottomColor: NeonBoard.line,
+              }}
+            >
+              <Text variant='rowTitle' style={{ flex: 1 }}>
+                {t("jellyseerr.issue_type")}
+              </Text>
+              <Text
+                variant='rowTitle'
+                accent={NeonBoard.warn}
+                numberOfLines={1}
+                style={{ maxWidth: "55%", fontSize: 14 }}
+              >
+                {issueType
+                  ? IssueTypeName[issueType]
+                  : t("jellyseerr.select_an_issue")}
+              </Text>
+              <Feather
+                name='chevron-down'
+                size={16}
+                color={NeonBoard.warn}
+                style={{ marginLeft: 6 }}
+              />
+            </View>
+          }
+          title={t("jellyseerr.types")}
+          open={issueTypeDropdownOpen}
+          onOpenChange={setIssueTypeDropdownOpen}
+        />
+        <View
+          style={{
+            marginHorizontal: Sizes.gutter,
+            marginTop: 12,
+            minHeight: 96,
+            padding: 12,
+            backgroundColor: NeonBoard.card2,
+            borderWidth: 1,
+            borderColor: NeonBoard.line2,
+          }}
+        >
+          <BottomSheetTextInput
+            multiline
+            maxLength={254}
+            style={{
+              color: NeonBoard.text,
+              ...FontFace.body,
+              fontSize: 18,
+              minHeight: 72,
+              textAlignVertical: "top",
+            }}
+            selectionColor={NeonBoard.warn}
+            cursorColor={NeonBoard.warn}
+            clearButtonMode='always'
+            placeholder={t("jellyseerr.describe_the_issue")}
+            placeholderTextColor={NeonBoard.low}
+            // Issue with multiline + Textinput inside a portal
+            // https://github.com/callstack/react-native-paper/issues/1668
+            defaultValue={issueMessage}
+            onChangeText={setIssueMessage}
+          />
+        </View>
+      </NeonSheet>
+    </BottomSheetModal>
+  );
+};
 
 // Mobile page component
 const MobilePage: React.FC = () => {
@@ -86,55 +243,170 @@ const MobilePage: React.FC = () => {
   const queue = useRequestQueue();
   const openRequestRow = useOpenRequestRow();
 
-  const { mediaTitle, releaseYear, posterSrc, mediaType, ...result } =
-    params as unknown as {
-      mediaTitle: string;
-      releaseYear: number;
-      canRequest: string;
-      posterSrc: string;
-      mediaType: MediaType;
-    } & Partial<MovieResult | TvResult | MovieDetails | TvDetails>;
+  const {
+    mediaTitle,
+    releaseYear,
+    posterSrc,
+    mediaType,
+    card: cardParam,
+    ...result
+  } = params as unknown as {
+    mediaTitle?: string;
+    releaseYear?: string | number;
+    canRequest?: string;
+    posterSrc?: string;
+    mediaType: MediaType;
+    card?: string | string[];
+  } & Partial<MovieResult | TvResult | MovieDetails | TvDetails>;
 
   const navigation = useNavigation();
-  const { jellyseerrApi, jellyseerrUser, requestMedia } = useJellyseerr();
+  const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
+  const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
 
-  const [issueType, setIssueType] = useState<IssueType>();
-  const [issueMessage, setIssueMessage] = useState<string>();
+  const numericId = useMemo(() => {
+    const n = Number(result.id);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  }, [result.id]);
+
+  const tappedCard = useTappedSeerrCard(
+    mediaType,
+    numericId,
+    cardParam,
+    !Platform.isTV && onlineManager.isOnline(),
+  );
+
   const [requestBody, _setRequestBody] = useState<MediaRequestBody>();
-  const [issueTypeDropdownOpen, setIssueTypeDropdownOpen] = useState(false);
+  const [advancedModalMounted, setAdvancedModalMounted] = useState(false);
+  const [advancedModalOpen, setAdvancedModalOpen] = useState(false);
+  const [seasonSheetMounted, setSeasonSheetMounted] = useState(false);
+  const [issueModalOpenNonce, setIssueModalOpenNonce] = useState(0);
+  const pendingSeasonsRef = useRef<number[] | null>(null);
   const advancedReqModalRef = useRef<BottomSheetModalMethods>(null);
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
   const seasonSheetRef = useRef<RequestSeasonsSheetHandle>(null);
 
   const {
     data: details,
-    isFetching,
     isLoading,
     refetch,
   } = useQuery({
-    enabled: !!jellyseerrApi && !!result && !!result.id,
-    queryKey: ["jellyseerr", "detail", mediaType, result.id],
-    staleTime: 0,
-    refetchOnMount: true,
+    enabled: !!jellyseerrApi && numericId !== undefined,
+    queryKey: ["jellyseerr", "detail", mediaType, numericId],
+    staleTime: Freshness.default,
     refetchOnReconnect: true,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
     retryOnMount: true,
-    refetchInterval: 0,
-    queryFn: async () => {
+    queryFn: async (ctx) => {
+      const signal = phoneSignal(ctx, Platform.isTV);
       return mediaType === MediaType.MOVIE
-        ? jellyseerrApi?.movieDetails(result.id!)
-        : jellyseerrApi?.tvDetails(result.id!);
+        ? jellyseerrApi?.movieDetails(numericId!, signal)
+        : jellyseerrApi?.tvDetails(numericId!, signal);
     },
   });
 
+  const displayTitle = useMemo(() => {
+    const fromDetails =
+      mediaType === MediaType.MOVIE
+        ? (details as MovieDetails | undefined)?.title
+        : (details as TvDetails | undefined)?.name;
+    return fromDetails || tappedCard?.title || mediaTitle || "";
+  }, [details, mediaType, tappedCard?.title, mediaTitle]);
+
+  const displayYear = useMemo(() => {
+    const date =
+      mediaType === MediaType.MOVIE
+        ? (details as MovieDetails | undefined)?.releaseDate
+        : (details as TvDetails | undefined)?.firstAirDate;
+    const fromDetails = date ? new Date(date).getFullYear() : Number.NaN;
+    if (!Number.isNaN(fromDetails)) return fromDetails;
+    if (tappedCard?.releaseYear !== undefined) return tappedCard.releaseYear;
+    const fromParam = releaseYear ? Number(releaseYear) : Number.NaN;
+    return !Number.isNaN(fromParam) ? fromParam : undefined;
+  }, [details, mediaType, tappedCard?.releaseYear, releaseYear]);
+
+  const backdropPath =
+    details?.backdropPath || tappedCard?.backdropPath || result.backdropPath;
+  const backdropUri = useMemo(
+    () =>
+      backdropPath
+        ? jellyseerrApi?.imageProxy(
+            backdropPath,
+            SEERR_IMAGE_SIZES.backdrop.filter,
+            SEERR_IMAGE_SIZES.backdrop.width,
+          )
+        : undefined,
+    [backdropPath, jellyseerrApi],
+  );
+
+  const resolvedPosterPath =
+    details?.posterPath || tappedCard?.posterPath || result.posterPath;
+  const posterUri = useMemo(
+    () =>
+      tappedCard?.posterSrc ||
+      posterSrc ||
+      (resolvedPosterPath
+        ? jellyseerrApi?.imageProxy(
+            resolvedPosterPath,
+            SEERR_IMAGE_SIZES.poster.filter,
+            SEERR_IMAGE_SIZES.poster.width,
+          )
+        : undefined),
+    [tappedCard?.posterSrc, posterSrc, resolvedPosterPath, jellyseerrApi],
+  );
+
+  const displayOverview =
+    details?.overview || tappedCard?.overview || result.overview;
+
+  const ratingsResult = useMemo(
+    () => ({
+      id: numericId,
+      mediaType,
+      voteAverage:
+        details?.voteAverage ?? tappedCard?.voteAverage ?? result.voteAverage,
+      voteCount:
+        details?.voteCount ?? tappedCard?.voteCount ?? result.voteCount,
+    }),
+    [
+      numericId,
+      mediaType,
+      details?.voteAverage,
+      details?.voteCount,
+      tappedCard?.voteAverage,
+      tappedCard?.voteCount,
+      result.voteAverage,
+      result.voteCount,
+    ],
+  );
+
+  const jellyseerrTimingId =
+    numericId !== undefined ? `${mediaType}:${numericId}` : undefined;
+  useNavTimingStage(
+    "jellyseerr",
+    jellyseerrTimingId,
+    "content",
+    Boolean(displayTitle || details || tappedCard),
+  );
+  useNavTimingStage("jellyseerr", jellyseerrTimingId, "full", Boolean(details));
+
+  // Strictly gated on server `details` (Plan 5.3 Rule 8: never submit from tappedCard.mediaInfo).
   const [canRequest, hasAdvancedRequestPermission] =
     useJellyseerrCanRequest(details);
 
-  const title = {
-    id: Number(result.id),
-    mediaType,
-    mediaInfo: details?.mediaInfo,
-  };
+  // Feed `details?.mediaInfo ?? tappedCard?.mediaInfo` so TitleClient.detail() runs in parallel.
+  const rawMediaInfo = details?.mediaInfo ?? tappedCard?.mediaInfo;
+  const title = useMemo(
+    () => ({
+      id: numericId ?? 0,
+      mediaType,
+      mediaInfo: rawMediaInfo
+        ? {
+            status: rawMediaInfo.status ?? undefined,
+            mediaType: rawMediaInfo.mediaType,
+          }
+        : undefined,
+    }),
+    [numericId, mediaType, rawMediaInfo],
+  );
   const progressFor = useTitleProgress([title], "detail");
   const status = useTitleStatus(progressFor(title), canRequest);
 
@@ -178,29 +450,25 @@ const MobilePage: React.FC = () => {
     }
   }, [jellyseerrApi, pendingRequest, refetch, t]);
 
-  const submitIssue = useCallback(() => {
-    if (result.id && issueType && issueMessage && details) {
-      jellyseerrApi
-        ?.submitIssue(details.mediaInfo.id, Number(issueType), issueMessage)
-        .then(() => {
-          setIssueType(undefined);
-          setIssueMessage(undefined);
-          bottomSheetModalRef?.current?.close();
-        });
-    }
-  }, [jellyseerrApi, details, result, issueType, issueMessage]);
-
-  const handleIssueModalDismiss = useCallback(() => {
-    setIssueTypeDropdownOpen(false);
+  const setRequestBody = useCallback((body: MediaRequestBody) => {
+    _setRequestBody(body);
+    setAdvancedModalMounted(true);
+    setAdvancedModalOpen(true);
   }, []);
 
-  const setRequestBody = useCallback(
-    (body: MediaRequestBody) => {
-      _setRequestBody(body);
-      advancedReqModalRef?.current?.present?.();
-    },
-    [requestBody, _setRequestBody, advancedReqModalRef],
-  );
+  useEffect(() => {
+    if (advancedModalMounted && advancedModalOpen && requestBody) {
+      advancedReqModalRef.current?.present?.();
+    }
+  }, [advancedModalMounted, advancedModalOpen, requestBody]);
+
+  useEffect(() => {
+    if (seasonSheetMounted && pendingSeasonsRef.current) {
+      const selected = pendingSeasonsRef.current;
+      pendingSeasonsRef.current = null;
+      seasonSheetRef.current?.present(selected);
+    }
+  }, [seasonSheetMounted]);
 
   // Season rows for the request sheets: TMDB seasons without specials, with the Seerr status of
   // each (available / requested ones are shown but not selectable).
@@ -217,34 +485,42 @@ const MobilePage: React.FC = () => {
   // until Submit.
   const openSeasonPicker = useCallback(
     (start: SeasonPickerStart) => {
+      if (numericId === undefined) return;
       const selected = initialSeasonSelection(requestSeasons ?? [], start);
       if (hasAdvancedRequestPermission) {
         setRequestBody({
-          mediaId: Number(result.id!),
+          mediaId: numericId,
           mediaType: MediaType.TV,
           tvdbId: details?.externalIds?.tvdbId,
           seasons: selected,
         });
         return;
       }
-      seasonSheetRef.current?.present(selected);
+      if (seasonSheetMounted) {
+        seasonSheetRef.current?.present(selected);
+      } else {
+        pendingSeasonsRef.current = selected;
+        setSeasonSheetMounted(true);
+      }
     },
     [
+      numericId,
       requestSeasons,
       hasAdvancedRequestPermission,
       setRequestBody,
-      result.id,
       details,
+      seasonSheetMounted,
     ],
   );
 
   const request = useCallback(async () => {
+    if (numericId === undefined) return;
     if (mediaType === MediaType.TV) {
       openSeasonPicker("none");
       return;
     }
     const body: MediaRequestBody = {
-      mediaId: Number(result.id!),
+      mediaId: numericId,
       mediaType: mediaType!,
       tvdbId: details?.externalIds?.tvdbId,
     };
@@ -254,21 +530,25 @@ const MobilePage: React.FC = () => {
       return;
     }
 
-    submit(body, { title: mediaTitle, posterUrl: posterSrc, year: releaseYear })
+    submit(body, {
+      title: displayTitle,
+      posterUrl: posterUri,
+      year: displayYear,
+    })
       .then(() => refetch())
       .catch(toastSubmitError);
   }, [
+    numericId,
     submit,
-    posterSrc,
-    releaseYear,
+    posterUri,
+    displayYear,
     details,
-    result,
-    requestMedia,
     hasAdvancedRequestPermission,
-    mediaTitle,
+    displayTitle,
     refetch,
     mediaType,
     openSeasonPicker,
+    setRequestBody,
   ]);
 
   const accent = jellyseerrTypeAccent(mediaType);
@@ -277,38 +557,16 @@ const MobilePage: React.FC = () => {
   const ownRequest = useMemo(
     () =>
       queue.verified
-        ? ownRequestForTitle(
-            queue.items,
-            mediaType,
-            result.id ? Number(result.id) : null,
-          )
+        ? ownRequestForTitle(queue.items, mediaType, numericId ?? null)
         : null,
-    [queue.verified, queue.items, mediaType, result.id],
+    [queue.verified, queue.items, mediaType, numericId],
   );
 
   const isAnime = useMemo(
     () =>
-      (details?.keywords.some((k) => k.id === ANIME_KEYWORD_ID) || false) &&
+      (details?.keywords?.some((k) => k.id === ANIME_KEYWORD_ID) || false) &&
       mediaType === MediaType.TV,
-    [details],
-  );
-
-  const issueTypeOptionGroups = useMemo(
-    () => [
-      {
-        title: t("jellyseerr.types"),
-        options: Object.entries(IssueTypeName)
-          .reverse()
-          .map(([key, value]) => ({
-            type: "radio" as const,
-            label: value,
-            value: key,
-            selected: key === String(issueType),
-            onPress: () => setIssueType(key as unknown as IssueType),
-          })),
-      },
-    ],
-    [issueType, t],
+    [details, mediaType],
   );
 
   useEffect(() => {
@@ -317,7 +575,9 @@ const MobilePage: React.FC = () => {
         headerRight: () => <ItemActions item={details} />,
       });
     }
-  }, [details]);
+  }, [details, navigation]);
+
+  const blockingInitialLoad = !details && isLoading;
 
   return (
     <View
@@ -333,20 +593,16 @@ const MobilePage: React.FC = () => {
         headerHeight={300}
         headerImage={
           <View>
-            {result.backdropPath ? (
+            {backdropUri ? (
               <Image
                 cachePolicy={"memory-disk"}
-                transition={300}
+                recyclingKey={backdropUri}
+                transition={0}
                 style={{
                   width: "100%",
                   height: "100%",
                 }}
-                source={{
-                  uri: jellyseerrApi?.imageProxy(
-                    result.backdropPath,
-                    "w1920_and_h800_multi_faces",
-                  ),
-                }}
+                source={{ uri: backdropUri }}
               />
             ) : (
               <View
@@ -379,13 +635,8 @@ const MobilePage: React.FC = () => {
               >
                 <View style={{ flex: 1 }}>
                   <JellyserrRatings
-                    result={
-                      result as
-                        | MovieResult
-                        | TvResult
-                        | MovieDetails
-                        | TvDetails
-                    }
+                    result={ratingsResult}
+                    mediaType={mediaType}
                   />
                   <Text variant='eyebrow' accent={accent} numberOfLines={1}>
                     {`${t("search.discover")} · ${
@@ -400,11 +651,13 @@ const MobilePage: React.FC = () => {
                     numberOfLines={3}
                     style={{ marginTop: 2 }}
                   >
-                    {mediaTitle}
+                    {displayTitle}
                   </Text>
-                  <Text variant='meta' muted style={{ marginTop: 4 }}>
-                    {releaseYear}
-                  </Text>
+                  {displayYear !== undefined ? (
+                    <Text variant='meta' muted style={{ marginTop: 4 }}>
+                      {displayYear}
+                    </Text>
+                  ) : null}
                 </View>
                 <View
                   style={{
@@ -416,15 +669,16 @@ const MobilePage: React.FC = () => {
                     overflow: "hidden",
                   }}
                 >
-                  <Image
-                    style={{ width: "100%", height: "100%" }}
-                    cachePolicy={"memory-disk"}
-                    transition={300}
-                    contentFit='cover'
-                    source={{
-                      uri: posterSrc,
-                    }}
-                  />
+                  {posterUri ? (
+                    <Image
+                      style={{ width: "100%", height: "100%" }}
+                      cachePolicy={"memory-disk"}
+                      recyclingKey={posterUri}
+                      transition={0}
+                      contentFit='cover'
+                      source={{ uri: posterUri }}
+                    />
+                  ) : null}
                 </View>
               </View>
               <View>
@@ -433,21 +687,14 @@ const MobilePage: React.FC = () => {
                   genres={details?.genres?.map((g) => g.name) || []}
                 />
               </View>
-              {status && !isFetching && (
+              {status && (!blockingInitialLoad || !!ownRequest) && (
                 <TitleNotice
                   status={ownRequest ? { ...status, blocked: false } : status}
                 />
               )}
-              {isLoading || isFetching ? (
-                <Button
-                  loading={true}
-                  disabled={true}
-                  accent={sectionAccent("requests")}
-                  style={{ marginTop: 16 }}
-                />
-              ) : ownRequest ? (
-                // The member's own request: its stage, opening the library title when ready,
-                // otherwise the queue on that row (plan 5.8). Seasons can still be requested below.
+              {ownRequest ? (
+                // The member's own verified request renders immediately without waiting for `details`.
+                // Opens the library title when ready, otherwise the queue on that row (plan 5.8).
                 <Button
                   accent={sectionAccent("requests")}
                   onPress={() => {
@@ -457,6 +704,10 @@ const MobilePage: React.FC = () => {
                       return;
                     }
                     const inRequests = itemOrigin === "(requests)";
+                    markNavStart(
+                      ownRequest.request.type === "tv" ? "series" : "item",
+                      action.itemId,
+                    );
                     router.push(
                       ownRequest.request.type === "tv"
                         ? {
@@ -497,6 +748,13 @@ const MobilePage: React.FC = () => {
                         ownRequest.stage.label.params,
                       )}
                 </Button>
+              ) : blockingInitialLoad ? (
+                <Button
+                  loading={true}
+                  disabled={true}
+                  accent={sectionAccent("requests")}
+                  style={{ marginTop: 16 }}
+                />
               ) : canRequest ? (
                 <Button
                   accent={sectionAccent("requests")}
@@ -523,7 +781,7 @@ const MobilePage: React.FC = () => {
                         variant='border'
                         color='white'
                         style={{ flex: 1 }}
-                        onPress={() => bottomSheetModalRef?.current?.present()}
+                        onPress={() => setIssueModalOpenNonce((n) => n + 1)}
                         iconLeft={
                           <Feather
                             name='alert-triangle'
@@ -542,6 +800,13 @@ const MobilePage: React.FC = () => {
                         // Opened from the Requests tab, the library title stays
                         // inside it; from any other tab, Search as before.
                         const inRequests = itemOrigin === "(requests)";
+                        const mediaId = details?.mediaInfo.jellyfinMediaId;
+                        if (mediaId) {
+                          markNavStart(
+                            mediaType === MediaType.MOVIE ? "item" : "series",
+                            mediaId,
+                          );
+                        }
                         router.push({
                           pathname:
                             mediaType === MediaType.MOVIE
@@ -551,10 +816,7 @@ const MobilePage: React.FC = () => {
                               : inRequests
                                 ? "/(auth)/(tabs)/(requests)/series/[id]"
                                 : "/(auth)/(tabs)/(search)/series/[id]",
-                          params:
-                            mediaType === MediaType.MOVIE
-                              ? { id: details?.mediaInfo.jellyfinMediaId }
-                              : { id: details?.mediaInfo.jellyfinMediaId },
+                          params: { id: mediaId },
                         });
                       }}
                       iconLeft={
@@ -602,12 +864,12 @@ const MobilePage: React.FC = () => {
                   </View>
                 </View>
               )}
-              <OverviewText text={result.overview} className='mt-4' />
+              <OverviewText text={displayOverview} className='mt-4' />
             </View>
 
             {mediaType === MediaType.TV && (
               <JellyseerrSeasons
-                isLoading={isLoading || isFetching}
+                isLoading={blockingInitialLoad}
                 details={details as TvDetails}
                 seasons={requestSeasons ?? []}
                 onRequestSeasons={openSeasonPicker}
@@ -626,127 +888,52 @@ const MobilePage: React.FC = () => {
           </View>
         </View>
       </ParallaxScrollView>
-      <RequestModal
-        ref={advancedReqModalRef}
-        requestBody={requestBody}
-        title={mediaTitle}
-        id={result.id!}
-        type={mediaType}
-        seasons={requestSeasons}
-        isAnime={isAnime}
-        onRequested={() => {
-          _setRequestBody(undefined);
-          advancedReqModalRef?.current?.close();
-          refetch();
-        }}
-        onDismiss={() => _setRequestBody(undefined)}
-      />
-      {mediaType === MediaType.TV && !!result.id && (
-        <RequestSeasonsSheet
-          ref={seasonSheetRef}
-          mediaId={Number(result.id)}
-          tvdbId={details?.externalIds?.tvdbId}
-          title={mediaTitle}
-          posterUrl={posterSrc}
-          year={releaseYear}
-          seasons={requestSeasons ?? []}
-          onRequested={() => refetch()}
+      {hasAdvancedRequestPermission &&
+        advancedModalMounted &&
+        numericId !== undefined && (
+          <RequestModal
+            ref={advancedReqModalRef}
+            isOpen={advancedModalOpen}
+            requestBody={requestBody}
+            title={displayTitle}
+            id={numericId}
+            type={mediaType}
+            seasons={requestSeasons}
+            isAnime={isAnime}
+            onRequested={() => {
+              _setRequestBody(undefined);
+              setAdvancedModalOpen(false);
+              advancedReqModalRef?.current?.close();
+              refetch();
+            }}
+            onDismiss={() => {
+              _setRequestBody(undefined);
+              setAdvancedModalOpen(false);
+            }}
+          />
+        )}
+      {mediaType === MediaType.TV &&
+        numericId !== undefined &&
+        seasonSheetMounted && (
+          <RequestSeasonsSheet
+            ref={seasonSheetRef}
+            mediaId={numericId}
+            tvdbId={details?.externalIds?.tvdbId}
+            title={displayTitle}
+            posterUrl={posterUri}
+            year={displayYear}
+            seasons={requestSeasons ?? []}
+            onRequested={() => refetch()}
+          />
+        )}
+      {!Platform.isTV && issueModalOpenNonce > 0 && (
+        // Lazily mounted on first Report Issue press (also keeps TV untouched).
+        <ReportIssueSheet
+          sheetRef={bottomSheetModalRef}
+          jellyseerrApi={jellyseerrApi}
+          mediaInfoId={details?.mediaInfo?.id}
+          openNonce={issueModalOpenNonce}
         />
-      )}
-      {!Platform.isTV && (
-        // This is till it's fixed because the menu isn't selectable on TV
-        <BottomSheetModal
-          ref={bottomSheetModalRef}
-          enableDynamicSizing
-          {...neonSheetModalProps}
-          stackBehavior='push'
-          onDismiss={handleIssueModalDismiss}
-        >
-          <NeonSheet
-            eyebrow={t("jellyseerr.report_issue_button")}
-            title={t("jellyseerr.whats_wrong")}
-            accent={NeonBoard.warn}
-            onClose={() => bottomSheetModalRef?.current?.close()}
-            primary={
-              <Button accent={NeonBoard.warn} onPress={submitIssue}>
-                {t("jellyseerr.submit_button")}
-              </Button>
-            }
-          >
-            <PlatformDropdown
-              groups={issueTypeOptionGroups}
-              trigger={
-                <View
-                  style={{
-                    minHeight: 52,
-                    paddingLeft: Sizes.rowLead,
-                    paddingRight: Sizes.gutter,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    backgroundColor: NeonBoard.card2,
-                    borderBottomWidth: 1,
-                    borderBottomColor: NeonBoard.line,
-                  }}
-                >
-                  <Text variant='rowTitle' style={{ flex: 1 }}>
-                    {t("jellyseerr.issue_type")}
-                  </Text>
-                  <Text
-                    variant='rowTitle'
-                    accent={NeonBoard.warn}
-                    numberOfLines={1}
-                    style={{ maxWidth: "55%", fontSize: 14 }}
-                  >
-                    {issueType
-                      ? IssueTypeName[issueType]
-                      : t("jellyseerr.select_an_issue")}
-                  </Text>
-                  <Feather
-                    name='chevron-down'
-                    size={16}
-                    color={NeonBoard.warn}
-                    style={{ marginLeft: 6 }}
-                  />
-                </View>
-              }
-              title={t("jellyseerr.types")}
-              open={issueTypeDropdownOpen}
-              onOpenChange={setIssueTypeDropdownOpen}
-            />
-            <View
-              style={{
-                marginHorizontal: Sizes.gutter,
-                marginTop: 12,
-                minHeight: 96,
-                padding: 12,
-                backgroundColor: NeonBoard.card2,
-                borderWidth: 1,
-                borderColor: NeonBoard.line2,
-              }}
-            >
-              <BottomSheetTextInput
-                multiline
-                maxLength={254}
-                style={{
-                  color: NeonBoard.text,
-                  ...FontFace.body,
-                  fontSize: 18,
-                  minHeight: 72,
-                  textAlignVertical: "top",
-                }}
-                selectionColor={NeonBoard.warn}
-                cursorColor={NeonBoard.warn}
-                clearButtonMode='always'
-                placeholder={t("jellyseerr.describe_the_issue")}
-                placeholderTextColor={NeonBoard.low}
-                // Issue with multiline + Textinput inside a portal
-                // https://github.com/callstack/react-native-paper/issues/1668
-                defaultValue={issueMessage}
-                onChangeText={setIssueMessage}
-              />
-            </View>
-          </NeonSheet>
-        </BottomSheetModal>
       )}
     </View>
   );

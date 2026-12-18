@@ -1,11 +1,15 @@
-import type React from "react";
-import { useMemo } from "react";
+import { useAtomValue } from "jotai";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import DisabledSetting from "@/components/settings/DisabledSetting";
 import useRouter from "@/hooks/useAppRouter";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  effectiveSettingsAtom,
+  pluginSettingsAtom,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
@@ -14,9 +18,11 @@ import { ListItem } from "../list/ListItem";
  * panel per section (Home page, Downloads on iPhone, Libraries), switch rows
  * with grey subtitles and a navigation row to Hide libraries.
  */
-export const AppearanceSettings: React.FC = () => {
+export const AppearanceSettings: React.FC = memo(() => {
   const router = useRouter();
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const settings = useAtomValue(effectiveSettingsAtom);
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
+  const updateSettings = useUpdateSettings();
   const { t } = useTranslation();
 
   const disabled = useMemo(
@@ -25,8 +31,6 @@ export const AppearanceSettings: React.FC = () => {
       pluginSettings?.hiddenLibraries?.locked === true,
     [pluginSettings],
   );
-
-  if (!settings) return null;
 
   return (
     <DisabledSetting disabled={disabled}>
@@ -99,4 +103,4 @@ export const AppearanceSettings: React.FC = () => {
       </ListGroup>
     </DisabledSetting>
   );
-};
+});
