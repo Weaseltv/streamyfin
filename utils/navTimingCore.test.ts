@@ -112,3 +112,69 @@ test("supports tab, detail, and utility page kinds", () => {
     "nav-timing person content=35ms full=200ms",
   ]);
 });
+
+test("tapAt anchors timing to an earlier timestamp such as module load", () => {
+  const { timing, lines, advance } = setup();
+  const appStartMs = 15;
+  advance(60); // clock is now 60
+  timing.tapAt("home-cold", "cold", appStartMs);
+  advance(40); // clock is now 100 -> 85ms since appStartMs
+  timing.stage("home-cold", "cold", "content");
+  advance(150); // clock is now 250 -> 235ms since appStartMs
+  timing.stage("home-cold", "cold", "full");
+  expect(lines).toEqual(["nav-timing home-cold content=85ms full=235ms"]);
+});
+
+test("tapAt preserves dedupe, early-leave reporting, stale expiry, and non-negative elapsed", () => {
+  const { timing, lines, advance } = setup();
+  advance(100);
+  timing.tapAt("home-cold", "cold", 50);
+  // Repeated tapAt within 1s keeps the original start timestamp
+  advance(20);
+  timing.tapAt("home-cold", "cold", 90);
+  advance(30); // clock = 150 -> 100ms from 50
+  timing.stage("home-cold", "cold", "content");
+  // Leaving early reports partial progress when the next tap arrives
+  timing.tap("home-switch", "u2");
+  expect(lines).toEqual(["nav-timing home-cold content=100ms"]);
+
+  // Future timestamp clamps safely to 0ms rather than emitting negative values
+  timing.tapAt("profile-pin", "u2", 500);
+  timing.stage("profile-pin", "u2", "full");
+  expect(lines).toEqual([
+    "nav-timing home-cold content=100ms",
+    "nav-timing profile-pin content=0ms full=0ms",
+  ]);
+
+  // Extended kinds emit standard apples-to-apples log lines
+  timing.tap("profile-chooser", "chooser");
+  advance(25);
+  timing.stage("profile-chooser", "chooser", "full");
+  timing.tap("login-connect", "connect");
+  advance(40);
+  timing.stage("login-connect", "connect", "full");
+  timing.tap("login-approve", "approve");
+  advance(60);
+  timing.stage("login-approve", "approve", "full");
+  timing.tap("settings-hide-libraries", "hide-libraries");
+  advance(15);
+  timing.stage("settings-hide-libraries", "hide-libraries", "full");
+  timing.tap("livetv-guide", "guide");
+  advance(90);
+  timing.stage("livetv-guide", "guide", "full");
+  timing.tap("livetv-channels", "channels");
+  advance(20);
+  timing.stage("livetv-channels", "channels", "full");
+  timing.tap("quick-connect-scan", "scan");
+  advance(50);
+  timing.stage("quick-connect-scan", "scan", "full");
+  expect(lines.slice(2)).toEqual([
+    "nav-timing profile-chooser content=25ms full=25ms",
+    "nav-timing login-connect content=40ms full=40ms",
+    "nav-timing login-approve content=60ms full=60ms",
+    "nav-timing settings-hide-libraries content=15ms full=15ms",
+    "nav-timing livetv-guide content=90ms full=90ms",
+    "nav-timing livetv-channels content=20ms full=20ms",
+    "nav-timing quick-connect-scan content=50ms full=50ms",
+  ]);
+});

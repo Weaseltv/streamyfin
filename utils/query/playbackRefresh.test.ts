@@ -22,6 +22,10 @@ const setup = () => {
     ["home", "hero"],
     ["home", "recentlyAdded"],
     ["library-items", "movies"],
+    ["library-recommended", "released", "movies"],
+    ["library-count", "server", "user", "movies"],
+    ["collection-items", "server", "user", "netflix"],
+    ["actor", "movies", "person-1", "server", "user"],
     ["episodes", "show"],
     ["episodes", "other-show"],
     ["AllEpisodes", "show"],
@@ -71,6 +75,10 @@ describe("playback refresh ordering", () => {
       ["item", "played", ["People"]],
       ["home", "recentlyAdded"],
       ["library-items", "movies"],
+      ["library-recommended", "released", "movies"],
+      ["library-count", "server", "user", "movies"],
+      ["collection-items", "server", "user", "netflix"],
+      ["actor", "movies", "person-1", "server", "user"],
       ["episodes", "other-show"],
       ["downloadedItems"],
     ])
@@ -135,6 +143,10 @@ describe("playback refresh ordering", () => {
     await queue.flush();
     expect(stale(["home", "recentlyAdded"])).toBe(true);
     expect(stale(["library-items", "movies"])).toBe(true);
+    expect(stale(["library-recommended", "released", "movies"])).toBe(true);
+    expect(stale(["library-count", "server", "user", "movies"])).toBe(true);
+    expect(stale(["collection-items", "server", "user", "netflix"])).toBe(true);
+    expect(stale(["actor", "movies", "person-1", "server", "user"])).toBe(true);
   });
 
   test("offline close preserves the cached catalog without invalidation", async () => {

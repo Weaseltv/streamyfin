@@ -1,8 +1,14 @@
 import type { Api } from "@jellyfin/sdk";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
-import { getItemImage } from "@/utils/getItemImage";
-import { imageWidthFor } from "@/utils/imageSizes";
+import { episodeThumbUrl, getItemImage } from "@/utils/getItemImage";
+import {
+  BACKDROP_QUALITY,
+  ImageWidths,
+  POSTER_QUALITY,
+} from "@/utils/imageSizes";
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
+
+export { episodeThumbUrl };
 
 /**
  * The artwork at the top of a title page, described in one place. The pages
@@ -15,19 +21,27 @@ import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
 export const titleHeaderArt = (item: Pick<BaseItemDto, "Type">) =>
   ({
     variant: item.Type === "Movie" ? "Backdrop" : "Primary",
-    quality: 90,
+    quality: BACKDROP_QUALITY,
     width: 1000,
   }) as const;
 
-/** Movie pages: the 108 pt poster beside the title. */
+/**
+ * Movie pages: the 108 pt poster beside the title.
+ * Aligned onto the canonical mobile portrait poster size/quality so tapping
+ * any Movie card hits RAM cache in 0ms without an extra prefetch.
+ */
 export const titlePosterArt = () =>
-  ({ variant: "Primary", quality: 90, width: imageWidthFor(108) }) as const;
+  ({
+    variant: "Primary",
+    quality: POSTER_QUALITY,
+    width: ImageWidths.posterCanonical,
+  }) as const;
 
 /** Show pages: the backdrop's address. */
 export const seriesBackdropUrl = (
   api: Api | null | undefined,
   item: BaseItemDto | null | undefined,
-) => getBackdropUrl({ api, item, quality: 90, width: 1000 });
+) => getBackdropUrl({ api, item, quality: BACKDROP_QUALITY, width: 1000 });
 
 /**
  * The addresses the page opened by tapping `item`'s card will request for its
@@ -35,6 +49,9 @@ export const seriesBackdropUrl = (
  * image's tag, so a card without the tag is skipped rather than guessed at
  * (a guess would download a picture the page never shows). A season's card
  * opens its show, whose artwork the season does not carry.
+ *
+ * Movie posters are omitted because `titlePosterArt()` shares the exact
+ * canonical URL already painted by the tapped card into `memory-disk` cache.
  */
 export function titlePageArtworkUris(api: Api, item: BaseItemDto): string[] {
   const uris: (string | null | undefined)[] = [];
@@ -43,8 +60,6 @@ export function titlePageArtworkUris(api: Api, item: BaseItemDto): string[] {
   } else if (item.Type === "Movie") {
     if (item.BackdropImageTags?.[0])
       uris.push(getItemImage({ item, api, ...titleHeaderArt(item) })?.uri);
-    if (item.ImageTags?.Primary)
-      uris.push(getItemImage({ item, api, ...titlePosterArt() })?.uri);
   } else if (item.Type === "Episode") {
     if (item.ImageTags?.Primary)
       uris.push(getItemImage({ item, api, ...titleHeaderArt(item) })?.uri);

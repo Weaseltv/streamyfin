@@ -1,16 +1,25 @@
-import { useQuery } from "@tanstack/react-query";
+import type { Api } from "@jellyfin/sdk";
+import type { UserDto } from "@jellyfin/sdk/lib/generated-client/models";
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { useAtomValue } from "jotai";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Freshness } from "@/constants/queryFreshness";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { storage } from "@/utils/mmkv";
 import {
+  loadBatchedIndexedTitles,
   loadIndexedTitles,
   loadTitleIndex,
   parseTitleIndex,
   type SectionMatches,
   serializeTitleIndex,
   type TitleIndex,
+  type TitleMatches,
 } from "@/utils/titleSearch";
 
 /** One member's index at a time, so the device keeps a single copy (~1–2 MB). */
@@ -19,24 +28,141 @@ const STORAGE_KEY = "search_title_index";
 const REFRESH_AFTER_MS = 6 * 60 * 60 * 1000;
 
 let restored: TitleIndex | undefined;
-function readTitleIndex(owner: string) {
-  if (restored?.owner !== owner) {
-    restored = parseTitleIndex(storage.getString(STORAGE_KEY), owner);
-  }
+let cancelPendingWrite: (() => void) | undefined;
+
+export function titleIndexOwner(
+  api: Pick<Api, "basePath"> | null | undefined,
+  user: Pick<UserDto, "Id" | "ServerId"> | null | undefined,
+): string | null {
+  return user?.Id ? `${user.ServerId ?? api?.basePath ?? ""}:${user.Id}` : null;
+}
+
+/** O(1) in-memory check; never reads or JSON-parses MMKV during render. */
+export function getWarmTitleIndex(owner: string): TitleIndex | undefined {
+  return restored?.owner === owner ? restored : undefined;
+}
+
+/**
+ * Parse the member's persisted title index from MMKV into memory off the
+ * synchronous render path (called from Home idle warming, tab `onPressIn`, or
+ * post-commit `useEffect` on cold Search opens).
+ */
+export function warmTitleIndexInMemory(owner: string): TitleIndex | undefined {
+  if (restored?.owner === owner) return restored;
+  restored = parseTitleIndex(storage.getString(STORAGE_KEY), owner);
   return restored;
 }
 
 /**
- * The member's title index (`utils/titleSearch.ts`), warmed when Search opens
- * rather than at app start. Search never waits on it: until it's loaded the
- * sections show the server's results alone.
+ * Persist the 1–2 MB serialized title index inside `requestIdleCallback` so
+ * writing never stalls keystrokes or navigation transitions.
+ */
+export function scheduleTitleIndexWrite(index: TitleIndex): void {
+  cancelPendingWrite?.();
+  cancelPendingWrite = undefined;
+  const write = () => {
+    cancelPendingWrite = undefined;
+    try {
+      storage.set(STORAGE_KEY, serializeTitleIndex(index));
+    } catch (error) {
+      console.warn("Failed to save title search index", error);
+    }
+  };
+  if (typeof requestIdleCallback === "function") {
+    const handle = requestIdleCallback(write, { timeout: 5000 });
+    cancelPendingWrite = () => {
+      if (typeof cancelIdleCallback === "function") cancelIdleCallback(handle);
+    };
+  } else {
+    const handle = setTimeout(write, 0);
+    cancelPendingWrite = () => clearTimeout(handle);
+  }
+}
+
+/**
+ * Warm the member's title index in memory and refresh it in the background
+ * ONLY if missing or older than 6 hours. Safe to call from Home idle warming.
+ */
+export async function prefetchTitleIndexIfStale(
+  queryClient: QueryClient,
+  api: Api | null | undefined,
+  user: Pick<UserDto, "Id" | "ServerId"> | null | undefined,
+  signal?: AbortSignal,
+): Promise<TitleIndex | undefined> {
+  const owner = titleIndexOwner(api, user);
+  if (!api || !user?.Id || !owner) return undefined;
+  const cached = warmTitleIndexInMemory(owner);
+  const queryKey = ["search-title-index", owner] as const;
+  if (cached && !queryClient.getQueryData(queryKey)) {
+    queryClient.setQueryData(queryKey, cached, { updatedAt: cached.at });
+  }
+  if (cached && Date.now() - cached.at <= REFRESH_AFTER_MS) {
+    return cached;
+  }
+  await queryClient.prefetchQuery({
+    queryKey,
+    queryFn: async ({ signal: querySignal }) => {
+      const effectiveSignal = signal ?? querySignal;
+      const index: TitleIndex = {
+        owner,
+        at: Date.now(),
+        titles: await loadTitleIndex(api, user.Id!, effectiveSignal),
+      };
+      restored = index;
+      scheduleTitleIndexWrite(index);
+      return index;
+    },
+    staleTime: REFRESH_AFTER_MS,
+    gcTime: Number.POSITIVE_INFINITY,
+  });
+  return getWarmTitleIndex(owner);
+}
+
+/**
+ * The member's title index (`utils/titleSearch.ts`), warmed off-render via
+ * Home idle / tab `onPressIn` or post-commit on cold Search opens. Search never
+ * blocks its first render parsing 1–2 MB from MMKV.
  */
 export function useTitleIndex(enabled: boolean) {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
-  const owner = user?.Id
-    ? `${user.ServerId ?? api?.basePath ?? ""}:${user.Id}`
-    : null;
+  const queryClient = useQueryClient();
+  const owner = titleIndexOwner(api, user);
+
+  // Track whether MMKV has been checked off-render for the current owner so a
+  // cold Search open neither blocks render nor starts a redundant network fetch
+  // before checking disk.
+  const [hydratedOwner, setHydratedOwner] = useState<string | null>(() =>
+    owner && getWarmTitleIndex(owner) ? owner : null,
+  );
+  const readyForOwner =
+    !!owner && (hydratedOwner === owner || !!getWarmTitleIndex(owner));
+
+  useEffect(() => {
+    if (!enabled || !owner) return;
+    const warm = getWarmTitleIndex(owner);
+    if (warm) {
+      if (hydratedOwner !== owner) setHydratedOwner(owner);
+      return;
+    }
+    let cancelled = false;
+    const hydrate = () => {
+      if (cancelled) return;
+      const parsed = warmTitleIndexInMemory(owner);
+      if (parsed) {
+        queryClient.setQueryData(["search-title-index", owner], parsed, {
+          updatedAt: parsed.at,
+        });
+      }
+      setHydratedOwner(owner);
+    };
+    const timer = setTimeout(hydrate, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [enabled, owner, hydratedOwner, queryClient]);
+
   const query = useQuery({
     queryKey: ["search-title-index", owner],
     queryFn: async ({ signal }) => {
@@ -46,17 +172,18 @@ export function useTitleIndex(enabled: boolean) {
         at: Date.now(),
         titles: await loadTitleIndex(api, user.Id, signal),
       };
-      storage.set(STORAGE_KEY, serializeTitleIndex(index));
       restored = index;
+      scheduleTitleIndexWrite(index);
       return index;
     },
-    initialData: () => (owner ? readTitleIndex(owner) : undefined),
-    initialDataUpdatedAt: () => (owner ? readTitleIndex(owner)?.at : undefined),
+    initialData: () => (owner ? getWarmTitleIndex(owner) : undefined),
+    initialDataUpdatedAt: () =>
+      owner ? getWarmTitleIndex(owner)?.at : undefined,
     staleTime: REFRESH_AFTER_MS,
     // Kept in memory for the session; the disk copy is the app-start cache
     gcTime: Number.POSITIVE_INFINITY,
     structuralSharing: false,
-    enabled: enabled && !!api && !!owner,
+    enabled: enabled && !!api && !!owner && readyForOwner,
   });
 
   // Search stays mounted once opened, so coming back to it refreshes an old
@@ -67,12 +194,13 @@ export function useTitleIndex(enabled: boolean) {
       if (
         enabled &&
         owner &&
+        readyForOwner &&
         dataUpdatedAt > 0 &&
         Date.now() - dataUpdatedAt > REFRESH_AFTER_MS
       ) {
         void refetch({ cancelRefetch: false });
       }
-    }, [enabled, owner, dataUpdatedAt, refetch]),
+    }, [enabled, owner, readyForOwner, dataUpdatedAt, refetch]),
   );
 
   return query.data;
@@ -110,8 +238,43 @@ export function useIndexedTitles(
       api && user?.Id
         ? loadIndexedTitles(api, user.Id, matchIds, typoIds, signal)
         : Promise.resolve({ matches: [], typos: [] }),
+    staleTime: Freshness.default,
     enabled:
       enabled && matchIds.length + typoIds.length > 0 && !!api && !!user?.Id,
+    retry: false,
+  });
+}
+
+/**
+ * Fetches Movie, Series, and BoxSet index matches in ONE bounded request
+ * instead of three parallel `/Items?ids=` calls.
+ */
+export function useBatchedIndexedTitles(
+  found: TitleMatches | undefined,
+  enabled: boolean,
+) {
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const signature = useMemo(() => {
+    if (!found) return "";
+    const part = (section: SectionMatches) =>
+      `${section.matches.map((m) => m.id).join(",")}|${section.typos.map((t) => t.id).join(",")}`;
+    const combined = `${part(found.Movie)};${part(found.Series)};${part(found.BoxSet)}`;
+    return combined === "|;|;|" ? "" : combined;
+  }, [found]);
+
+  return useQuery({
+    queryKey: ["search", "batched-index", user?.Id, signature],
+    queryFn: ({ signal }) =>
+      api && user?.Id && found
+        ? loadBatchedIndexedTitles(api, user.Id, found, signal)
+        : Promise.resolve({
+            Movie: { matches: [], typos: [] },
+            Series: { matches: [], typos: [] },
+            BoxSet: { matches: [], typos: [] },
+          }),
+    staleTime: Freshness.default,
+    enabled: enabled && signature.length > 0 && !!api && !!user?.Id,
     retry: false,
   });
 }

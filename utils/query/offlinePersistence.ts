@@ -1,8 +1,14 @@
-import type { QueryKey } from "@tanstack/react-query";
+import {
+  dehydrate,
+  type QueryCacheNotifyEvent,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import type {
   PersistedClient,
   Persister,
 } from "@tanstack/react-query-persist-client";
+import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/showCards";
 
 export const OFFLINE_CACHE_KEY = "REACT_QUERY_OFFLINE_CACHE";
 export const OFFLINE_CACHE_LIMITS = {
@@ -17,9 +23,12 @@ export const OFFLINE_CACHE_LIMITS = {
 // playback negotiation, service recommendations or whole-series summaries.
 const OFFLINE_ROOTS = new Set([
   "home",
+  "kidHome",
+  NEW_EPISODE_COUNT_ROOT,
   "item",
   "library",
   "library-items",
+  "library-recommended",
   "library-data",
   "library-count",
   "collection",
@@ -47,7 +56,50 @@ export function isOfflineCatalogKey(key: QueryKey) {
   return typeof key[0] === "string" && OFFLINE_ROOTS.has(key[0]);
 }
 
-type Query = PersistedClient["clientState"]["queries"][number];
+/**
+ * Deterministic scope identifier for per-user MMKV cache isolation:
+ * - Adults: `${basePath}::${userId}`
+ * - Verified kids: `${basePath}::${userId}::kid:${verifiedCeiling}`
+ *   so tightening a kid's parental rating ceiling immediately invalidates
+ *   older cached rows without leaking higher-rated titles.
+ */
+export function offlineCacheScope(
+  basePath: string | null | undefined,
+  userId: string | null | undefined,
+  verifiedCeiling?: number | null,
+): string | null {
+  if (!basePath || !userId) return null;
+  const normalizedBase = basePath.replace(/\/+$/, "");
+  if (verifiedCeiling != null) {
+    return `${normalizedBase}::${userId}::kid:${verifiedCeiling}`;
+  }
+  return `${normalizedBase}::${userId}`;
+}
+
+function hashScope(scope: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < scope.length; i++) {
+    const ch = scope.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+}
+
+export function offlineCacheKeyForScope(
+  scope: string | null | undefined,
+): string {
+  if (!scope) return OFFLINE_CACHE_KEY;
+  return `${OFFLINE_CACHE_KEY}:${hashScope(scope)}`;
+}
+
+type Query = PersistedClient["clientState"]["queries"][number] & {
+  gcTime?: number;
+};
+
 /**
  * A collection grid opened at a letter (its key ends in a start position
  * other than 0) is a place in a list, not something to restore, and its pages
@@ -59,8 +111,54 @@ function isCollectionJump(key: QueryKey) {
     key[0] === "collection-items" && typeof start === "number" && start > 0
   );
 }
+
+/**
+ * Filter applied during `dehydrate()` of a live `QueryClient`.
+ * Enforces `gcTime !== 0` so no kid title/item/series query (`gcTime: 0`) can
+ * ever enter a persisted snapshot.
+ */
+export function shouldDehydrateOfflineQuery(query: {
+  queryKey: QueryKey;
+  gcTime?: number;
+  options?: { gcTime?: number };
+  state: { status: string };
+}): boolean {
+  if (query.gcTime === 0 || query.options?.gcTime === 0) return false;
+  return (
+    isOfflineCatalogKey(query.queryKey) &&
+    !isCollectionJump(query.queryKey) &&
+    query.state.status === "success"
+  );
+}
+
+/**
+ * True only for QueryCache events that actually change persisted catalog data.
+ * Ignores non-catalog roots, `gcTime: 0` queries, observer lifecycle events,
+ * and fetch-in-flight / pause / continue / error transitions.
+ */
+export function shouldMarkOfflineCacheDirty(
+  event: QueryCacheNotifyEvent,
+): boolean {
+  const query = event.query;
+  if (query.gcTime === 0 || query.options?.gcTime === 0) return false;
+  if (!isOfflineCatalogKey(query.queryKey) || isCollectionJump(query.queryKey))
+    return false;
+  if (event.type === "added") return query.state.status === "success";
+  if (event.type === "removed") return true;
+  if (event.type === "updated") {
+    const actionType = event.action.type;
+    return (
+      actionType === "success" ||
+      actionType === "setState" ||
+      actionType === "invalidate"
+    );
+  }
+  return false;
+}
+
 function eligible(query: Query, now: number) {
   return (
+    query.gcTime !== 0 &&
     isOfflineCatalogKey(query.queryKey) &&
     !isCollectionJump(query.queryKey) &&
     query.state.status === "success" &&
@@ -71,16 +169,18 @@ function eligible(query: Query, now: number) {
  * Which queries are saved first when there are more than the limits allow.
  *
  * Both start with what Home opens on: the Continue Watching and Next Up lists
- * and the list of libraries.
+ * and the list of libraries (plus `kidHome` for verified kid profiles on phone).
  *
- * - `homeFirst` (phones): then the rest of Home (Recently Added, the
- *   server-made rows, Streaming Services), then visited titles, newest first.
- *   Home's rows are on screen at every launch, a visited title only if it is
- *   opened again. They used to rank below visited titles, so after a few
- *   dozen title pages a launch could find some of Home's rows missing. The
- *   price is the oldest visited titles: as many as Home has other rows.
+ * - `homeFirst` (phones):
+ *   - `0`: Home top rows (`continueAndNextUp`, `resumeItems`, `nextUp-all`,
+ *     `userViews`) and `kidHome`
+ *   - `1`: Other `home` rows, `library-count` (<1 KB total), and
+ *     `recentlyAddedNewCount` (`NEW_EPISODE_COUNT_ROOT`)
+ *   - `2`: Visited titles (`item`, `series`), `library-recommended`, and
+ *     `collection-items`
+ *   - `3`: Everything else
  * - `visitedFirst`: visited titles before the rest of Home, the order before
- *   that change. The TV build keeps it.
+ *   that change. The TV build keeps it untouched.
  *
  * Downloaded titles are not part of this: their pages read the downloads
  * store, never this cache.
@@ -88,7 +188,8 @@ function eligible(query: Query, now: number) {
 export type OfflineCacheOrder = "homeFirst" | "visitedFirst";
 
 function priority(query: Query, order: OfflineCacheOrder) {
-  const home = query.queryKey[0] === "home";
+  const root = query.queryKey[0];
+  const home = root === "home";
   if (
     home &&
     ["continueAndNextUp", "resumeItems", "nextUp-all", "userViews"].includes(
@@ -96,12 +197,19 @@ function priority(query: Query, order: OfflineCacheOrder) {
     )
   )
     return 0;
-  const visited =
-    query.queryKey[0] === "item" || query.queryKey[0] === "series";
   if (order === "homeFirst") {
-    if (home) return 1;
-    if (visited) return 2;
+    if (root === "kidHome") return 0;
+    if (home || root === "library-count" || root === NEW_EPISODE_COUNT_ROOT)
+      return 1;
+    if (
+      root === "item" ||
+      root === "series" ||
+      root === "library-recommended" ||
+      root === "collection-items"
+    )
+      return 2;
   } else {
+    const visited = root === "item" || root === "series";
     if (visited) return 1;
     if (home) return 2;
   }
@@ -113,10 +221,10 @@ function candidates(
   order: OfflineCacheOrder,
 ) {
   return client.clientState.queries
-    .filter((query) => eligible(query, now))
+    .filter((query) => eligible(query as Query, now))
     .sort(
       (a, b) =>
-        priority(a, order) - priority(b, order) ||
+        priority(a as Query, order) - priority(b as Query, order) ||
         b.state.dataUpdatedAt - a.state.dataUpdatedAt,
     );
 }
@@ -159,7 +267,7 @@ export function serializeOfflineCache(
   const chunks: string[] = [];
   for (const query of candidates(client, now, order)) {
     if (chunks.length >= OFFLINE_CACHE_LIMITS.queries) break;
-    const chunk = JSON.stringify(boundedQuery(query));
+    const chunk = JSON.stringify(boundedQuery(query as Query));
     const cost = chunk.length + (chunks.length ? 1 : 0);
     if (length + cost > OFFLINE_CACHE_LIMITS.characters) continue;
     chunks.push(chunk);
@@ -184,16 +292,38 @@ interface Options {
   quietMs?: number;
   maxWaitMs?: number;
   scheduleIdle?: (callback: () => void) => () => void;
+  /** Live QueryClient for lazy dehydrate-on-flush via `markDirty()`. */
+  queryClient?: QueryClient;
+  /** Custom snapshot builder for lazy dehydrate-on-flush (overrides `queryClient`). */
+  getClient?: () => PersistedClient;
+  buster?: string;
+  /**
+   * When true, persistence starts inactive (`activeScope = null`) and refuses
+   * writes until `setActiveScope(scope)` is called with an authenticated scope.
+   */
+  scoped?: boolean;
 }
+
+export type OfflinePersister = Persister & {
+  flush: () => void;
+  dispose: () => void;
+  setActiveScope: (scope: string | null) => void;
+  getActiveScope: () => string | null;
+  restoreClientForScope: (scope: string) => PersistedClient | undefined;
+  removeScope: (scope: string | null) => void;
+  markDirty: () => void;
+  subscribeQueryClient: (client: QueryClient) => () => void;
+};
 
 export function createOfflinePersister(
   storage: Storage,
   options: Options = {},
-): Persister & {
-  flush: () => void;
-  dispose: () => void;
-} {
+): OfflinePersister {
   const order = options.order ?? "homeFirst";
+  let scopeMode: "unscoped" | "scoped" = options.scoped ? "scoped" : "unscoped";
+  let activeScope: string | null = null;
+  let boundClient: QueryClient | undefined = options.queryClient;
+  let dirty = false;
   let pending: PersistedClient | undefined;
   let pendingFingerprint: string | undefined;
   let writtenFingerprint: string | undefined;
@@ -202,6 +332,13 @@ export function createOfflinePersister(
   let cancelIdle: (() => void) | undefined;
   const identities = new WeakMap<object, number>();
   let nextIdentity = 0;
+
+  const activeKey = (): string | null => {
+    if (scopeMode === "unscoped") return OFFLINE_CACHE_KEY;
+    if (!activeScope) return null;
+    return offlineCacheKeyForScope(activeScope);
+  };
+
   const fingerprint = (client: PersistedClient) => {
     const queries = candidates(client, Date.now(), order).map((query) => {
       const data = query.state.data;
@@ -224,21 +361,71 @@ export function createOfflinePersister(
     maxTimer = undefined;
     cancelIdle = undefined;
   };
-  const flush = () => {
-    cancel();
-    if (!pending) return;
-    const client = pending;
+  const produceDirtyClient = (): PersistedClient | undefined => {
+    if (options.getClient) return options.getClient();
+    if (!boundClient) return undefined;
+    return {
+      timestamp: Date.now(),
+      buster: options.buster ?? "",
+      clientState: dehydrate(boundClient, {
+        shouldDehydrateQuery: shouldDehydrateOfflineQuery,
+      }),
+    };
+  };
+  const writeSnapshot = (
+    key: string,
+    client: PersistedClient,
+    fp: string | undefined,
+  ) => {
     const value = serializeOfflineCache(client, Date.now(), order);
     if (value === undefined) return;
     try {
-      storage.setItem(OFFLINE_CACHE_KEY, value);
-      writtenFingerprint = pendingFingerprint;
+      storage.setItem(key, value);
+      writtenFingerprint = fp;
       pending = undefined;
       pendingFingerprint = undefined;
+      dirty = false;
     } catch (error) {
       // Keep the prior valid snapshot if disk/storage is temporarily unavailable.
       console.warn("Offline catalog save failed", error);
     }
+  };
+  const flush = () => {
+    cancel();
+    const key = activeKey();
+    if (!key) {
+      dirty = false;
+      pending = undefined;
+      pendingFingerprint = undefined;
+      return;
+    }
+    if (dirty) {
+      const client = produceDirtyClient();
+      if (!client) {
+        dirty = false;
+        return;
+      }
+      if (
+        !client.clientState.queries.length &&
+        !client.clientState.mutations.length
+      ) {
+        dirty = false;
+        pending = undefined;
+        pendingFingerprint = undefined;
+        writtenFingerprint = undefined;
+        storage.removeItem(key);
+        return;
+      }
+      const next = fingerprint(client);
+      if (next === writtenFingerprint) {
+        dirty = false;
+        return;
+      }
+      writeSnapshot(key, client, next);
+      return;
+    }
+    if (!pending) return;
+    writeSnapshot(key, pending, pendingFingerprint);
   };
   const idleFlush = () => {
     if (options.gate?.isHeld) {
@@ -254,7 +441,7 @@ export function createOfflinePersister(
     else flush();
   };
   const schedule = () => {
-    if (!pending || options.gate?.isHeld) return;
+    if ((!pending && !dirty) || options.gate?.isHeld || !activeKey()) return;
     clearTimeout(quietTimer);
     cancelIdle?.();
     cancelIdle = undefined;
@@ -265,15 +452,82 @@ export function createOfflinePersister(
     if (held) cancel();
     else schedule();
   });
+  const restoreFromKey = (key: string): PersistedClient | undefined => {
+    const value = storage.getItem(key);
+    if (!value) return undefined;
+    try {
+      // Legacy caches migrate once; future writes/reads are capped at 1M.
+      if (value.length > 8 * OFFLINE_CACHE_LIMITS.characters) {
+        storage.removeItem(key);
+        return undefined;
+      }
+      const client = JSON.parse(value) as PersistedClient;
+      if (
+        typeof client.timestamp !== "number" ||
+        typeof client.buster !== "string" ||
+        !Array.isArray(client.clientState?.queries) ||
+        !Array.isArray(client.clientState?.mutations)
+      )
+        throw new Error("Invalid catalog snapshot");
+      if (value.length > OFFLINE_CACHE_LIMITS.characters) {
+        const bounded = serializeOfflineCache(client, Date.now(), order);
+        return bounded ? (JSON.parse(bounded) as PersistedClient) : undefined;
+      }
+      return {
+        ...client,
+        clientState: {
+          ...client.clientState,
+          queries: candidates(client, Date.now(), order)
+            .slice(0, OFFLINE_CACHE_LIMITS.queries)
+            .map((query) => boundedQuery(query as Query)),
+        },
+      };
+    } catch {
+      storage.removeItem(key);
+      return undefined;
+    }
+  };
   const removeClient = () => {
     cancel();
+    dirty = false;
     pending = undefined;
     pendingFingerprint = undefined;
     writtenFingerprint = undefined;
-    storage.removeItem(OFFLINE_CACHE_KEY);
+    const key = activeKey();
+    if (key) storage.removeItem(key);
+  };
+  const setActiveScope = (scope: string | null) => {
+    scopeMode = "scoped";
+    if (activeScope === scope) return;
+    cancel();
+    activeScope = scope;
+    dirty = false;
+    pending = undefined;
+    pendingFingerprint = undefined;
+    writtenFingerprint = undefined;
+  };
+  const removeScope = (scope: string | null) => {
+    const key = offlineCacheKeyForScope(scope);
+    if (
+      (scope === null && scopeMode === "unscoped") ||
+      (scope !== null && scope === activeScope)
+    ) {
+      cancel();
+      dirty = false;
+      pending = undefined;
+      pendingFingerprint = undefined;
+      writtenFingerprint = undefined;
+    }
+    storage.removeItem(key);
+  };
+  const markDirty = () => {
+    if (!activeKey()) return;
+    dirty = true;
+    schedule();
   };
   return {
     persistClient(client) {
+      if (!activeKey()) return;
       if (
         !client.clientState.queries.length &&
         !client.clientState.mutations.length
@@ -294,41 +548,32 @@ export function createOfflinePersister(
       schedule();
     },
     restoreClient() {
-      const value = storage.getItem(OFFLINE_CACHE_KEY);
-      if (!value) return undefined;
-      try {
-        // Legacy caches migrate once; future writes/reads are capped at 1M.
-        if (value.length > 8 * OFFLINE_CACHE_LIMITS.characters) {
-          removeClient();
-          return undefined;
-        }
-        const client = JSON.parse(value) as PersistedClient;
-        if (
-          typeof client.timestamp !== "number" ||
-          typeof client.buster !== "string" ||
-          !Array.isArray(client.clientState?.queries) ||
-          !Array.isArray(client.clientState?.mutations)
-        )
-          throw new Error("Invalid catalog snapshot");
-        if (value.length > OFFLINE_CACHE_LIMITS.characters) {
-          const bounded = serializeOfflineCache(client, Date.now(), order);
-          return bounded ? (JSON.parse(bounded) as PersistedClient) : undefined;
-        }
-        return {
-          ...client,
-          clientState: {
-            ...client.clientState,
-            queries: candidates(client, Date.now(), order)
-              .slice(0, OFFLINE_CACHE_LIMITS.queries)
-              .map(boundedQuery),
-          },
-        };
-      } catch {
-        removeClient();
-        return undefined;
+      const key = activeKey();
+      if (!key) return undefined;
+      const restored = restoreFromKey(key);
+      if (!restored) {
+        cancel();
+        dirty = false;
+        pending = undefined;
+        pendingFingerprint = undefined;
+        writtenFingerprint = undefined;
       }
+      return restored;
+    },
+    restoreClientForScope(scope: string) {
+      return restoreFromKey(offlineCacheKeyForScope(scope));
     },
     removeClient,
+    setActiveScope,
+    getActiveScope: () => activeScope,
+    removeScope,
+    markDirty,
+    subscribeQueryClient(client: QueryClient) {
+      boundClient = client;
+      return client.getQueryCache().subscribe((event) => {
+        if (shouldMarkOfflineCacheDirty(event)) markDirty();
+      });
+    },
     // Foreground saves respect the gate. Explicit background flush finishes
     // the latest snapshot before the process can be killed.
     flush,

@@ -1,7 +1,9 @@
+import type { Api } from "@jellyfin/sdk";
 import {
   type BaseItemDto,
   ItemFields,
 } from "@jellyfin/sdk/lib/generated-client/models";
+import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import type { QueryClient } from "@tanstack/react-query";
 
 // TV keeps its established inline fields. Phone detail and playback share the
@@ -23,6 +25,50 @@ export const DETAIL_ITEM_FIELDS: ItemFields[] = [
   ItemFields.CanDownload,
   ItemFields.PlayAccess,
 ];
+
+export const REUSABLE_ITEM_METADATA_MAX_AGE_MS = 60_000;
+
+export const itemDetailQueryKey = (
+  itemId: string | undefined,
+  fields: ItemFields[] | undefined = DETAIL_ITEM_FIELDS,
+  accountScope?: string | null,
+) =>
+  accountScope
+    ? (["item", itemId, fields, accountScope] as const)
+    : (["item", itemId, fields] as const);
+
+/**
+ * Shared fetcher for Movie/Episode detail queries and tap/idle prefetching.
+ * Keeps `ProviderIds` (Android remote subtitles), `Chapters`, `Trickplay`,
+ * `MediaSources`, and `MediaStreams` (zero-RTT Play startup) while trimming
+ * redundant counts and extra image types/blurhashes on mobile.
+ */
+export async function fetchItemDetail(
+  api: Api,
+  userId: string,
+  itemId: string,
+  signal?: AbortSignal,
+  fields: ItemFields[] | null = DETAIL_ITEM_FIELDS,
+  isTV = false,
+): Promise<BaseItemDto | undefined> {
+  const response = await getItemsApi(api).getItems(
+    {
+      ids: [itemId],
+      userId,
+      ...(fields ? { fields } : {}),
+      ...(!isTV
+        ? {
+            enableTotalRecordCount: false,
+            imageTypeLimit: 1,
+            enableImageTypes: ["Primary", "Backdrop"],
+          }
+        : {}),
+    },
+    { signal },
+  );
+
+  return response.data.Items?.[0];
+}
 
 /** Reuse only a recent, valid full DTO; playback negotiation remains fresh. */
 export function getReusableItemMetadata(
@@ -46,7 +92,7 @@ export function getReusableItemMetadata(
     if (
       query.state.status !== "success" ||
       query.state.isInvalidated ||
-      now - query.state.dataUpdatedAt > 60_000 ||
+      now - query.state.dataUpdatedAt > REUSABLE_ITEM_METADATA_MAX_AGE_MS ||
       query.state.dataUpdatedAt > now
     )
       continue;

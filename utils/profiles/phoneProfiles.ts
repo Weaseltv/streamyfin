@@ -41,6 +41,8 @@ export interface PreparedProfile {
   pinLength: number;
   biometric: boolean;
   fresh?: boolean;
+  /** Epoch ms when server user & PIN metadata were verified. */
+  preparedAt: number;
 }
 
 export interface KidSignIn {
@@ -156,17 +158,55 @@ export async function preparePhoneProfile(
   api: Api,
   account: PhoneProfile,
   fresh = false,
+  knownUser?: UserDto,
 ): Promise<PreparedProfile> {
-  const { data: user } = await getUserApi(api).getCurrentUser({
-    timeout: 5_000,
-  });
+  const hasUsableKnownUser =
+    !!knownUser &&
+    !!knownUser.Policy &&
+    knownUser.Id === account.userId &&
+    !knownUser.Policy.IsDisabled;
+
+  const userPromise = hasUsableKnownUser
+    ? Promise.resolve(knownUser)
+    : getUserApi(api)
+        .getCurrentUser({ timeout: 5_000 })
+        .then((res) => res.data);
+
+  // Fire adult PIN preferences in parallel with getCurrentUser (cutting 2 RTTs -> 1 RTT).
+  // Catch speculative errors so:
+  // 1) If getCurrentUser fails (e.g. 401), its error surfaces cleanly without unhandled rejections.
+  // 2) If the server reports a kid ceiling, any prefs result/error is discarded.
+  // 3) If the server confirms an adult (ceiling === null), a prefs error IS rethrown (fail-closed).
+  const prefetchPrefs = hasUsableKnownUser
+    ? knownUser.Policy?.MaxParentalRating == null
+    : account.ceiling == null;
+  const prefsPromise = prefetchPrefs
+    ? readPreferences({ api, user: { Id: account.userId } }).then(
+        (data) => ({ ok: true as const, data }),
+        (error: unknown) => ({ ok: false as const, error }),
+      )
+    : null;
+
+  const [user, prefsResult] = await Promise.all([
+    userPromise,
+    prefsPromise ?? Promise.resolve(null),
+  ]);
+
   if (!user.Policy || user.Id !== account.userId || user.Policy.IsDisabled) {
     throw new Error("Sign this profile in again.");
   }
   const ceiling = user.Policy.MaxParentalRating ?? null;
   const details = { api, user: { ...user, Id: account.userId } };
-  const prefs =
-    ceiling === null ? (await readPreferences(details)).CustomPrefs : null;
+  let prefs: Record<string, string | null> | null | undefined = null;
+  if (ceiling === null) {
+    if (prefsResult) {
+      if (!prefsResult.ok) throw prefsResult.error;
+      prefs = prefsResult.data.CustomPrefs;
+    } else {
+      // Edge case: a saved kid profile had its rating ceiling removed on server.
+      prefs = (await readPreferences(details)).CustomPrefs;
+    }
+  }
   const pinLength = prefs?.pin?.length ?? 0;
   const biometric =
     pinLength > 0 && (await hasBiometricFor({ account }, prefs?.pinUpdatedAt));
@@ -182,6 +222,7 @@ export async function preparePhoneProfile(
     pinLength,
     biometric,
     fresh,
+    preparedAt: Date.now(),
   };
 }
 
@@ -292,24 +333,43 @@ function localAuthentication(): typeof LocalAuthenticationModule {
   return require("expo-local-authentication");
 }
 
-export async function availableBiometrics(): Promise<string | null> {
+let cachedBiometricsPromise: Promise<string | null> | undefined;
+
+export function clearBiometricsCache(): void {
+  cachedBiometricsPromise = undefined;
+}
+
+export async function availableBiometrics(
+  forceRefresh = false,
+): Promise<string | null> {
   if (!phoneProfilesEnabled) return null;
-  const LocalAuthentication = localAuthentication();
-  const [enrolled, types] = await Promise.all([
-    LocalAuthentication.getEnrolledLevelAsync(),
-    LocalAuthentication.supportedAuthenticationTypesAsync(),
-  ]);
-  if (enrolled < LocalAuthentication.SecurityLevel.BIOMETRIC_STRONG)
-    return null;
-  if (
-    types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)
-  ) {
-    return Platform.OS === "ios" ? "Face ID" : "Face unlock";
+  if (forceRefresh) cachedBiometricsPromise = undefined;
+  if (!cachedBiometricsPromise) {
+    cachedBiometricsPromise = (async () => {
+      const LocalAuthentication = localAuthentication();
+      const [enrolled, types] = await Promise.all([
+        LocalAuthentication.getEnrolledLevelAsync(),
+        LocalAuthentication.supportedAuthenticationTypesAsync(),
+      ]);
+      if (enrolled < LocalAuthentication.SecurityLevel.BIOMETRIC_STRONG)
+        return null;
+      if (
+        types.includes(
+          LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION,
+        )
+      ) {
+        return Platform.OS === "ios" ? "Face ID" : "Face unlock";
+      }
+      if (types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)) {
+        return Platform.OS === "ios" ? "Touch ID" : "Fingerprint";
+      }
+      return null;
+    })().catch((error) => {
+      cachedBiometricsPromise = undefined;
+      throw error;
+    });
   }
-  if (types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)) {
-    return Platform.OS === "ios" ? "Touch ID" : "Fingerprint";
-  }
-  return null;
+  return cachedBiometricsPromise;
 }
 
 async function authenticateLocally() {

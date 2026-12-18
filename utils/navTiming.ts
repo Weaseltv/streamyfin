@@ -1,4 +1,4 @@
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused } from "expo-router";
 import { useEffect } from "react";
 import { Platform } from "react-native";
 import { writeInfoLog } from "@/utils/log";
@@ -7,6 +7,7 @@ import {
   type NavTimingKind,
   type NavTimingStage,
 } from "@/utils/navTimingCore";
+import { pauseSnowfallForTransition } from "@/utils/snowfallTransition";
 
 const timing = createNavTiming({
   now: () => performance.now(),
@@ -22,16 +23,39 @@ const KIND_BY_PATHNAME: Record<string, NavTimingKind> = {
   "/items/page": "item",
   "/collections/[collectionId]": "collection",
   "/[libraryId]": "library",
+  "/library/[libraryId]": "library",
+  "/(auth)/(tabs)/(home)/library/[libraryId]": "library",
   "/persons/[personId]": "person",
   "/jellyseerr/page": "jellyseerr",
   "/jellyseerr/person/[personId]": "jellyseerr-person",
   "/livetv": "livetv",
 };
 
+/** Non-transition timings (cold boot, in-place search queries) should not pause snowfall. */
+const NON_TRANSITION_KINDS: ReadonlySet<NavTimingKind> = new Set([
+  "home-cold",
+  "search-query",
+]);
+
 /** Start timing any mobile page opening (tabs, headers, push routes, cold start). */
 export function markNavStart(kind: NavTimingKind, id: string) {
   if (Platform.isTV || !id) return;
+  if (!NON_TRANSITION_KINDS.has(kind)) {
+    pauseSnowfallForTransition();
+  }
   timing.tap(kind, id);
+}
+
+/**
+ * Start timing a mobile page opening anchored at an earlier `performance.now()`
+ * timestamp (e.g. module-level `APP_START_MS` for `home-cold`).
+ */
+export function markNavStartAt(kind: NavTimingKind, id: string, at: number) {
+  if (Platform.isTV || !id) return;
+  if (!NON_TRANSITION_KINDS.has(kind)) {
+    pauseSnowfallForTransition();
+  }
+  timing.tapAt(kind, id, at);
 }
 
 /** Report a stage imperatively (for non-hook callbacks). */
@@ -59,6 +83,9 @@ export function markNavTap(navigation: {
     params?.personId ??
     (kind === "livetv" ? "livetv" : undefined);
   if (!kind || !id) return;
+  if (!NON_TRANSITION_KINDS.has(kind)) {
+    pauseSnowfallForTransition();
+  }
   timing.tap(kind, id);
 }
 

@@ -1,9 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
-import type { ImageProps } from "expo-image";
-import { useAtom } from "jotai";
-import { type FC, useMemo, useState } from "react";
-import { View, type ViewProps } from "react-native";
+import type { ImageProps, ImageSource } from "expo-image";
+import { useAtomValue } from "jotai";
+import { memo, useCallback, useMemo, useState } from "react";
+import { Platform, View, type ViewProps } from "react-native";
 import { Image } from "@/components/common/ServerImage";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import { getItemImage } from "@/utils/getItemImage";
@@ -25,20 +25,31 @@ interface Props extends ImageProps {
   onError?: () => void;
 }
 
-export const ItemImage: FC<Props> = ({
+const FULL_STYLE = {
+  width: "100%",
+  height: "100%",
+} as const;
+
+const FALLBACK_ICON_STYLE = { opacity: 0.4 } as const;
+
+const DEFAULT_TRANSITION = Platform.isTV ? 300 : 0;
+
+export const ItemImage = memo<Props>(function ItemImage({
   item,
   variant = "Primary",
   quality = 90,
   width = 1000,
+  transition = DEFAULT_TRANSITION,
+  style,
   onError,
   ...props
-}) => {
-  const [api] = useAtom(apiAtom);
+}) {
+  const api = useAtomValue(apiAtom);
   const [failedUri, setFailedUri] = useState<string>();
 
   const source = useMemo(() => {
     if (!api) {
-      return;
+      return null;
     }
     return getItemImage({
       item,
@@ -53,42 +64,53 @@ export const ItemImage: FC<Props> = ({
   // object carrying a `blurhash` key as a blurhash source and gives it that
   // hash's 16x16 size, so on Android Glide decoded the real 1000px artwork
   // down to 16x16 and the item page poster and backdrop stayed pixelated.
-  const { blurhash, ...imageSource } = source ?? {};
+  const blurhash = source?.blurhash;
+  const imageSource = useMemo<ImageSource | undefined>(() => {
+    if (!source?.uri) return undefined;
+    const { blurhash: _blurhash, ...rest } = source;
+    return rest;
+  }, [source]);
+
+  const placeholder = useMemo(
+    () => (blurhash ? { blurhash } : undefined),
+    [blurhash],
+  );
+
+  const sourceUri = source?.uri;
+  const handleError = useCallback(() => {
+    setFailedUri(sourceUri);
+    onError?.();
+  }, [sourceUri, onError]);
 
   // return placeholder icon if no source
-  if (!source?.uri || source.uri === failedUri)
+  if (!sourceUri || sourceUri === failedUri || !imageSource)
     return (
       <View
         {...(props as ViewProps)}
+        style={style as ViewProps["style"]}
         className='flex flex-col items-center justify-center border border-neutral-800 bg-neutral-900'
       >
         <Ionicons
           name='image-outline'
           size={24}
           color='white'
-          style={{ opacity: 0.4 }}
+          style={FALLBACK_ICON_STYLE}
         />
       </View>
     );
 
   return (
     <Image
-      cachePolicy={"memory-disk"}
-      recyclingKey={`${item.Id ?? ""}:${variant}:${source.uri}`}
-      transition={300}
-      placeholder={{ blurhash }}
-      style={{
-        width: "100%",
-        height: "100%",
-      }}
+      cachePolicy='memory-disk'
+      recyclingKey={`${item.Id ?? ""}:${variant}:${sourceUri}`}
+      transition={transition}
+      placeholder={placeholder}
+      style={style ?? FULL_STYLE}
       // The whole source, not just its uri: getItemImage already resolved the
       // custom proxy auth headers for it.
       source={imageSource}
       {...props}
-      onError={() => {
-        setFailedUri(source.uri);
-        onError?.();
-      }}
+      onError={handleError}
     />
   );
-};
+});

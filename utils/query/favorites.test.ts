@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { Jellyfin } from "@jellyfin/sdk";
+import type { BaseItemDtoQueryResult } from "@jellyfin/sdk/lib/generated-client/models";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import { AbortController as NativeAbortController } from "abort-controller/dist/abort-controller";
+import axios, { type AxiosRequestConfig } from "axios";
+import { Freshness } from "@/constants/queryFreshness";
 import {
   FavoriteRequestQueue,
   favoriteCountChanged,
@@ -8,6 +12,10 @@ import {
   favoriteRailVisible,
   favoriteScope,
   favoriteTotals,
+  WATCHLIST_PAGE_SIZE,
+  WATCHLIST_TYPES,
+  watchlistGridQueryKey,
+  watchlistGridQueryOptions,
 } from "./favorites";
 
 describe("Watchlist query lifecycle", () => {
@@ -130,5 +138,89 @@ describe("Watchlist query lifecycle", () => {
     expect(maximum).toBe(2);
     expect(results).toEqual([-1, 1, -1, 3, 4, 5, 6]);
     expect(active).toBe(0);
+  });
+});
+
+function mockJellyfinServer(
+  respond: (params: URLSearchParams) => BaseItemDtoQueryResult,
+) {
+  const requests: URLSearchParams[] = [];
+  const client = axios.create({
+    adapter: async (config) => {
+      const url = new URL(axios.getUri(config as AxiosRequestConfig));
+      requests.push(url.searchParams);
+      return {
+        data: respond(url.searchParams),
+        status: 200,
+        statusText: "OK",
+        headers: {},
+        config,
+      };
+    },
+  });
+  const jellyfin = new Jellyfin({
+    clientInfo: { name: "WeaselPlex", version: "test" },
+    deviceInfo: { name: "test", id: "test" },
+  });
+  return {
+    api: jellyfin.createApi("https://media.example", "token", client),
+    requests,
+  };
+}
+
+describe("watchlistGridQueryOptions", () => {
+  test("uses page size 24, Freshness.detail, deduplicated sortBy, and trimmed image params", async () => {
+    expect(WATCHLIST_PAGE_SIZE).toBe(24);
+    expect(WATCHLIST_TYPES.Movie).toEqual(["Movie"]);
+    expect(WATCHLIST_TYPES.Series).toEqual(["Series", "Season", "Episode"]);
+    expect(WATCHLIST_TYPES.All).toContain("BoxSet");
+
+    const { api, requests } = mockJellyfinServer(() => ({
+      Items: Array.from({ length: WATCHLIST_PAGE_SIZE }, (_, i) => ({
+        Id: `item-${i}`,
+      })),
+      TotalRecordCount: 40,
+    }));
+
+    const opts = watchlistGridQueryOptions({
+      api,
+      userId: "user-1",
+      server: "srv-1",
+    });
+    expect(opts.queryKey).toEqual(
+      watchlistGridQueryKey("srv-1", "user-1", "All", "SortName", "Ascending"),
+    );
+    expect(opts.staleTime).toBe(Freshness.detail);
+
+    const client = new QueryClient();
+    const page0 = await client.fetchInfiniteQuery(opts);
+    expect(page0.pages[0].items).toHaveLength(WATCHLIST_PAGE_SIZE);
+    expect(page0.pages[0].total).toBe(40);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].getAll("sortBy")).toEqual(["SortName"]);
+    expect(requests[0].getAll("sortOrder")).toEqual(["Ascending"]);
+    expect(requests[0].get("limit")).toBe(String(WATCHLIST_PAGE_SIZE));
+    expect(requests[0].get("imageTypeLimit")).toBe("1");
+    expect(requests[0].getAll("enableImageTypes")).toEqual([
+      "Primary",
+      "Backdrop",
+    ]);
+    expect(requests[0].get("isFavorite")).toBe("true");
+    expect(opts.getNextPageParam(page0.pages[0], page0.pages, 0, [0])).toBe(
+      WATCHLIST_PAGE_SIZE,
+    );
+
+    // Non-SortName sort appends SortName tie-breaker without duplicating
+    const byDate = watchlistGridQueryOptions({
+      api,
+      userId: "user-1",
+      type: "Movie",
+      sortBy: "DateCreated",
+      sortOrder: "Descending",
+    });
+    await client.fetchInfiniteQuery(byDate);
+    expect(requests[1].getAll("sortBy")).toEqual(["DateCreated", "SortName"]);
+    expect(requests[1].getAll("includeItemTypes")).toEqual(["Movie"]);
+    client.clear();
   });
 });

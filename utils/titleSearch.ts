@@ -38,9 +38,9 @@ export type TitleIndex = {
 };
 
 /** At most this many matches (tiers 0–2) per section… */
-const MAX_MATCHES = 50;
+export const MAX_MATCHES = 15;
 /** …and this many typo matches (tier 3). */
-const MAX_TYPOS = 10;
+export const MAX_TYPOS = 5;
 
 const fold = (text: string) =>
   text
@@ -267,10 +267,10 @@ export type TitleMatches = Record<TitleType, SectionMatches>;
 /**
  * The index's matches for [query]. Matches: the key itself (tier 0), keys
  * starting with it (1), keys containing it (2), by tier, then the shorter
- * key, then the name, at most 50 per type. Typos, for 5+ characters: keys
+ * key, then the name, at most 15 per type. Typos, for 5+ characters: keys
  * within 1 edit (5–8 characters) or 2 (9+) from one of the name's word
  * starts (3), the closest first, then the shorter key, then the name, at most
- * 10 per type. Under 2 characters, nothing.
+ * 5 per type. Under 2 characters, nothing.
  */
 export function matchTitles(
   titles: readonly TitleEntry[],
@@ -319,11 +319,12 @@ export function matchTitles(
 const normalizedId = (id: string) => id.replace(/-/g, "").toLowerCase();
 
 export type IndexedItems = { matches: BaseItemDto[]; typos: BaseItemDto[] };
+export type BatchedIndexedItems = Record<TitleType, IndexedItems>;
 
 /**
  * A section's matches and typos as items, each in rank order, fetched in one
- * request with the options the search sections use so the cards look the
- * same. Anything the member can't see simply doesn't come back.
+ * request with trimmed count/image options so the cards stay lightweight.
+ * Anything the member can't see simply doesn't come back.
  */
 export async function loadIndexedTitles(
   api: Api,
@@ -335,7 +336,13 @@ export async function loadIndexedTitles(
   if (matchIds.length === 0 && typoIds.length === 0)
     return { matches: [], typos: [] };
   const response = await getItemsApi(api).getItems(
-    { userId, ids: [...matchIds, ...typoIds] },
+    {
+      userId,
+      ids: [...matchIds, ...typoIds],
+      enableTotalRecordCount: false,
+      imageTypeLimit: 1,
+      enableImageTypes: ["Primary", "Backdrop"],
+    },
     { signal },
   );
   const byId = new Map<string, BaseItemDto>();
@@ -347,6 +354,62 @@ export async function loadIndexedTitles(
       .map((id) => byId.get(normalizedId(id)))
       .filter((item): item is BaseItemDto => item !== undefined);
   return { matches: inOrder(matchIds), typos: inOrder(typoIds) };
+}
+
+/**
+ * Fetches Movie, Series, and BoxSet index matches in ONE bounded `/Items?ids=`
+ * request and partitions them back into rank order per section.
+ */
+export async function loadBatchedIndexedTitles(
+  api: Api,
+  userId: string,
+  found: TitleMatches,
+  signal?: AbortSignal,
+): Promise<BatchedIndexedItems> {
+  const uniqueIds = new Set<string>();
+  for (const type of TITLE_TYPES) {
+    for (const entry of found[type].matches) uniqueIds.add(entry.id);
+    for (const entry of found[type].typos) uniqueIds.add(entry.id);
+  }
+  if (uniqueIds.size === 0) {
+    return {
+      Movie: { matches: [], typos: [] },
+      Series: { matches: [], typos: [] },
+      BoxSet: { matches: [], typos: [] },
+    };
+  }
+  const response = await getItemsApi(api).getItems(
+    {
+      userId,
+      ids: [...uniqueIds],
+      enableTotalRecordCount: false,
+      imageTypeLimit: 1,
+      enableImageTypes: ["Primary", "Backdrop"],
+    },
+    { signal },
+  );
+  const byId = new Map<string, BaseItemDto>();
+  for (const item of response.data.Items ?? []) {
+    if (item.Id) byId.set(normalizedId(item.Id), item);
+  }
+  const inOrder = (entries: readonly TitleEntry[]) =>
+    entries
+      .map((entry) => byId.get(normalizedId(entry.id)))
+      .filter((item): item is BaseItemDto => item !== undefined);
+  return {
+    Movie: {
+      matches: inOrder(found.Movie.matches),
+      typos: inOrder(found.Movie.typos),
+    },
+    Series: {
+      matches: inOrder(found.Series.matches),
+      typos: inOrder(found.Series.typos),
+    },
+    BoxSet: {
+      matches: inOrder(found.BoxSet.matches),
+      typos: inOrder(found.BoxSet.typos),
+    },
+  };
 }
 
 /**
