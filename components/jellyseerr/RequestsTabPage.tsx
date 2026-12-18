@@ -1,6 +1,8 @@
 import { useActionSheet } from "@expo/react-native-action-sheet";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -8,6 +10,7 @@ import {
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  Platform,
   RefreshControl,
   ScrollView,
   type TextInput,
@@ -31,7 +34,11 @@ import { SearchField } from "@/components/search/SearchField";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
-import { jellyseerrUserAtom, useJellyseerr } from "@/hooks/useJellyseerr";
+import {
+  jellyseerrApiAtom,
+  jellyseerrUserAtom,
+  SEERR_IMAGE_SIZES,
+} from "@/hooks/useJellyseerr";
 import { useRequestQueue, wakeRequestSync } from "@/hooks/useRequestStatus";
 import { useSearchQuery } from "@/hooks/useSearchQuery";
 import {
@@ -48,6 +55,8 @@ import {
   requestQueueVisibleAtom,
 } from "@/utils/atoms/requestStatus";
 import { eventBus } from "@/utils/eventBus";
+import type { MovieDetails } from "@/utils/jellyseerr/server/models/Movie";
+import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
 import { markNavStart, useFocusNavTimingStage } from "@/utils/navTiming";
 import type { ActivityRowView } from "@/utils/requestStatus/activityRow";
 import { canCancel, cancelPath } from "@/utils/requestStatus/cancel";
@@ -59,8 +68,14 @@ import {
 import type { RowMetadata } from "@/utils/requestStatus/metadata";
 import { lookupLibraryItemId } from "@/utils/requestStatus/sync";
 import { store } from "@/utils/store";
+import {
+  holdTappedSeerrCard,
+  type TappedSeerrMediaType,
+} from "@/utils/tappedSeerrCard";
 
 const ACCENT = sectionAccent("requests");
+const FOCUS_SYNC_THROTTLE_MS = 15_000;
+const progressProofAtom = selectAtom(requestProgressAtom, (p) => p.proof);
 
 /**
  * The phone's Requests tab (plan 5.6): the request search box on top (sticky), the member's queue
@@ -72,13 +87,14 @@ export function RequestsTabPage() {
   const router = useRouter();
   useSetPageAccent(ACCENT);
   const queue = useRequestQueue();
-  const { jellyseerrApi: client } = useJellyseerr();
+  const client = useAtomValue(jellyseerrApiAtom);
+  const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
   const { query: debouncedSearch, submit: submitSearch } = useSearchQuery(
     search,
     {
-      delay: 400,
+      delay: 200,
       minimumLength: 2,
     },
   );
@@ -108,7 +124,7 @@ export function RequestsTabPage() {
   rowsRef.current = rows;
   const intent = useAtomValue(requestOpenIntentAtom);
   const seerrUser = useAtomValue(jellyseerrUserAtom);
-  const proof = useAtomValue(requestProgressAtom).proof;
+  const proof = useAtomValue(progressProofAtom);
   const { showActionSheetWithOptions } = useActionSheet();
   const [cancelling, setCancelling] = useState<ReadonlySet<number>>(new Set());
 
@@ -191,10 +207,17 @@ export function RequestsTabPage() {
   );
 
   // Focus is reported from focus callbacks: the tabs freeze on blur.
+  // Throttle focus sync wakes to >15s so fast tab switches skip redundant full syncs.
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
-      wakeRequestSync();
+      const lastSettled = store.get(requestQueueAtom).lastSyncSettledAt;
+      if (
+        lastSettled === null ||
+        Date.now() - lastSettled > FOCUS_SYNC_THROTTLE_MS
+      ) {
+        wakeRequestSync();
+      }
       return () => setFocused(false);
     }, []),
   );
@@ -206,21 +229,32 @@ export function RequestsTabPage() {
   }, [queueVisible]);
   useEffect(() => () => store.set(requestQueueVisibleAtom, false), []);
 
-  // The page's part of the live gate (plan 5.5): focused on the index, search box as typed.
+  // The page's part of the live gate (plan 5.5): write boolean `hasSearchText`
+  // state ("1" | "") so typing never triggers per-keystroke global re-renders.
+  const hasSearchText = typing;
   useEffect(() => {
-    store.set(requestLiveGateAtom, (g) => ({
-      ...g,
-      indexFocused: focused,
-      searchText: search,
-    }));
-  }, [focused, search]);
+    const nextSearchText = hasSearchText ? "1" : "";
+    store.set(requestLiveGateAtom, (g) =>
+      g.indexFocused === focused && g.searchText === nextSearchText
+        ? g
+        : {
+            ...g,
+            indexFocused: focused,
+            searchText: nextSearchText,
+          },
+    );
+  }, [focused, hasSearchText]);
   useEffect(
     () => () =>
-      store.set(requestLiveGateAtom, (g) => ({
-        ...g,
-        indexFocused: false,
-        searchText: "",
-      })),
+      store.set(requestLiveGateAtom, (g) =>
+        !g.indexFocused && g.searchText === ""
+          ? g
+          : {
+              ...g,
+              indexFocused: false,
+              searchText: "",
+            },
+      ),
     [],
   );
 
@@ -338,19 +372,60 @@ export function RequestsTabPage() {
       const request = view.item.request;
       setMessage(null);
       if (!view.watchable) {
-        if (request.media?.tmdbId) {
-          markNavStart("jellyseerr", `${request.type}:${request.media.tmdbId}`);
+        const tmdbId = request.media?.tmdbId;
+        const posterSrc = metadata?.posterPath
+          ? client.imageProxy(
+              metadata.posterPath,
+              SEERR_IMAGE_SIZES.poster.filter,
+              SEERR_IMAGE_SIZES.poster.width,
+            )
+          : undefined;
+        const cachedDetails =
+          tmdbId != null
+            ? queryClient.getQueryData<MovieDetails | TvDetails>([
+                "jellyseerr",
+                "detail",
+                request.type,
+                Number(tmdbId),
+              ])
+            : undefined;
+        const card =
+          !Platform.isTV && tmdbId != null && onlineManager.isOnline()
+            ? holdTappedSeerrCard({
+                id: Number(tmdbId),
+                mediaType: request.type as TappedSeerrMediaType,
+                title:
+                  metadata?.title ??
+                  (request.type === "tv"
+                    ? (cachedDetails as TvDetails | undefined)?.name
+                    : (cachedDetails as MovieDetails | undefined)?.title) ??
+                  undefined,
+                releaseYear: metadata?.year ?? undefined,
+                posterPath:
+                  metadata?.posterPath ??
+                  cachedDetails?.posterPath ??
+                  undefined,
+                backdropPath: cachedDetails?.backdropPath ?? undefined,
+                overview: cachedDetails?.overview ?? undefined,
+                voteAverage: cachedDetails?.voteAverage,
+                voteCount: cachedDetails?.voteCount,
+                mediaInfo:
+                  cachedDetails?.mediaInfo ?? request.media ?? undefined,
+                posterSrc,
+              })
+            : undefined;
+        if (tmdbId != null) {
+          markNavStart("jellyseerr", `${request.type}:${tmdbId}`);
         }
         router.push({
           pathname: "/(auth)/(tabs)/(requests)/jellyseerr/page",
           params: {
-            id: String(request.media?.tmdbId ?? ""),
+            id: String(tmdbId ?? ""),
             mediaType: request.type,
+            ...(card ? { card } : {}),
             mediaTitle: metadata?.title ?? "",
-            releaseYear: metadata?.year ? String(metadata.year) : "",
-            posterSrc: metadata?.posterPath
-              ? client.imageProxy(metadata.posterPath, "w300_and_h450_face")
-              : "",
+            ...(metadata?.year ? { releaseYear: String(metadata.year) } : {}),
+            posterSrc: posterSrc ?? "",
             canRequest: "false",
           },
         });
@@ -359,8 +434,40 @@ export function RequestsTabPage() {
       try {
         const id = await lookupLibraryItemId(
           {
-            movie: (tmdb) => client.movieDetails(tmdb) as never,
-            tv: (tmdb) => client.tvDetails(tmdb) as never,
+            movie: async (tmdb) => {
+              const cached = queryClient.getQueryData<MovieDetails>([
+                "jellyseerr",
+                "detail",
+                "movie",
+                Number(tmdb),
+              ]);
+              if (cached) return cached as never;
+              const fetched = await client.movieDetails(tmdb);
+              if (fetched) {
+                queryClient.setQueryData(
+                  ["jellyseerr", "detail", "movie", Number(tmdb)],
+                  fetched,
+                );
+              }
+              return fetched as never;
+            },
+            tv: async (tmdb) => {
+              const cached = queryClient.getQueryData<TvDetails>([
+                "jellyseerr",
+                "detail",
+                "tv",
+                Number(tmdb),
+              ]);
+              if (cached) return cached as never;
+              const fetched = await client.tvDetails(tmdb);
+              if (fetched) {
+                queryClient.setQueryData(
+                  ["jellyseerr", "detail", "tv", Number(tmdb)],
+                  fetched,
+                );
+              }
+              return fetched as never;
+            },
           },
           request,
         );
@@ -395,18 +502,24 @@ export function RequestsTabPage() {
         setMessage(t("request_status.row.couldnt_open"));
       }
     },
-    [client, router, t],
+    [client, queryClient, router, t],
   );
 
   const searchAllowed = queue.phase === "ready" && queue.verified;
   const requestsContent =
-    queue.phase === "ready" ||
+    (queue.phase === "ready" &&
+      queue.verified &&
+      (rows.length > 0 ||
+        (queue.lastUpdated !== null && queue.syncComplete))) ||
     queue.phase === "unavailable" ||
     queue.phase === "connect" ||
     queue.phase === "sign_in_again" ||
-    (queue.phase === "reconnecting" && queue.items.length > 0);
+    (queue.phase === "reconnecting" && rows.length > 0);
   const requestsFull =
-    (queue.phase === "ready" && !queue.loading) ||
+    (queue.phase === "ready" &&
+      queue.verified &&
+      !queue.loading &&
+      (rows.length > 0 || queue.lastUpdated !== null)) ||
     queue.phase === "unavailable" ||
     queue.phase === "connect" ||
     queue.phase === "sign_in_again";
@@ -486,27 +599,27 @@ export function RequestsTabPage() {
               showDiscover={false}
             />
           </View>
-        ) : (
-          <View
-            onLayout={(e) => {
-              queueOffset.current = e.nativeEvent.layout.y;
-            }}
-          >
-            <ActivityQueue
-              queue={queue}
-              rows={rows}
-              client={client}
-              readyCount={readyCount}
-              highlightedId={highlightedId}
-              message={message}
-              onOpen={onOpen}
-              onRowLayout={onRowLayout}
-              isCancellable={isCancellable}
-              onCancel={onCancel}
-              cancelling={cancelling}
-            />
-          </View>
-        )}
+        ) : null}
+        <View
+          style={typing && searchAllowed ? { display: "none" } : undefined}
+          onLayout={(e) => {
+            queueOffset.current = e.nativeEvent.layout.y;
+          }}
+        >
+          <ActivityQueue
+            queue={queue}
+            rows={rows}
+            client={client}
+            readyCount={readyCount}
+            highlightedId={highlightedId}
+            message={message}
+            onOpen={onOpen}
+            onRowLayout={onRowLayout}
+            isCancellable={isCancellable}
+            onCancel={onCancel}
+            cancelling={cancelling}
+          />
+        </View>
       </ScrollView>
     </View>
   );

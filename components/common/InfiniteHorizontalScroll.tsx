@@ -7,35 +7,42 @@ import {
   type FlashListProps,
   type FlashListRef,
 } from "@shopify/flash-list";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { type InfiniteData, useInfiniteQuery } from "@tanstack/react-query";
 import { t } from "i18next";
-import { useAtom } from "jotai";
-import React, { useEffect, useMemo } from "react";
+import { useAtomValue } from "jotai";
+import React, { useCallback, useEffect, useMemo } from "react";
 import { View, type ViewStyle } from "react-native";
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
+import { RailSkeleton } from "@/components/home/RailSkeleton";
+import { Freshness } from "@/constants/queryFreshness";
 import {
   scrollListToStart,
   useHomeRowPosition,
 } from "@/hooks/useHomeRowPosition";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { Button } from "../Button";
-import { Loader } from "../Loader";
 import { Text } from "./Text";
+
+const ITEM_STYLE = { marginRight: 10 };
+
+const defaultKeyExtractor = (item: BaseItemDto, index: number) =>
+  item.Id ?? String(index);
 
 interface HorizontalScrollProps
   extends Omit<FlashListProps<BaseItemDto>, "renderItem" | "data" | "style"> {
   queryFn: ({
     pageParam,
+    signal,
   }: {
     pageParam: number;
     signal?: AbortSignal;
   }) => Promise<BaseItemDtoQueryResult | null>;
   queryKey: string[];
   initialData?: BaseItemDto[];
+  placeholderData?:
+    | InfiniteData<BaseItemDtoQueryResult | null, number>
+    | (() => InfiniteData<BaseItemDtoQueryResult | null, number> | undefined);
+  staleTime?: number;
+  enabled?: boolean;
   renderItem: (item: BaseItemDto, index: number) => React.ReactNode;
   containerStyle?: ViewStyle;
   contentContainerStyle?: ViewStyle;
@@ -48,53 +55,58 @@ interface HorizontalScrollProps
 export function InfiniteHorizontalScroll({
   queryFn,
   queryKey,
-  initialData = [],
+  initialData: _initialData = [],
+  placeholderData,
+  staleTime = Freshness.catalog,
+  enabled = true,
   renderItem,
   containerStyle,
   contentContainerStyle,
   loadingContainerStyle,
   loading = false,
-  height = 164,
+  height: _height = 164,
   onSettled,
+  keyExtractor = defaultKeyExtractor,
   ...props
 }: HorizontalScrollProps): React.ReactElement {
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
 
-  const animatedOpacity = useSharedValue(0);
-  const animatedStyle1 = useAnimatedStyle(() => {
-    return {
-      opacity: withTiming(animatedOpacity.value, { duration: 250 }),
-    };
-  });
-
-  const { data, fetchNextPage, hasNextPage, isError, isFetching, refetch } =
-    useInfiniteQuery({
-      queryKey,
-      queryFn,
-      staleTime: 60 * 1000, // 1 minute
-      getNextPageParam: (lastPage, pages) => {
-        if (
-          !lastPage?.Items ||
-          !lastPage?.TotalRecordCount ||
-          lastPage?.TotalRecordCount === 0
-        )
-          return undefined;
-
-        const totalItems = lastPage.TotalRecordCount;
-        const accumulatedItems = pages.reduce(
-          (acc, curr) => acc + (curr?.Items?.length || 0),
-          0,
-        );
-
-        if (accumulatedItems < totalItems) {
-          return lastPage?.Items?.length * pages.length;
-        }
+  const {
+    data,
+    fetchNextPage,
+    hasNextPage,
+    isError,
+    isFetching,
+    isPlaceholderData,
+    refetch,
+  } = useInfiniteQuery({
+    queryKey,
+    queryFn,
+    staleTime,
+    placeholderData,
+    getNextPageParam: (lastPage, pages) => {
+      if (
+        !lastPage?.Items?.length ||
+        !lastPage?.TotalRecordCount ||
+        lastPage?.TotalRecordCount === 0
+      )
         return undefined;
-      },
-      initialPageParam: 0,
-      enabled: !!api && !!user?.Id,
-    });
+
+      const totalItems = lastPage.TotalRecordCount;
+      const accumulatedItems = pages.reduce(
+        (acc, curr) => acc + (curr?.Items?.length || 0),
+        0,
+      );
+
+      if (accumulatedItems < totalItems) {
+        return accumulatedItems;
+      }
+      return undefined;
+    },
+    initialPageParam: 0,
+    enabled: enabled && !!api && !!user?.Id,
+  });
 
   const flatData = useMemo(() => {
     return (
@@ -103,26 +115,50 @@ export function InfiniteHorizontalScroll({
     );
   }, [data]);
 
+  const rowKey = useMemo(() => JSON.stringify(queryKey), [queryKey]);
+  const itemKeys = useMemo(
+    () => flatData.map((item) => item.Id ?? ""),
+    [flatData],
+  );
+
   const rowPosition = useHomeRowPosition<FlashListRef<BaseItemDto>>(
-    JSON.stringify(queryKey),
-    flatData.map((item) => item.Id ?? ""),
+    rowKey,
+    itemKeys,
     scrollListToStart,
     data?.pages.length ?? 0,
   );
 
-  useEffect(() => {
-    if (data) {
-      animatedOpacity.value = 1;
-    }
-  }, [data]);
-
   const settledRef = React.useRef(false);
   useEffect(() => {
-    if (!settledRef.current && (data !== undefined || isError)) {
+    if (
+      !settledRef.current &&
+      ((data !== undefined && !isPlaceholderData) || isError)
+    ) {
       settledRef.current = true;
       onSettled?.();
     }
-  }, [data, isError, onSettled]);
+  }, [data, isPlaceholderData, isError, onSettled]);
+
+  const renderRowItem = useCallback(
+    ({ item, index }: { item: BaseItemDto; index: number }) => (
+      <View style={ITEM_STYLE}>{renderItem(item, index)}</View>
+    ),
+    [renderItem],
+  );
+
+  const handleEndReached = useCallback(() => {
+    if (hasNextPage && !isFetching && !isPlaceholderData) {
+      void fetchNextPage();
+    }
+  }, [hasNextPage, isFetching, isPlaceholderData, fetchNextPage]);
+
+  const mergedContentContainerStyle = useMemo(
+    () => ({
+      paddingHorizontal: 16,
+      ...contentContainerStyle,
+    }),
+    [contentContainerStyle],
+  );
 
   if ((data === undefined || data === null) && isError) {
     return (
@@ -138,23 +174,14 @@ export function InfiniteHorizontalScroll({
   }
   if (data === undefined || data === null || loading) {
     return (
-      <View
-        style={[
-          {
-            flex: 1,
-            justifyContent: "center",
-            alignItems: "center",
-          },
-          loadingContainerStyle,
-        ]}
-      >
-        <Loader />
+      <View style={loadingContainerStyle}>
+        <RailSkeleton orientation='vertical' />
       </View>
     );
   }
 
   return (
-    <Animated.View style={[containerStyle, animatedStyle1]}>
+    <View style={containerStyle}>
       {isError && (
         <Button variant='border' loading={isFetching} onPress={() => refetch()}>
           {t("home.retry")}
@@ -168,20 +195,12 @@ export function InfiniteHorizontalScroll({
           rowPosition.home ? { disabled: true } : undefined
         }
         data={flatData}
-        renderItem={({ item, index }) => (
-          <View style={{ marginRight: 10 }}>{renderItem(item, index)}</View>
-        )}
+        keyExtractor={keyExtractor}
+        renderItem={renderRowItem}
         horizontal
-        onEndReached={() => {
-          if (hasNextPage) {
-            fetchNextPage();
-          }
-        }}
+        onEndReached={handleEndReached}
         onEndReachedThreshold={0.5}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          ...contentContainerStyle,
-        }}
+        contentContainerStyle={mergedContentContainerStyle}
         showsHorizontalScrollIndicator={false}
         ListEmptyComponent={
           <View className='flex-1 justify-center items-center'>
@@ -192,6 +211,6 @@ export function InfiniteHorizontalScroll({
         }
         {...props}
       />
-    </Animated.View>
+    </View>
   );
 }

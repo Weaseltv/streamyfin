@@ -4,7 +4,7 @@ import type {
   MediaSourceInfo,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { useNavigation } from "expo-router";
-import { useAtom } from "jotai";
+import { useAtomValue } from "jotai";
 import React, {
   useCallback,
   useEffect,
@@ -13,7 +13,7 @@ import React, {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Linking, Platform, View } from "react-native";
+import { Linking, Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type Bitrate } from "@/components/BitrateSelector";
 import { HeaderButtonGroup } from "@/components/common/HeaderButton";
@@ -38,11 +38,9 @@ import { Sizes } from "@/constants/neon";
 import useDefaultPlaySettings from "@/hooks/useDefaultPlaySettings";
 import { useFavorite } from "@/hooks/useFavorite";
 import { useMarkAsPlayed } from "@/hooks/useMarkAsPlayed";
-import { useOrientation } from "@/hooks/useOrientation";
 import { useSeriesOverview } from "@/hooks/useSeriesOverview";
-import * as ScreenOrientation from "@/packages/expo-screen-orientation";
 import { useDownloadActions } from "@/providers/DownloadProvider";
-import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { apiAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { useSettings } from "@/utils/atoms/settings";
@@ -81,6 +79,14 @@ interface ItemContentProps {
   retryingDetails?: boolean;
 }
 
+type PlayOptionOverride = {
+  itemId: string;
+  options: SelectedOptions;
+};
+
+const EMPTY_ITEMS: BaseItemDto[] = [];
+const EMPTY_ITEM: BaseItemDto = {};
+
 // Mobile-specific implementation
 const ItemContentMobile: React.FC<ItemContentProps> = ({
   item: details,
@@ -95,7 +101,7 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
   // sources and tracks, download, Played, Watchlist, the header buttons)
   // reads `details` and so waits for them.
   const item = details ?? preview;
-  const [api] = useAtom(apiAtom);
+  const api = useAtomValue(apiAtom);
   const isOffline = useOfflineMode();
   const { getDownloadedItemById } = useDownloadActions();
   // A download pins the tracks it was pulled with, and only the record knows
@@ -106,14 +112,13 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
       ? getDownloadedItemById(details.Id)?.userData
       : undefined;
   const { settings } = useSettings();
-  const { orientation } = useOrientation();
+  // Synchronous window dimensions replace async useOrientation(), eliminating
+  // the UNKNOWN -> PORTRAIT_UP native bridge flip and 30pt layout jump on mount.
+  const { width, height } = useWindowDimensions();
+  const headerHeight = height >= width ? 230 : 200;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [_user] = useAtom(userAtom);
   const { t } = useTranslation();
-
-  const headerHeight =
-    orientation === ScreenOrientation.OrientationLock.PORTRAIT_UP ? 230 : 200;
 
   // Use itemWithSources for play settings since it has MediaSources data
   const {
@@ -155,36 +160,96 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
       downloadedTracks?.audioStreamIndex,
     ],
   );
-  const [selectedOptions, setOptions] = useState<SelectedOptions | undefined>(
-    defaults,
+
+  // Synchronous user-override merged with defaults via useMemo: eliminates the
+  // render-time setState abort AND post-mount useEffect double-render, and
+  // resets automatically when switching episodes in place without unmounting.
+  const [override, setOverride] = useState<PlayOptionOverride | null>(null);
+  const mediaSources = (itemWithSources ?? details)?.MediaSources;
+  const activeOverride =
+    override && details?.Id && override.itemId === details.Id
+      ? override.options
+      : undefined;
+  const selectedOptions = useMemo<SelectedOptions>(
+    () =>
+      reconcileItemPlayOptions(
+        activeOverride,
+        defaults,
+        mediaSources,
+        activeOverride !== undefined,
+      ),
+    [activeOverride, defaults, mediaSources],
   );
-  // A card has no sources or tracks to choose from. When the details arrive
-  // on a page that opened on a card, the choices start from the details'
-  // defaults within that same render, so Play is never drawn holding choices
-  // made before there was anything to choose.
-  const [optionsFromDetails, setOptionsFromDetails] = useState(!!details);
-  if (details && !optionsFromDetails) {
-    setOptionsFromDetails(true);
-    setOptions(defaults);
-  }
-  const selectionEdited = useRef(false);
+
+  const detailsIdRef = useRef(details?.Id);
+  detailsIdRef.current = details?.Id;
+  const selectedOptionsRef = useRef(selectedOptions);
+  selectedOptionsRef.current = selectedOptions;
+
   const setSelectedOptions = useCallback<
     React.Dispatch<React.SetStateAction<SelectedOptions | undefined>>
   >((next) => {
-    selectionEdited.current = true;
-    setOptions(next);
+    const currentItemId = detailsIdRef.current;
+    if (!currentItemId) return;
+    setOverride((prev) => {
+      const base =
+        prev && prev.itemId === currentItemId
+          ? prev.options
+          : selectedOptionsRef.current;
+      const resolved = typeof next === "function" ? next(base) : next;
+      return resolved ? { itemId: currentItemId, options: resolved } : null;
+    });
   }, []);
-  const mediaSources = (itemWithSources ?? details)?.MediaSources;
+
+  // Single shared sheet state for both the sliders button and <OptionRows />.
+  const [mediaOptionsOpen, setMediaOptionsOpen] = useState(false);
+  const openMediaOptions = useCallback(() => setMediaOptionsOpen(true), []);
   useEffect(() => {
-    setOptions((current) =>
-      reconcileItemPlayOptions(
-        current,
-        defaults,
-        mediaSources,
-        selectionEdited.current,
-      ),
-    );
-  }, [defaults, mediaSources]);
+    setMediaOptionsOpen(false);
+  }, [item?.Id]);
+
+  // Remember the active season across in-place episode switches inside
+  // SeasonEpisodesCarousel so the horizontal episode strip stays mounted and
+  // preserves its scroll position while the newly tapped episode loads.
+  const lastEpisodeSeasonRef = useRef<{
+    seriesId?: string | null;
+    seasonId?: string | null;
+    seasonName?: string | null;
+  }>({});
+  if (details?.Type === "Episode" && details.SeasonId) {
+    lastEpisodeSeasonRef.current = {
+      seriesId: details.SeriesId,
+      seasonId: details.SeasonId,
+      seasonName: details.SeasonName,
+    };
+  }
+  const carouselItem = useMemo(() => {
+    if (item?.Type !== "Episode") return undefined;
+    if (details?.SeasonId) return details;
+    if (
+      item.SeriesId &&
+      lastEpisodeSeasonRef.current.seriesId === item.SeriesId &&
+      lastEpisodeSeasonRef.current.seasonId
+    ) {
+      return {
+        ...item,
+        SeasonId: lastEpisodeSeasonRef.current.seasonId,
+        SeasonName: lastEpisodeSeasonRef.current.seasonName,
+      };
+    }
+    return undefined;
+  }, [item, details]);
+
+  // Gate SimilarItems on ItemPeopleSections settling so Movie pages do not
+  // measure SimilarItems at y ≈ 716pt before Cast & Actor rows lay out.
+  const [peopleSettledForId, setPeopleSettledForId] = useState<string | null>(
+    null,
+  );
+  const handlePeopleSettled = useCallback((settledId: string) => {
+    setPeopleSettledForId(settledId);
+  }, []);
+  const peopleSettled =
+    isOffline || (!!details?.Id && peopleSettledForId === details.Id);
 
   // Header actions need identity and title, not playback-source DTO changes.
   const headerItem = useMemo<BaseItemDto | undefined>(
@@ -221,15 +286,27 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
     ],
   );
   // Bare glyphs over the backdrop — iOS 26 wraps the group in its glass pill.
+  // Clear header actions if switching episodes in place while the new episode's
+  // details are still loading so controls never act on the previous episode.
+  const hadHeaderRef = useRef(false);
   useEffect(() => {
-    if (!Platform.isTV && headerReady) {
+    if (Platform.isTV) return;
+    if (headerReady) {
+      hadHeaderRef.current = true;
       navigation.setOptions({ headerRight: () => headerActions });
+    } else if (hadHeaderRef.current) {
+      hadHeaderRef.current = false;
+      navigation.setOptions({ headerRight: () => null });
     }
   }, [navigation, headerReady, headerActions]);
 
-  const { isFavorite, toggleFavorite } = useFavorite(details ?? {});
+  const { isFavorite, toggleFavorite } = useFavorite(details ?? EMPTY_ITEM);
   const allPlayed = !!details?.UserData?.Played;
-  const togglePlayed = useMarkAsPlayed(details ? [details] : []);
+  const markAsPlayedItems = useMemo(
+    () => (details ? [details] : EMPTY_ITEMS),
+    [details],
+  );
+  const togglePlayed = useMarkAsPlayed(markAsPlayedItems);
   const trailerLink = details?.RemoteTrailers?.[0]?.Url;
   const openTrailer = useCallback(async () => {
     if (!trailerLink) return;
@@ -240,7 +317,7 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
     }
   }, [trailerLink]);
 
-  if (!item || !selectedOptions) return null;
+  if (!item) return null;
 
   const showStrip = item.Type !== "Program";
   // Whether the card can name the picture behind the title
@@ -260,8 +337,9 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
         className='flex-1'
         headerHeight={headerHeight}
         overlap={item.Type === "Movie" ? 64 : 40}
+        scrollResetKey={item.Id}
         headerImage={
-          <View style={[{ flex: 1 }]}>
+          <View style={{ flex: 1 }}>
             {details || headerArtOnCard ? (
               <ItemImage
                 // The address a card's tap has already started downloading;
@@ -312,6 +390,8 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
                   setSelectedOptions={setSelectedOptions}
                   item={itemWithSources}
                   accent={accent}
+                  open={mediaOptionsOpen}
+                  onOpenChange={setMediaOptionsOpen}
                 />
               )}
             </View>
@@ -365,29 +445,20 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
             </ActionStrip>
           )}
 
-          {details && item.Type === "Episode" && (
-            <SeasonEpisodesCarousel item={item} />
-          )}
+          {carouselItem && <SeasonEpisodesCarousel item={carouselItem} />}
 
           {details &&
             !isOffline &&
             selectedOptions.mediaSource?.MediaStreams &&
             selectedOptions.mediaSource.MediaStreams.length > 0 && (
-              <MediaSourceButton
+              <OptionRows
                 selectedOptions={selectedOptions}
-                setSelectedOptions={setSelectedOptions}
-                item={itemWithSources}
-                accent={accent}
-                renderTrigger={(open) => (
-                  <OptionRows
-                    selectedOptions={selectedOptions}
-                    onPress={open}
-                  />
-                )}
+                onPress={openMediaOptions}
               />
             )}
 
           <OverviewText
+            key={item.Id}
             text={overview}
             accent={accent}
             style={{
@@ -406,9 +477,20 @@ const ItemContentMobile: React.FC<ItemContentProps> = ({
                 <CurrentSeries item={item} className='mb-2' />
               )}
 
-              <ItemPeopleSections item={item} />
+              <ItemPeopleSections
+                key={details.Id}
+                item={details}
+                onSettled={handlePeopleSettled}
+              />
 
-              {!isOffline && <SimilarItems itemId={item.Id} accent={accent} />}
+              {!isOffline && (
+                <SimilarItems
+                  key={details.Id}
+                  itemId={details.Id}
+                  accent={accent}
+                  ready={peopleSettled}
+                />
+              )}
             </>
           )}
         </View>
@@ -433,9 +515,10 @@ export const ItemContent: React.FC<ItemContentProps> = (props) => {
       />
     );
   }
-  // The card and the details it stands in for share an id, so the page is
-  // one and the same when the details arrive
   const shown = props.item ?? props.preview;
   if (!shown) return null;
-  return <MemoizedItemContentMobile key={shown.Id} {...props} />;
+  // Keep ParallaxScrollView & SeasonEpisodesCarousel mounted across in-place
+  // episode switches; per-item substate (OverviewText, ItemPeopleSections,
+  // SimilarItems, play option override, scroll offset) resets cleanly by id.
+  return <MemoizedItemContentMobile {...props} />;
 };

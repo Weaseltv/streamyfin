@@ -1,7 +1,15 @@
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { Tabs } from "expo-router";
-import { useAtomValue } from "jotai";
-import { type ComponentProps, useEffect, useState } from "react";
+import { useAtomValue, useStore } from "jotai";
+import {
+  type ComponentProps,
+  memo,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   AccessibilityInfo,
@@ -22,12 +30,23 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChristmasHat } from "@/components/common/Christmas";
 import { glowOf, NeonBoard, sectionAccent } from "@/constants/Colors";
 import { rgba, Sizes, Type } from "@/constants/neon";
+import { wakeRequestSync } from "@/hooks/useRequestStatus";
+import {
+  titleIndexOwner,
+  warmTitleIndexInMemory,
+} from "@/hooks/useTitleSearch";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import {
   requestBadgeCountAtom,
   requestsTabVisibleAtom,
 } from "@/utils/atoms/requestStatus";
+import { effectiveSettingsAtom } from "@/utils/atoms/settings";
 import { markNavStart } from "@/utils/navTiming";
 import type { NavTimingKind } from "@/utils/navTimingCore";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
+import { watchlistGridQueryOptions } from "@/utils/query/favorites";
+import { libraryCountQueryOptions } from "@/utils/query/libraryCount";
+import { userViewsQuery } from "@/utils/query/userViews";
 import { badgeLabel } from "@/utils/requestStatus/journal";
 import { NavIcon, type NavIconName } from "./NavIcon";
 import { Text } from "./Text";
@@ -81,7 +100,7 @@ const TAB_TIMING_KIND: Record<string, NavTimingKind> = {
 
 const IS_IOS = Platform.OS === "ios";
 
-function TabArtwork({
+const TabArtwork = memo(function TabArtwork({
   tab,
   focused,
   reduceMotion,
@@ -138,6 +157,7 @@ function TabArtwork({
             {icon()}
           </Animated.View>
           <Animated.View
+            shouldRasterizeIOS
             style={[
               styles.iconLayer,
               IS_IOS
@@ -174,7 +194,7 @@ function TabArtwork({
       </View>
     </>
   );
-}
+});
 
 /** WeaselTV's dock: fixed type, neutral idle tabs and a per-item neon overline. */
 export const NeonTabBar: React.FC<BottomTabBarProps> = ({
@@ -185,10 +205,72 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
   const insets = useSafeAreaInsets();
   const layout = useNeonTabBarLayout();
   const { t } = useTranslation();
+  const store = useStore();
+  const queryClient = useQueryClient();
   const requestsVisible = useAtomValue(requestsTabVisibleAtom);
   const requestsBadge = badgeLabel(useAtomValue(requestBadgeCountAtom));
   const [reduceMotion, setReduceMotion] = useState(true);
   const [tooltipKey, setTooltipKey] = useState<string | null>(null);
+
+  // Non-scrolling tab bar has delayPressIn=0, so onPressIn gives 70–130 ms of
+  // free lead time to prefetch tab data or warm MMKV search index before push.
+  const handleTabPressIn = useCallback(
+    (routeName: string, focused: boolean) => {
+      if (focused || Platform.isTV) return;
+      const api = store.get(apiAtom);
+      const user = store.get(userAtom);
+      if (!api || !user?.Id) return;
+
+      if (routeName === "(search)") {
+        const owner = titleIndexOwner(api, user);
+        if (owner) warmTitleIndexInMemory(owner);
+        return;
+      }
+
+      if (!onlineManager.isOnline()) return;
+
+      if (routeName === "(favorites)") {
+        void queryClient.prefetchInfiniteQuery(
+          watchlistGridQueryOptions({
+            api,
+            userId: user.Id,
+            server: user.ServerId || api.basePath,
+          }),
+        );
+        return;
+      }
+
+      if (routeName === "(libraries)") {
+        const viewsQuery = userViewsQuery(api, user.Id);
+        void queryClient.prefetchQuery(viewsQuery);
+        const showStats =
+          store.get(effectiveSettingsAtom).libraryOptions?.showStats !== false;
+        if (showStats) {
+          const cachedViews = queryClient.getQueryData<BaseItemDto[] | null>(
+            viewsQuery.queryKey,
+          );
+          if (cachedViews?.length) {
+            for (const lib of cachedViews) {
+              if (!lib.Id) continue;
+              void queryClient.prefetchQuery(
+                libraryCountQueryOptions(api, user.Id, lib),
+              );
+            }
+          }
+        }
+        return;
+      }
+
+      if (
+        routeName === "(requests)" &&
+        !isPhoneKid(user) &&
+        store.get(requestsTabVisibleAtom)
+      ) {
+        wakeRequestSync();
+      }
+    },
+    [queryClient, store],
+  );
 
   useEffect(() => {
     if (!tooltipKey) return;
@@ -254,6 +336,7 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
               accessibilityShowsLargeContentViewer={IS_IOS}
               accessibilityLargeContentTitle={label}
               testID={options.tabBarButtonTestID}
+              onPressIn={() => handleTabPressIn(route.name, focused)}
               onPress={() => {
                 const event = navigation.emit({
                   type: "tabPress",

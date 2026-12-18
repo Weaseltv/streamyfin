@@ -1,6 +1,6 @@
 import { FlashList } from "@shopify/flash-list";
 import type React from "react";
-import { type PropsWithChildren, useCallback } from "react";
+import { memo, type PropsWithChildren, useCallback } from "react";
 import { View } from "react-native";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { RAIL_GAP } from "@/components/home/ItemCard";
@@ -21,40 +21,49 @@ type SearchItemWrapperProps<T extends SearchItemIdentity> = {
   onEndReached?: (() => void) | null | undefined;
 };
 
+const CONTAINER_STYLE = { marginBottom: 8 };
+const ITEM_WRAPPER_STYLE = { marginRight: RAIL_GAP };
+const CONTENT_CONTAINER_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  paddingBottom: 8,
+};
+
+function extractSearchItemKey<T extends SearchItemIdentity>(
+  item: T,
+  index: number,
+) {
+  return String(item.Id ?? item.id ?? index);
+}
+
 /**
  * One search result section: a section head on a type-coloured rule with the
  * count, and a horizontal rail of cards on a 12 gutter with a 10 gap.
  */
-export const SearchItemWrapper = <T extends SearchItemIdentity>({
+function SearchItemWrapperInner<T extends SearchItemIdentity>({
   items,
   renderItem,
   header,
   accent: accentProp,
   onEndReached,
-}: PropsWithChildren<SearchItemWrapperProps<T>>) => {
+}: PropsWithChildren<SearchItemWrapperProps<T>>) {
   const accent = useAccent(accentProp);
   const renderResult = useCallback(
     ({ item }: { item: T }) =>
-      item ? (
-        <View style={{ marginRight: RAIL_GAP }}>{renderItem(item)}</View>
-      ) : null,
+      item ? <View style={ITEM_WRAPPER_STYLE}>{renderItem(item)}</View> : null,
     [renderItem],
   );
   if (!items || items.length === 0) return null;
 
   return (
-    <View style={{ marginBottom: 8 }}>
+    <View style={CONTAINER_STYLE}>
       {header ? (
         <SectionHeader title={header} accent={accent} count={items.length} />
       ) : null}
       <FlashList
         horizontal
-        contentContainerStyle={{
-          paddingHorizontal: Sizes.gutter,
-          paddingBottom: 8,
-        }}
+        contentContainerStyle={CONTENT_CONTAINER_STYLE}
         showsHorizontalScrollIndicator={false}
-        keyExtractor={(item, index) => String(item.Id ?? item.id ?? index)}
+        keyExtractor={extractSearchItemKey}
         data={items}
         onEndReachedThreshold={1}
         onEndReached={onEndReached}
@@ -62,4 +71,8 @@ export const SearchItemWrapper = <T extends SearchItemIdentity>({
       />
     </View>
   );
-};
+}
+
+export const SearchItemWrapper = memo(
+  SearchItemWrapperInner,
+) as typeof SearchItemWrapperInner;

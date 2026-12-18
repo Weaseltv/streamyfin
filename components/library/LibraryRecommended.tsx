@@ -2,13 +2,14 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList } from "@shopify/flash-list";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Chip } from "@/components/common/Chip";
 import { PageHead } from "@/components/common/PageHead";
 import { ScrollingCollectionList } from "@/components/home/ScrollingCollectionList";
+import { Freshness } from "@/constants/queryFreshness";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import {
   cachedJustWatchLists,
@@ -30,22 +31,22 @@ import { loadStreamingOrder } from "@/utils/streamingOrder";
 
 export type LibraryView = "recommended" | "library";
 
+const TOGGLE_ROW_STYLE = {
+  flexDirection: "row",
+  gap: 8,
+  paddingHorizontal: 16,
+  paddingTop: 12,
+} as const;
+
 /** RECOMMENDED / LIBRARY, the Movies and TV Shows libraries' two views (the TV's first two tabs). */
 export const LibraryViewToggle: React.FC<{
   value: LibraryView;
   accent: string;
   onChange: (view: LibraryView) => void;
-}> = ({ value, accent, onChange }) => {
+}> = memo(function LibraryViewToggle({ value, accent, onChange }) {
   const { t } = useTranslation();
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        gap: 8,
-        paddingHorizontal: 16,
-        paddingTop: 12,
-      }}
-    >
+    <View style={TOGGLE_ROW_STYLE}>
       {(["recommended", "library"] as const).map((view) => (
         <Chip
           key={view}
@@ -61,7 +62,7 @@ export const LibraryViewToggle: React.FC<{
       ))}
     </View>
   );
-};
+});
 
 /** One Recommended row: its place in the list and how to load its cards. */
 type RecommendedRow = {
@@ -103,31 +104,49 @@ export const LibraryRecommended: React.FC<{
   const libraryName = library.Name ?? "";
   const movies = library.CollectionType === "movies";
 
-  const { data: services } = useQuery({
-    queryKey: ["library-recommended", "services", userId],
-    queryFn: async ({ signal }) => {
-      if (!api || !userId) return [];
-      const [collections, serverCodes] = await Promise.all([
-        loadStreamingCollections(
-          api,
-          userId,
-          signal,
-          loadStreamingOrder(userId),
-        ),
-        // The built-in table if the server's codes can't be read
-        cachedServiceCodes(api, userId).catch(() => null),
-      ]);
-      return collections.flatMap((collection) => {
-        const code = streamingServiceCode(collection, serverCodes);
-        return code ? [{ code, name: collection.Name ?? "" }] : [];
-      });
-    },
+  const [initialRowsSettled, setInitialRowsSettled] = useState(false);
+
+  // Reuse Home's Streaming Services cache (["home", "streaming", basePath, userId])
+  // instead of issuing a duplicate BoxSet scan under a separate key.
+  const { data: streamingCollections } = useQuery({
+    queryKey: ["home", "streaming", api?.basePath, userId],
+    queryFn: ({ signal }) =>
+      api && userId
+        ? loadStreamingCollections(
+            api,
+            userId,
+            signal,
+            loadStreamingOrder(userId),
+          )
+        : Promise.resolve([]),
     enabled: !!api && !!userId,
-    staleTime: 5 * 60 * 1000,
+    staleTime: Freshness.catalog,
   });
 
-  // Every row, in order. Built from the library's id and type rather than the
-  // record itself, so a newer copy of the same library changes nothing here.
+  // Share service codes cache with collection pages and wait until initial rows
+  // have settled so Top 10 metadata never contends with above-the-fold rails.
+  const { data: serverCodes } = useQuery({
+    queryKey: ["streaming-service-codes", api?.basePath, userId],
+    queryFn: () =>
+      api && userId ? cachedServiceCodes(api, userId).catch(() => null) : null,
+    enabled:
+      initialRowsSettled &&
+      !!api &&
+      !!userId &&
+      (streamingCollections?.length ?? 0) > 0,
+    staleTime: Freshness.catalog,
+  });
+
+  const services = useMemo(() => {
+    if (!streamingCollections?.length) return [];
+    return streamingCollections.flatMap((collection) => {
+      const code = streamingServiceCode(collection, serverCodes);
+      return code ? [{ code, name: collection.Name ?? "" }] : [];
+    });
+  }, [streamingCollections, serverCodes]);
+
+  // Every row, in order. Top 10 rows (index >= 3) wait until the above-the-fold
+  // `released` and `added` rails settle so they don't compete for HTTP/2 or JS.
   const rows = useMemo((): RecommendedRow[] => {
     if (!api || !userId) return [];
     const target = { id: libraryId, movies };
@@ -152,34 +171,37 @@ export const LibraryRecommended: React.FC<{
       },
       // A service without a weekly chart (Showtime, whose would repeat
       // Paramount+'s) has an empty list, so its row stays hidden
-      ...(services ?? []).map((service) => ({
-        key: `top10-${service.code}`,
-        kicker: t("library.kicker_top_10"),
-        title: t("library.on_service", { service: service.name }),
-        load: (signal?: AbortSignal) =>
-          cachedJustWatchLists(api, userId, JUSTWATCH_HOME_PREFS).then(
-            (lists) =>
-              loadRankedItems(
-                api,
-                userId,
-                lists[
-                  `top_10_${movies ? "movies" : "shows"}_${service.code}`
-                ] ?? [],
-                10,
-                signal,
+      ...(initialRowsSettled
+        ? services.map((service) => ({
+            key: `top10-${service.code}`,
+            kicker: t("library.kicker_top_10"),
+            title: t("library.on_service", { service: service.name }),
+            load: (signal?: AbortSignal) =>
+              cachedJustWatchLists(api, userId, JUSTWATCH_HOME_PREFS).then(
+                (lists) =>
+                  loadRankedItems(
+                    api,
+                    userId,
+                    lists[
+                      `top_10_${movies ? "movies" : "shows"}_${service.code}`
+                    ] ?? [],
+                    10,
+                    signal,
+                  ),
               ),
-          ),
-      })),
+          }))
+        : []),
     ];
     const ids = uniqueRowIds(list.map((row) => row.key));
     return list.map((row, index) => ({ ...row, id: ids[index] }));
-  }, [api, userId, libraryId, movies, services, t]);
+  }, [api, userId, libraryId, movies, initialRowsSettled, services, t]);
 
   const settledInitialRef = useRef(new Set<string>());
   const reportedReadyRef = useRef(false);
   useEffect(() => {
     settledInitialRef.current.clear();
     reportedReadyRef.current = false;
+    setInitialRowsSettled(false);
   }, [libraryId]);
 
   const handleRowSettled = useCallback(
@@ -192,10 +214,20 @@ export const LibraryRecommended: React.FC<{
         settledInitialRef.current.has("added")
       ) {
         reportedReadyRef.current = true;
+        setInitialRowsSettled(true);
         onInitialRowsReady?.();
       }
     },
     [onInitialRowsReady],
+  );
+
+  const onReleasedSettled = useCallback(
+    () => handleRowSettled("released"),
+    [handleRowSettled],
+  );
+  const onAddedSettled = useCallback(
+    () => handleRowSettled("added"),
+    [handleRowSettled],
   );
 
   const renderRow = useCallback(
@@ -209,13 +241,15 @@ export const LibraryRecommended: React.FC<{
         hideIfEmpty
         style={ROW_STYLE}
         onSettled={
-          row.key === "released" || row.key === "added"
-            ? () => handleRowSettled(row.key)
-            : undefined
+          row.key === "released"
+            ? onReleasedSettled
+            : row.key === "added"
+              ? onAddedSettled
+              : undefined
         }
       />
     ),
-    [accent, libraryId, userId, handleRowSettled],
+    [accent, libraryId, userId, onReleasedSettled, onAddedSettled],
   );
 
   // An element, not a component, so the head is not remounted on a render.
@@ -238,6 +272,16 @@ export const LibraryRecommended: React.FC<{
     [eyebrow, libraryName, accent, onChangeView],
   );
 
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+      // With the last row's own gap, the 24 the page ended on before
+      paddingBottom: 24 - ROW_GAP,
+    }),
+    [insets.left, insets.right],
+  );
+
   // A list of rows, as on Home: a row is built, and asks the server for its
   // cards, when it comes near the screen. With three rows and one per
   // streaming service, a plain ScrollView built and loaded all of them when
@@ -250,14 +294,10 @@ export const LibraryRecommended: React.FC<{
       keyExtractor={rowId}
       getItemType={rowId}
       renderItem={renderRow}
+      drawDistance={100}
       nestedScrollEnabled
       contentInsetAdjustmentBehavior='automatic'
-      contentContainerStyle={{
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
-        // With the last row's own gap, the 24 the page ended on before
-        paddingBottom: 24 - ROW_GAP,
-      }}
+      contentContainerStyle={contentContainerStyle}
       ListHeaderComponent={header}
     />
   );

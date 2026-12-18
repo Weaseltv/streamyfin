@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   TouchableOpacity,
@@ -15,14 +15,15 @@ import { NeonBoard, typeAccent, typeLabel } from "@/constants/Colors";
 import { glowRule, Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
-import { useDownload } from "@/providers/DownloadProvider";
+import { useDownloadActions } from "@/providers/DownloadProvider";
+import { resolveDownloadedThumbnailUri } from "@/providers/Downloads/fileOperations";
 import { calculateSmoothedETA } from "@/providers/Downloads/hooks/useDownloadSpeedCalculator";
-import { JobStatus } from "@/providers/Downloads/types";
+import type { JobStatus } from "@/providers/Downloads/types";
 import { estimateDownloadSize } from "@/utils/download";
 import { formatEpisodeNumber } from "@/utils/episodes";
-import { storage } from "@/utils/mmkv";
 
 const POSTER = { w: 40, h: 58 };
+const FULL_IMAGE_STYLE = { width: "100%", height: "100%" } as const;
 const ACTIVE_ROW = 76;
 const QUEUE_ROW = 60;
 const PROGRESS_WIDTH = 200;
@@ -60,22 +61,28 @@ interface DownloadCardProps extends TouchableOpacityProps {
  * left", a 200-wide 3pt progress in the type colour and a red `x` to cancel.
  * Queued = the 60 row with a `Queued` outline badge in `mid`.
  */
-export const DownloadCard = ({ process, ...props }: DownloadCardProps) => {
+export const DownloadCard = memo(function DownloadCard({
+  process,
+  ...props
+}: DownloadCardProps) {
   const { t } = useTranslation();
-  const { cancelDownload } = useDownload();
+  const { cancelDownload } = useDownloadActions();
   const router = useRouter();
   const queryClient = useNetworkAwareQueryClient();
 
-  const handleDelete = async (id: string) => {
-    try {
-      await cancelDownload(id);
-      // cancelDownload already shows a toast, so don't show another one
-      queryClient.invalidateQueries({ queryKey: ["downloads"] });
-    } catch (error) {
-      console.error("Error deleting download:", error);
-      toast.error(t("home.downloads.toasts.could_not_delete_download"));
-    }
-  };
+  const handleDelete = useCallback(
+    async (id: string) => {
+      try {
+        await cancelDownload(id);
+        // cancelDownload already shows a toast, so don't show another one
+        queryClient.invalidateQueries({ queryKey: ["downloads"] });
+      } catch (error) {
+        console.error("Error deleting download:", error);
+        toast.error(t("home.downloads.toasts.could_not_delete_download"));
+      }
+    },
+    [cancelDownload, queryClient, t],
+  );
 
   const eta = useMemo(() => {
     if (!process?.estimatedTotalSizeBytes || !process?.bytesDownloaded) {
@@ -116,15 +123,14 @@ export const DownloadCard = ({ process, ...props }: DownloadCardProps) => {
 
   const isTranscoding = process?.isTranscoding || false;
 
-  const base64Image = useMemo(() => {
-    try {
-      const itemId = process?.item?.Id;
-      if (!itemId) return undefined;
-      return storage.getString(itemId);
-    } catch {
-      return undefined;
-    }
-  }, [process?.item?.Id]);
+  const thumbnailUri = useMemo(
+    () => resolveDownloadedThumbnailUri(process?.item?.Id),
+    [process?.item?.Id],
+  );
+  const imageSource = useMemo(
+    () => (thumbnailUri ? { uri: thumbnailUri } : undefined),
+    [thumbnailUri],
+  );
 
   // Sanitize progress to ensure it's within valid bounds
   const sanitizedProgress = useMemo(() => {
@@ -187,10 +193,13 @@ export const DownloadCard = ({ process, ...props }: DownloadCardProps) => {
         justifyContent: "center",
       }}
     >
-      {base64Image ? (
+      {imageSource ? (
         <Image
-          source={{ uri: `data:image/jpeg;base64,${base64Image}` }}
-          style={{ width: "100%", height: "100%" }}
+          source={imageSource}
+          recyclingKey={process.item.Id}
+          cachePolicy='memory-disk'
+          transition={0}
+          style={FULL_IMAGE_STYLE}
           contentFit='cover'
         />
       ) : (
@@ -277,7 +286,7 @@ export const DownloadCard = ({ process, ...props }: DownloadCardProps) => {
       )}
     </TouchableOpacity>
   );
-};
+});
 
 /** Bytes per second as megabits per second: "25 Mbps", "4.2 Mbps". */
 const formatMbps = (bytesPerSecond: number) => {

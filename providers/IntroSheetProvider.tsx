@@ -1,9 +1,13 @@
-import React, {
+import type React from "react";
+import {
   createContext,
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
+  useMemo,
   useRef,
+  useState,
 } from "react";
 import { IntroSheet, type IntroSheetRef } from "@/components/IntroSheet";
 
@@ -32,24 +36,42 @@ export const IntroSheetProvider: React.FC<IntroSheetProviderProps> = ({
   children,
 }) => {
   const sheetRef = useRef<IntroSheetRef>(null);
+  const [mounted, setMounted] = useState(false);
+  const pendingPresentRef = useRef(false);
 
   const showIntro = useCallback(() => {
-    sheetRef.current?.present();
+    if (sheetRef.current) {
+      sheetRef.current.present();
+      return;
+    }
+    pendingPresentRef.current = true;
+    setMounted(true);
   }, []);
 
   const hideIntro = useCallback(() => {
+    pendingPresentRef.current = false;
     sheetRef.current?.dismiss();
   }, []);
 
-  const value = {
-    showIntro,
-    hideIntro,
-  };
+  useEffect(() => {
+    if (mounted && pendingPresentRef.current && sheetRef.current) {
+      pendingPresentRef.current = false;
+      sheetRef.current.present();
+    }
+  }, [mounted]);
+
+  const value = useMemo(
+    () => ({
+      showIntro,
+      hideIntro,
+    }),
+    [showIntro, hideIntro],
+  );
 
   return (
     <IntroSheetContext.Provider value={value}>
       {children}
-      <IntroSheet ref={sheetRef} />
+      {mounted ? <IntroSheet ref={sheetRef} /> : null}
     </IntroSheetContext.Provider>
   );
 };

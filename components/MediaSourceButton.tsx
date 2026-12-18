@@ -7,7 +7,7 @@ import type {
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { TouchableOpacity } from "react-native";
+import { TouchableOpacity, View } from "react-native";
 import { Loader } from "@/components/Loader";
 import { Sizes } from "@/constants/neon";
 import type { ThemeColors } from "@/hooks/useImageColorsReturn";
@@ -31,19 +31,28 @@ interface Props extends React.ComponentProps<typeof TouchableOpacity> {
   accent?: string;
   /** Replace the square button with any pressable (the option rows). */
   renderTrigger?: (open: () => void) => ReactNode;
+  /** Optional controlled sheet open state (used to share one sheet across multiple triggers). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
-export const MediaSourceButton: React.FC<Props> = ({
-  item,
-  selectedOptions,
-  setSelectedOptions,
-  accent: accentProp,
-  renderTrigger,
-}: Props) => {
-  const accent = useAccent(accentProp);
+const HIDDEN_TRIGGER = <View style={{ display: "none" }} />;
+
+/**
+ * Mounted ONLY when the media options sheet is opened, so title page mount
+ * pays zero `buildAudioMenu` / `buildSubtitleMenu` / `PlatformDropdown` cost.
+ */
+const MediaSourceSheet: React.FC<{
+  item?: BaseItemDto | null;
+  selectedOptions: SelectedOptions;
+  setSelectedOptions: React.Dispatch<
+    React.SetStateAction<SelectedOptions | undefined>
+  >;
+  accent: string;
+  onClose: () => void;
+}> = ({ item, selectedOptions, setSelectedOptions, accent, onClose }) => {
   const { t } = useTranslation();
   const { settings } = useSettings();
-  const [open, setOpen] = useState(false);
 
   const getMediaSourceDisplayName = useCallback((source: MediaSourceInfo) => {
     const videoStream = source.MediaStreams?.find((x) => x.Type === "Video");
@@ -174,12 +183,66 @@ export const MediaSourceButton: React.FC<Props> = ({
     settings,
   ]);
 
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (!next) onClose();
+    },
+    [onClose],
+  );
+
+  return (
+    <PlatformDropdown
+      groups={optionGroups}
+      trigger={HIDDEN_TRIGGER}
+      title={t("item_card.media_options")}
+      accent={accent}
+      open={true}
+      onOpenChange={handleOpenChange}
+      // The item page scrolls under a parallax header. The native SwiftUI
+      // menu hosts this trigger inside SwiftUI, and after the menu dismissed
+      // the hosted copy was left drifting with the scroll until the next full
+      // layout pass. The sheet keeps the trigger in React Native and matches
+      // what Android already shows here.
+      presentation='sheet'
+      bottomSheetConfig={{
+        enablePanDownToClose: true,
+      }}
+    />
+  );
+};
+
+export const MediaSourceButton: React.FC<Props> = ({
+  item,
+  selectedOptions,
+  setSelectedOptions,
+  accent: accentProp,
+  renderTrigger,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+}: Props) => {
+  const accent = useAccent(accentProp);
+  const { t } = useTranslation();
+  const [internalOpen, setInternalOpen] = useState(false);
+
+  const isControlled = controlledOpen !== undefined;
+  const isOpen = isControlled ? controlledOpen : internalOpen;
+
+  const openSheet = useCallback(() => {
+    if (!isControlled) setInternalOpen(true);
+    controlledOnOpenChange?.(true);
+  }, [isControlled, controlledOnOpenChange]);
+
+  const closeSheet = useCallback(() => {
+    if (!isControlled) setInternalOpen(false);
+    controlledOnOpenChange?.(false);
+  }, [isControlled, controlledOnOpenChange]);
+
   const trigger = renderTrigger ? (
-    renderTrigger(() => setOpen(true))
+    renderTrigger(openSheet)
   ) : (
     <TouchableOpacity
       disabled={!item}
-      onPress={() => setOpen(true)}
+      onPress={openSheet}
       accessibilityLabel={t("item_card.media_options")}
       style={{
         width: Sizes.button,
@@ -199,21 +262,17 @@ export const MediaSourceButton: React.FC<Props> = ({
   );
 
   return (
-    <PlatformDropdown
-      groups={optionGroups}
-      trigger={trigger}
-      title={t("item_card.media_options")}
-      open={open}
-      onOpenChange={setOpen}
-      // The item page scrolls under a parallax header. The native SwiftUI
-      // menu hosts this trigger inside SwiftUI, and after the menu dismissed
-      // the hosted copy was left drifting with the scroll until the next full
-      // layout pass. The sheet keeps the trigger in React Native and matches
-      // what Android already shows here.
-      presentation='sheet'
-      bottomSheetConfig={{
-        enablePanDownToClose: true,
-      }}
-    />
+    <>
+      {trigger}
+      {isOpen ? (
+        <MediaSourceSheet
+          item={item}
+          selectedOptions={selectedOptions}
+          setSelectedOptions={setSelectedOptions}
+          accent={accent}
+          onClose={closeSheet}
+        />
+      ) : null}
+    </>
   );
 };

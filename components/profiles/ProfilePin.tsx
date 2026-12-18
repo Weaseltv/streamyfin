@@ -5,6 +5,7 @@ import { Pressable, View } from "react-native";
 import { Button } from "@/components/Button";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
+import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
 import {
   availableBiometrics,
   enrollProfileBiometric,
@@ -27,6 +28,8 @@ const arrows = [
 interface Props {
   profile: PreparedProfile;
   mode?: "verify" | "create" | "change";
+  /** Target user ID when unlocking enters Home, for `home-switch` nav-timing. */
+  switchTargetUserId?: string;
   onSuccess: () => void | Promise<void>;
   onBack: () => void;
 }
@@ -34,6 +37,7 @@ interface Props {
 export function ProfilePin({
   profile,
   mode = "verify",
+  switchTargetUserId,
   onSuccess,
   onBack,
 }: Props) {
@@ -44,6 +48,9 @@ export function ProfilePin({
     L: t("profiles.arrow_left"),
     R: t("profiles.arrow_right"),
   };
+
+  useNavTimingStage("profile-pin", profile.user.Id, "content", true);
+  useNavTimingStage("profile-pin", profile.user.Id, "full", true);
 
   const [entry, setEntry] = useState("");
   const [firstEntry, setFirstEntry] = useState("");
@@ -108,6 +115,11 @@ export function ProfilePin({
     if (pin.length < length) return;
     void run(async () => {
       if (mode === "verify") {
+        // Start `home-switch` right on the final arrow press so user typing time
+        // is excluded while the live server PIN verification RTT is measured.
+        if (switchTargetUserId) {
+          markNavStart("home-switch", switchTargetUserId);
+        }
         if (!(await verifyPhonePin(profile, pin, () => alive.current))) {
           if (alive.current) {
             setWrong((value) => value + 1);
@@ -128,6 +140,9 @@ export function ProfilePin({
         setError(t("profiles.pin_mismatch"));
         setFirstEntry("");
         return;
+      }
+      if (switchTargetUserId) {
+        markNavStart("home-switch", switchTargetUserId);
       }
       await writePhonePin(profile, pin, () => alive.current);
       if (alive.current) await onSuccess();
@@ -159,7 +174,12 @@ export function ProfilePin({
           onPress={() =>
             void run(async () => {
               if (await enrollProfileBiometric(profile, () => alive.current)) {
-                if (alive.current) await onSuccess();
+                if (alive.current) {
+                  if (switchTargetUserId) {
+                    markNavStart("home-switch", switchTargetUserId);
+                  }
+                  await onSuccess();
+                }
               } else if (alive.current) {
                 setError(t("profiles.could_not_unlock"));
               }
@@ -171,7 +191,14 @@ export function ProfilePin({
         <Button
           variant='border'
           disabled={pending}
-          onPress={() => void run(async () => onSuccess())}
+          onPress={() =>
+            void run(async () => {
+              if (switchTargetUserId) {
+                markNavStart("home-switch", switchTargetUserId);
+              }
+              await onSuccess();
+            })
+          }
         >
           {t("profiles.not_now")}
         </Button>
@@ -240,7 +267,12 @@ export function ProfilePin({
           onPress={() =>
             void run(async () => {
               if (await unlockProfileBiometric(profile, () => alive.current)) {
-                if (alive.current) await onSuccess();
+                if (alive.current) {
+                  if (switchTargetUserId) {
+                    markNavStart("home-switch", switchTargetUserId);
+                  }
+                  await onSuccess();
+                }
               } else if (alive.current) {
                 setError(t("profiles.biometric_failed"));
               }

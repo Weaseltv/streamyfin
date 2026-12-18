@@ -7,7 +7,7 @@ import {
 } from "@gorhom/bottom-sheet";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList } from "@shopify/flash-list";
-import { useAtom } from "jotai";
+import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, TouchableOpacity, View } from "react-native";
@@ -31,20 +31,33 @@ import { NeonBoard } from "@/constants/Colors";
 import { glowRule, Scrims, Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
 import { useConfirmDelete } from "@/hooks/useConfirmDelete";
-import { useDownload } from "@/providers/DownloadProvider";
-import { type DownloadedItem } from "@/providers/Downloads/types";
+import {
+  hasProcessesAtom,
+  useCompletedDownloads,
+  useDownloadActions,
+} from "@/providers/DownloadProvider";
+import type { DownloadedItem } from "@/providers/Downloads/types";
 import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
-import { queueAtom } from "@/utils/atoms/queue";
 import { writeToLog } from "@/utils/log";
 import { useNavTimingStage } from "@/utils/navTiming";
+
+const renderManageBackdrop = (props: BottomSheetBackdropProps) => (
+  <BottomSheetBackdrop
+    {...props}
+    disappearsOnIndex={-1}
+    appearsOnIndex={0}
+    opacity={1}
+    style={[props.style, { backgroundColor: Scrims.modal }]}
+  />
+);
 
 export default function DownloadsPage() {
   useSetPageAccent(NeonBoard.volt);
   const { t } = useTranslation();
-  const [_queue, _setQueue] = useAtom(queueAtom);
-  const { downloadedItems, deleteFileByType, deleteAllFiles, processes } =
-    useDownload();
+  const downloadedItems = useCompletedDownloads();
+  const { deleteFileByType, deleteAllFiles } = useDownloadActions();
+  const hasProcesses = useAtomValue(hasProcessesAtom);
   const confirmDelete = useConfirmDelete();
   const router = useRouter();
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
@@ -194,7 +207,10 @@ export default function DownloadsPage() {
   };
 
   const hasDownloads = (downloadedFiles?.length ?? 0) > 0;
-  const hasProcesses = (processes?.length ?? 0) > 0;
+
+  const openManageSheet = useCallback(() => {
+    bottomSheetModalRef.current?.present();
+  }, []);
 
   // One flat list of typed rows instead of a ScrollView that mapped every
   // movie and every episode of every series: 500 downloaded episodes meant
@@ -261,6 +277,60 @@ export default function DownloadsPage() {
     [t],
   );
 
+  const listHeaderComponent = useMemo(
+    () => (
+      <>
+        <PageHead
+          eyebrow={`${t("tabs.home")} · ${t("home.downloads.offline_library")}`}
+          title={t("home.downloads.downloads_title")}
+          right={
+            hasDownloads ? (
+              <TouchableOpacity
+                onPress={openManageSheet}
+                accessibilityRole='button'
+                accessibilityLabel={t("home.downloads.manage_title")}
+                hitSlop={8}
+                style={{ paddingLeft: 12 }}
+              >
+                <DownloadSize
+                  items={allItems}
+                  variant='tally'
+                  accent={NeonBoard.volt}
+                />
+              </TouchableOpacity>
+            ) : null
+          }
+          style={{ marginBottom: 4 }}
+          bleedRule
+        />
+
+        <ActiveDownloads />
+      </>
+    ),
+    [t, hasDownloads, openManageSheet, allItems],
+  );
+
+  const listEmptyComponent = useMemo(
+    () =>
+      !hasDownloads && !hasProcesses ? (
+        <EmptyState
+          icon='download'
+          title={t("home.downloads.no_downloaded_items")}
+          detail={t("home.downloads.no_downloaded_items_detail")}
+        />
+      ) : null,
+    [hasDownloads, hasProcesses, t],
+  );
+
+  const listContentContainerStyle = useMemo(
+    () => ({
+      paddingBottom: 32,
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+    }),
+    [insets.left, insets.right],
+  );
+
   return (
     <OfflineModeProvider isOffline={true}>
       <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
@@ -271,49 +341,9 @@ export default function DownloadsPage() {
           renderItem={renderRow}
           showsVerticalScrollIndicator={false}
           contentInsetAdjustmentBehavior='automatic'
-          contentContainerStyle={{
-            paddingBottom: 32,
-            paddingLeft: insets.left,
-            paddingRight: insets.right,
-          }}
-          ListHeaderComponent={
-            <>
-              <PageHead
-                eyebrow={`${t("tabs.home")} · ${t("home.downloads.offline_library")}`}
-                title={t("home.downloads.downloads_title")}
-                right={
-                  hasDownloads ? (
-                    <TouchableOpacity
-                      onPress={() => bottomSheetModalRef.current?.present()}
-                      accessibilityRole='button'
-                      accessibilityLabel={t("home.downloads.manage_title")}
-                      hitSlop={8}
-                      style={{ paddingLeft: 12 }}
-                    >
-                      <DownloadSize
-                        items={allItems}
-                        variant='tally'
-                        accent={NeonBoard.volt}
-                      />
-                    </TouchableOpacity>
-                  ) : null
-                }
-                style={{ marginBottom: 4 }}
-                bleedRule
-              />
-
-              <ActiveDownloads />
-            </>
-          }
-          ListEmptyComponent={
-            !hasDownloads && !hasProcesses ? (
-              <EmptyState
-                icon='download'
-                title={t("home.downloads.no_downloaded_items")}
-                detail={t("home.downloads.no_downloaded_items_detail")}
-              />
-            ) : null
-          }
+          contentContainerStyle={listContentContainerStyle}
+          ListHeaderComponent={listHeaderComponent}
+          ListEmptyComponent={listEmptyComponent}
         />
         <ConfirmDeleteHost />
       </View>
@@ -327,15 +357,7 @@ export default function DownloadsPage() {
           borderTopWidth: 1,
           borderTopColor: NeonBoard.line2,
         }}
-        backdropComponent={(props: BottomSheetBackdropProps) => (
-          <BottomSheetBackdrop
-            {...props}
-            disappearsOnIndex={-1}
-            appearsOnIndex={0}
-            opacity={1}
-            style={[props.style, { backgroundColor: Scrims.modal }]}
-          />
-        )}
+        backdropComponent={renderManageBackdrop}
       >
         <BottomSheetView style={{ paddingBottom: insets.bottom + 16 }}>
           {/* Head: red tally, eyebrow + title, close, 2pt rule */}

@@ -12,7 +12,8 @@ import { getUserLibraryApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery } from "@tanstack/react-query";
 import { type Href } from "expo-router";
 import { t } from "i18next";
-import { useAtom } from "jotai";
+import { useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Switch, View, type ViewProps } from "react-native";
@@ -23,9 +24,12 @@ import { ActionCell } from "@/components/item/ActionCell";
 import { Colors, NeonBoard } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
 import useDefaultPlaySettings from "@/hooks/useDefaultPlaySettings";
-import { useDownload } from "@/providers/DownloadProvider";
+import { downloadedIdsAtom } from "@/hooks/useDownloadedItem";
+import {
+  processesAtom,
+  useDownloadActions,
+} from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { queueAtom } from "@/utils/atoms/queue";
 import { useSettings } from "@/utils/atoms/settings";
 import { getDefaultPlaySettings } from "@/utils/jellyfin/getDefaultPlaySettings";
 import { getDownloadUrl } from "@/utils/jellyfin/media/getDownloadUrl";
@@ -85,38 +89,36 @@ interface DownloadProps extends ViewProps {
   onClose?: () => void;
 }
 
-export const DownloadItems: React.FC<DownloadProps> = ({
-  items,
-  MissingDownloadIconComponent,
-  DownloadedIconComponent,
-  title = "Download",
-  subtitle = "",
-  size = "default",
-  label,
-  divider,
-  openOnMount = false,
-  onClose,
-  ...props
-}) => {
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
-  const [queue, _setQueue] = useAtom(queueAtom);
+type ItemProcessSummary = {
+  activeCount: number;
+  progress: number;
+};
+
+const sameProcessSummary = (a: ItemProcessSummary, b: ItemProcessSummary) =>
+  a.activeCount === b.activeCount && a.progress === b.progress;
+
+/**
+ * Lazy options sheet mounted ONLY when the viewer taps Download (or
+ * `openOnMount` opens it). Keeps title & series page mounts free of
+ * `<BottomSheetModal>`, `useDefaultPlaySettings`, `useSettings`, and
+ * `useQuery("download-options-item")` overhead.
+ */
+const DownloadOptionsSheet: React.FC<{
+  items: BaseItemDto[];
+  title: string;
+  subtitle: string;
+  onDismiss: () => void;
+}> = ({ items, title, subtitle, onDismiss }) => {
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
   const { settings } = useSettings();
-  const router = useRouter();
+  const { startBackgroundDownload } = useDownloadActions();
+  const downloadedIds = useAtomValue(downloadedIdsAtom);
   const [downloadUnwatchedOnly, setDownloadUnwatchedOnly] = useState(false);
-
-  const { processes, startBackgroundDownload, downloadedItems } = useDownload();
-  const downloadedFiles = downloadedItems;
-
-  const [selectedOptions, setSelectedOptions] = useState<
-    SelectedOptions | undefined
-  >(undefined);
 
   // Episode lists deliberately omit MediaSources (they are several MB for a
   // long show and only this sheet reads them). For a single item without
-  // them, fetch the full DTO the first time the options sheet is requested,
-  // never on mount: every episode row renders one of these buttons.
-  const [optionsRequested, setOptionsRequested] = useState(false);
+  // them, fetch the full DTO when the options sheet opens.
   const singleItemId = items.length === 1 ? items[0]?.Id : undefined;
   const needsResolution = !!singleItemId && !items[0]?.MediaSources;
   const { data: resolvedSingle } = useQuery({
@@ -128,9 +130,10 @@ export const DownloadItems: React.FC<DownloadProps> = ({
           userId: user!.Id!,
         })
       ).data,
-    enabled: optionsRequested && needsResolution && !!api && !!user?.Id,
+    enabled: needsResolution && !!api && !!user?.Id,
     staleTime: 5 * 60 * 1000,
   });
+
   const resolvedItems = useMemo(
     () => (needsResolution && resolvedSingle ? [resolvedSingle] : items),
     [items, needsResolution, resolvedSingle],
@@ -144,50 +147,51 @@ export const DownloadItems: React.FC<DownloadProps> = ({
     defaultSubtitleIndex,
   } = useDefaultPlaySettings(resolvedItems[0], settings);
 
-  const userCanDownload = useMemo(
-    () => user?.Policy?.EnableContentDownloading,
-    [user],
+  const defaults = useMemo<SelectedOptions>(
+    () => ({
+      bitrate: defaultBitrate,
+      mediaSource: defaultMediaSource ?? undefined,
+      subtitleIndex: defaultSubtitleIndex ?? -1,
+      audioIndex: defaultAudioIndex,
+    }),
+    [
+      defaultBitrate,
+      defaultMediaSource,
+      defaultSubtitleIndex,
+      defaultAudioIndex,
+    ],
+  );
+  const [overrideOptions, setOverrideOptions] = useState<
+    SelectedOptions | undefined
+  >(undefined);
+  const selectedOptions = overrideOptions ?? defaults;
+  const setSelectedOptions = useCallback(
+    (
+      updater: (
+        prev: SelectedOptions | undefined,
+      ) => SelectedOptions | undefined,
+    ) => {
+      setOverrideOptions((prev) => updater(prev ?? defaults));
+    },
+    [defaults],
   );
 
+  const userCanDownload = user?.Policy?.EnableContentDownloading;
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
 
-  const handlePresentModalPress = useCallback(() => {
-    setOptionsRequested(true);
+  useEffect(() => {
     bottomSheetModalRef.current?.present();
-  }, []);
-
-  const handleSheetChanges = useCallback((_index: number) => {
-    // Modal state tracking handled by BottomSheetModal
   }, []);
 
   const closeModal = useCallback(() => {
     bottomSheetModalRef.current?.dismiss();
   }, []);
 
-  const itemIds = useMemo(() => items.map((i) => i.Id), [items]);
-
+  // O(N) Set lookup instead of O(N * M) downloadedFiles.some(...)
   const itemsNotDownloaded = useMemo(
-    () =>
-      resolvedItems.filter(
-        (i) => !downloadedFiles?.some((f) => f.item.Id === i.Id),
-      ),
-    [resolvedItems, downloadedFiles],
+    () => resolvedItems.filter((i) => !i.Id || !downloadedIds.has(i.Id)),
+    [resolvedItems, downloadedIds],
   );
-
-  // Initialize selectedOptions with default values
-  useEffect(() => {
-    setSelectedOptions(() => ({
-      bitrate: defaultBitrate,
-      mediaSource: defaultMediaSource ?? undefined,
-      subtitleIndex: defaultSubtitleIndex ?? -1,
-      audioIndex: defaultAudioIndex,
-    }));
-  }, [
-    defaultAudioIndex,
-    defaultBitrate,
-    defaultSubtitleIndex,
-    defaultMediaSource,
-  ]);
 
   const itemsToDownload = useMemo(() => {
     if (downloadUnwatchedOnly) {
@@ -195,64 +199,6 @@ export const DownloadItems: React.FC<DownloadProps> = ({
     }
     return itemsNotDownloaded;
   }, [itemsNotDownloaded, downloadUnwatchedOnly]);
-
-  const allItemsDownloaded = useMemo(() => {
-    if (items.length === 0) return false;
-    return itemsNotDownloaded.length === 0;
-  }, [items, itemsNotDownloaded]);
-  const itemsProcesses = useMemo(
-    () =>
-      processes?.filter(
-        (p) =>
-          p?.item?.Id &&
-          p.status !== "error" &&
-          p.status !== "completed" &&
-          itemIds.includes(p.item.Id),
-      ) || [],
-    [processes, itemIds],
-  );
-
-  const progress = useMemo(() => {
-    if (itemIds.length === 1)
-      return itemsProcesses.reduce((acc, p) => acc + (p.progress || 0), 0);
-    return (
-      ((itemIds.length -
-        queue.filter((q) => itemIds.includes(q.item.Id)).length) /
-        itemIds.length) *
-      100
-    );
-  }, [queue, itemsProcesses, itemIds]);
-
-  const itemsQueued = useMemo(() => {
-    return (
-      itemsNotDownloaded.length > 0 &&
-      itemsNotDownloaded.every((p) => queue.some((q) => p.Id === q.item.Id))
-    );
-  }, [queue, itemsNotDownloaded]);
-
-  const itemsInProgressOrQueued = useMemo(() => {
-    const inProgress = itemsProcesses.length;
-    const inQueue = queue.filter((q) => itemIds.includes(q.item.Id)).length;
-    return inProgress + inQueue;
-  }, [itemsProcesses, queue, itemIds]);
-
-  const navigateToDownloads = () => router.push("/downloads");
-
-  const onDownloadedPress = () => {
-    const firstItem = items?.[0];
-    router.push(
-      firstItem.Type !== "Episode"
-        ? "/downloads"
-        : ({
-            pathname: "/series/[id]",
-            params: {
-              id: firstItem.SeriesId!,
-              seasonIndex: firstItem.ParentIndexNumber?.toString(),
-              offline: "true",
-            },
-          } as Href),
-    );
-  };
 
   const initiateDownload = useCallback(
     async (...downloads: BaseItemDto[]) => {
@@ -372,15 +318,251 @@ export const DownloadItems: React.FC<DownloadProps> = ({
     [],
   );
 
-  const renderButtonContent = () => {
-    // For single item downloads, show progress if item is being processed
-    // For multi-item downloads (season/series), show progress only if 2+ items are in progress or queued
-    const shouldShowProgress =
-      itemIds.length === 1
-        ? itemsProcesses.length > 0
-        : itemsInProgressOrQueued > 1;
+  return (
+    <BottomSheetModal
+      ref={bottomSheetModalRef}
+      enableDynamicSizing
+      handleIndicatorStyle={{
+        backgroundColor: "white",
+      }}
+      backgroundStyle={{
+        backgroundColor: Colors.surface,
+      }}
+      onDismiss={onDismiss}
+      backdropComponent={renderBackdrop}
+      enablePanDownToClose
+      enableDismissOnClose
+      android_keyboardInputMode='adjustResize'
+      keyboardBehavior='interactive'
+      keyboardBlurBehavior='restore'
+    >
+      <BottomSheetView>
+        <View className='flex flex-col space-y-4 px-4 pb-8 pt-2'>
+          <View>
+            <Text className='font-bold text-2xl text-neutral-100'>{title}</Text>
+            <Text className='text-neutral-300'>
+              {subtitle ||
+                t("item_card.download.download_x_item", {
+                  item_count: itemsToDownload.length,
+                })}
+            </Text>
+          </View>
+          <View className='flex flex-col space-y-2 w-full'>
+            <View className='items-start'>
+              <BitrateSelector
+                inverted
+                onChange={(val) =>
+                  setSelectedOptions(
+                    (prev) => prev && { ...prev, bitrate: val },
+                  )
+                }
+                selected={selectedOptions?.bitrate}
+              />
+            </View>
+            {itemsNotDownloaded.length > 1 && (
+              <View className='flex flex-row items-center justify-between w-full py-2'>
+                <Text>{t("item_card.download.download_unwatched_only")}</Text>
+                <Switch
+                  onValueChange={setDownloadUnwatchedOnly}
+                  value={downloadUnwatchedOnly}
+                />
+              </View>
+            )}
+            {itemsNotDownloaded.length === 1 && resolvingSingle && (
+              <View className='items-center py-4'>
+                <Loader />
+              </View>
+            )}
+            {itemsNotDownloaded.length === 1 && !resolvingSingle && (
+              <View>
+                <View className='items-start'>
+                  <MediaSourceSelector
+                    item={resolvedItems[0]}
+                    onChange={(val) =>
+                      setSelectedOptions(
+                        (prev) =>
+                          prev && {
+                            ...prev,
+                            mediaSource: val,
+                          },
+                      )
+                    }
+                    selected={selectedOptions?.mediaSource}
+                  />
+                </View>
+                {selectedOptions?.mediaSource && (
+                  <View className='flex flex-col space-y-2 items-start'>
+                    <AudioTrackSelector
+                      source={selectedOptions.mediaSource}
+                      onChange={(val) => {
+                        setSelectedOptions(
+                          (prev) =>
+                            prev && {
+                              ...prev,
+                              audioIndex: val,
+                            },
+                        );
+                      }}
+                      selected={selectedOptions.audioIndex}
+                    />
+                    <SubtitleTrackSelector
+                      source={selectedOptions.mediaSource}
+                      onChange={(val) => {
+                        setSelectedOptions(
+                          (prev) =>
+                            prev && {
+                              ...prev,
+                              subtitleIndex: val,
+                            },
+                        );
+                      }}
+                      selected={selectedOptions.subtitleIndex}
+                    />
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
 
-    if (processes.length > 0 && shouldShowProgress) {
+          <Button
+            onPress={acceptDownloadOptions}
+            color='primary'
+            disabled={itemsNotDownloaded.length === 1 && resolvingSingle}
+          >
+            {t("item_card.download.download_button")}
+          </Button>
+        </View>
+      </BottomSheetView>
+    </BottomSheetModal>
+  );
+};
+
+export const DownloadItems: React.FC<DownloadProps> = ({
+  items,
+  MissingDownloadIconComponent,
+  DownloadedIconComponent,
+  title = "Download",
+  subtitle = "",
+  size = "default",
+  label,
+  divider,
+  openOnMount = false,
+  onClose,
+  ...props
+}) => {
+  const router = useRouter();
+  const downloadedIds = useAtomValue(downloadedIdsAtom);
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  const itemIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of items) {
+      if (item.Id) ids.add(item.Id);
+    }
+    return ids;
+  }, [items]);
+
+  // Scoped Jotai selector: unrelated background download progress ticks never
+  // re-render this button.
+  const processSummaryAtom = useMemo(
+    () =>
+      selectAtom(
+        processesAtom,
+        (processes): ItemProcessSummary => {
+          let activeCount = 0;
+          let progressSum = 0;
+          for (const p of processes) {
+            const id = p?.item?.Id;
+            if (
+              id &&
+              p.status !== "error" &&
+              p.status !== "completed" &&
+              itemIdSet.has(id)
+            ) {
+              activeCount += 1;
+              progressSum += p.progress || 0;
+            }
+          }
+          if (activeCount === 0) return { activeCount: 0, progress: 0 };
+          const progress =
+            itemIdSet.size === 1
+              ? Math.round(progressSum)
+              : Math.round(progressSum / activeCount);
+          return { activeCount, progress };
+        },
+        sameProcessSummary,
+      ),
+    [itemIdSet],
+  );
+  const { activeCount, progress } = useAtomValue(processSummaryAtom);
+
+  const allItemsDownloaded = useMemo(() => {
+    if (items.length === 0) return false;
+    for (const item of items) {
+      if (!item.Id || !downloadedIds.has(item.Id)) return false;
+    }
+    return true;
+  }, [items, downloadedIds]);
+
+  const navigateToDownloads = useCallback(
+    () => router.push("/downloads"),
+    [router],
+  );
+
+  const onDownloadedPress = useCallback(() => {
+    const firstItem = items?.[0];
+    router.push(
+      firstItem?.Type !== "Episode"
+        ? "/downloads"
+        : ({
+            pathname: "/series/[id]",
+            params: {
+              id: firstItem.SeriesId!,
+              seasonIndex: firstItem.ParentIndexNumber?.toString(),
+              offline: "true",
+            },
+          } as Href),
+    );
+  }, [items, router]);
+
+  const handleSheetDismiss = useCallback(() => {
+    setSheetOpen(false);
+    onClose?.();
+  }, [onClose]);
+
+  const onButtonPress = useCallback(() => {
+    if (activeCount > 0) {
+      navigateToDownloads();
+      onClose?.();
+    } else if (allItemsDownloaded) {
+      onDownloadedPress();
+      onClose?.();
+    } else {
+      setSheetOpen(true);
+    }
+  }, [
+    activeCount,
+    allItemsDownloaded,
+    navigateToDownloads,
+    onDownloadedPress,
+    onClose,
+  ]);
+
+  const opened = useRef(false);
+  useEffect(() => {
+    if (openOnMount && !opened.current) {
+      opened.current = true;
+      onButtonPress();
+    }
+  }, [openOnMount, onButtonPress]);
+
+  const renderButtonContent = () => {
+    // For single item downloads, show progress if item is being processed.
+    // For multi-item downloads (season/series), show progress only if 2+ items are in progress.
+    const shouldShowProgress =
+      items.length === 1 ? activeCount > 0 : activeCount > 1;
+
+    if (shouldShowProgress) {
       return progress === 0 ? (
         <Loader />
       ) : (
@@ -396,41 +578,12 @@ export const DownloadItems: React.FC<DownloadProps> = ({
       );
     }
 
-    if (itemsQueued) {
-      return <HeaderIcon name='queued' />;
-    }
-
     if (allItemsDownloaded) {
       return <DownloadedIconComponent />;
     }
 
-    return (
-      <MissingDownloadIconComponent active={itemsInProgressOrQueued > 0} />
-    );
+    return <MissingDownloadIconComponent active={activeCount > 0} />;
   };
-
-  const onButtonPress = () => {
-    if (processes && itemsProcesses.length > 0) {
-      navigateToDownloads();
-      onClose?.();
-    } else if (itemsQueued) {
-      navigateToDownloads();
-      onClose?.();
-    } else if (allItemsDownloaded) {
-      onDownloadedPress();
-      onClose?.();
-    } else {
-      handlePresentModalPress();
-    }
-  };
-
-  const opened = useRef(false);
-  useEffect(() => {
-    if (openOnMount && !opened.current) {
-      opened.current = true;
-      onButtonPress();
-    }
-  });
 
   return (
     <View {...props} style={[label ? { flex: 1 } : null, props.style]}>
@@ -448,124 +601,14 @@ export const DownloadItems: React.FC<DownloadProps> = ({
           {renderButtonContent()}
         </SquareButton>
       )}
-      <BottomSheetModal
-        ref={bottomSheetModalRef}
-        enableDynamicSizing
-        handleIndicatorStyle={{
-          backgroundColor: "white",
-        }}
-        backgroundStyle={{
-          backgroundColor: Colors.surface,
-        }}
-        onChange={handleSheetChanges}
-        onDismiss={onClose}
-        backdropComponent={renderBackdrop}
-        enablePanDownToClose
-        enableDismissOnClose
-        android_keyboardInputMode='adjustResize'
-        keyboardBehavior='interactive'
-        keyboardBlurBehavior='restore'
-      >
-        <BottomSheetView>
-          <View className='flex flex-col space-y-4 px-4 pb-8 pt-2'>
-            <View>
-              <Text className='font-bold text-2xl text-neutral-100'>
-                {title}
-              </Text>
-              <Text className='text-neutral-300'>
-                {subtitle ||
-                  t("item_card.download.download_x_item", {
-                    item_count: itemsToDownload.length,
-                  })}
-              </Text>
-            </View>
-            <View className='flex flex-col space-y-2 w-full'>
-              <View className='items-start'>
-                <BitrateSelector
-                  inverted
-                  onChange={(val) =>
-                    setSelectedOptions(
-                      (prev) => prev && { ...prev, bitrate: val },
-                    )
-                  }
-                  selected={selectedOptions?.bitrate}
-                />
-              </View>
-              {itemsNotDownloaded.length > 1 && (
-                <View className='flex flex-row items-center justify-between w-full py-2'>
-                  <Text>{t("item_card.download.download_unwatched_only")}</Text>
-                  <Switch
-                    onValueChange={setDownloadUnwatchedOnly}
-                    value={downloadUnwatchedOnly}
-                  />
-                </View>
-              )}
-              {itemsNotDownloaded.length === 1 && resolvingSingle && (
-                <View className='items-center py-4'>
-                  <Loader />
-                </View>
-              )}
-              {itemsNotDownloaded.length === 1 && !resolvingSingle && (
-                <View>
-                  <View className='items-start'>
-                    <MediaSourceSelector
-                      item={resolvedItems[0]}
-                      onChange={(val) =>
-                        setSelectedOptions(
-                          (prev) =>
-                            prev && {
-                              ...prev,
-                              mediaSource: val,
-                            },
-                        )
-                      }
-                      selected={selectedOptions?.mediaSource}
-                    />
-                  </View>
-                  {selectedOptions?.mediaSource && (
-                    <View className='flex flex-col space-y-2 items-start'>
-                      <AudioTrackSelector
-                        source={selectedOptions.mediaSource}
-                        onChange={(val) => {
-                          setSelectedOptions(
-                            (prev) =>
-                              prev && {
-                                ...prev,
-                                audioIndex: val,
-                              },
-                          );
-                        }}
-                        selected={selectedOptions.audioIndex}
-                      />
-                      <SubtitleTrackSelector
-                        source={selectedOptions.mediaSource}
-                        onChange={(val) => {
-                          setSelectedOptions(
-                            (prev) =>
-                              prev && {
-                                ...prev,
-                                subtitleIndex: val,
-                              },
-                          );
-                        }}
-                        selected={selectedOptions.subtitleIndex}
-                      />
-                    </View>
-                  )}
-                </View>
-              )}
-            </View>
-
-            <Button
-              onPress={acceptDownloadOptions}
-              color='primary'
-              disabled={itemsNotDownloaded.length === 1 && resolvingSingle}
-            >
-              {t("item_card.download.download_button")}
-            </Button>
-          </View>
-        </BottomSheetView>
-      </BottomSheetModal>
+      {sheetOpen ? (
+        <DownloadOptionsSheet
+          items={items}
+          title={title}
+          subtitle={subtitle}
+          onDismiss={handleSheetDismiss}
+        />
+      ) : null}
     </View>
   );
 };
@@ -578,7 +621,24 @@ export const DownloadSingleItem: React.FC<{
   openOnMount?: boolean;
   onClose?: () => void;
 }> = ({ item, size = "default", label, divider, openOnMount, onClose }) => {
-  if (Platform.isTV) return;
+  const items = useMemo(() => [item], [item]);
+  const iconSize = label ? 20 : undefined;
+  const MissingIcon = useCallback(
+    () => <HeaderIcon name='downloads' size={iconSize} />,
+    [iconSize],
+  );
+  const DownloadedIcon = useCallback(
+    () => (
+      <HeaderIcon
+        name='downloaded'
+        tintColor={NeonBoard.green}
+        size={iconSize}
+      />
+    ),
+    [iconSize],
+  );
+
+  if (Platform.isTV) return null;
 
   return (
     <DownloadItems
@@ -591,17 +651,9 @@ export const DownloadSingleItem: React.FC<{
           : t("item_card.download.download_movie")
       }
       subtitle={item.Name!}
-      items={[item]}
-      MissingDownloadIconComponent={() => (
-        <HeaderIcon name='downloads' size={label ? 20 : undefined} />
-      )}
-      DownloadedIconComponent={() => (
-        <HeaderIcon
-          name='downloaded'
-          tintColor={NeonBoard.green}
-          size={label ? 20 : undefined}
-        />
-      )}
+      items={items}
+      MissingDownloadIconComponent={MissingIcon}
+      DownloadedIconComponent={DownloadedIcon}
       label={label}
       divider={divider}
     />

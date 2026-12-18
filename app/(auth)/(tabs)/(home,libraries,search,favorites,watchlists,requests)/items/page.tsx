@@ -1,14 +1,9 @@
 import { useLocalSearchParams } from "expo-router";
 import { useAtomValue } from "jotai";
 import type React from "react";
-import { useCallback, useEffect } from "react";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
 import { LoadingLine } from "@/components/common/LoadingLine";
 import { Text } from "@/components/common/Text";
 import { ItemContent } from "@/components/ItemContent";
@@ -31,6 +26,32 @@ import { titleDetailsState } from "@/utils/tappedCard";
 const ItemContentSkeletonTV = Platform.isTV
   ? require("@/components/ItemContentSkeleton.tv").ItemContentSkeletonTV
   : null;
+
+/**
+ * Mounted ONLY when neither `item` nor `preview` is available (e.g. cold deep
+ * link with no tapped card), so normal tapped opens pay zero skeleton/animation
+ * mount cost.
+ */
+const ItemSkeletonOverlay: React.FC = () => (
+  <View
+    pointerEvents='none'
+    className='absolute top-0 left-0 flex flex-col items-start h-screen w-screen z-50 bg-stage'
+  >
+    {Platform.isTV && ItemContentSkeletonTV ? (
+      <ItemContentSkeletonTV />
+    ) : (
+      <View style={{ paddingHorizontal: 16, width: "100%" }}>
+        <View className='h-56 bg-card mb-4 w-full' />
+        <View className='h-3 bg-card2 mb-3 w-24' />
+        <View className='h-8 bg-card2 mb-2 w-1/2' />
+        <View className='h-3 bg-card2 mb-6 w-2/3' />
+        <View className='h-12 bg-card2 w-full mb-3' />
+        <View className='h-14 bg-card2 w-full mb-3' />
+        <View className='h-24 bg-card2 mb-1 w-full' />
+      </View>
+    )}
+  </View>
+);
 
 const Page: React.FC = () => {
   const isKid = useAtomValue(userAtom)?.Policy?.MaxParentalRating != null;
@@ -59,10 +80,11 @@ const KidItemPage = () => {
 };
 
 const ItemPage: React.FC = () => {
-  const { id } = useLocalSearchParams() as { id: string };
+  const { id, offline } = useLocalSearchParams<{
+    id: string;
+    offline?: string;
+  }>();
   const { t } = useTranslation();
-
-  const { offline } = useLocalSearchParams() as { offline?: string };
   const isOffline = offline === "true";
 
   // One complete detail DTO supplies both the page and track defaults.
@@ -99,22 +121,6 @@ const ItemPage: React.FC = () => {
   useNavTimingStage("item", id, "content", !!item || !!preview);
   useNavTimingStage("item", id, "full", !!item);
 
-  const opacity = useSharedValue(1);
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      opacity: opacity.value,
-    };
-  });
-
-  // Fast fade out when item loads (no setTimeout delay)
-  useEffect(() => {
-    if (item) {
-      opacity.value = withTiming(0, { duration: 150 });
-    } else {
-      opacity.value = withTiming(1, { duration: 150 });
-    }
-  }, [item, opacity]);
-
   // With a card showing, a failure is reported on the page, under the card's
   // title, with a way to try again (ItemContent). Without one, as before.
   if (isError && !preview)
@@ -140,28 +146,8 @@ const ItemPage: React.FC = () => {
           retryingDetails={detailsFailed && fetchStatus === "fetching"}
         />
 
-        {/* Skeleton overlay - fades out when content loads */}
-        {!item && !preview && (
-          <Animated.View
-            pointerEvents={"none"}
-            style={[animatedStyle]}
-            className='absolute top-0 left-0 flex flex-col items-start h-screen w-screen z-50 bg-stage'
-          >
-            {Platform.isTV && ItemContentSkeletonTV ? (
-              <ItemContentSkeletonTV />
-            ) : (
-              <View style={{ paddingHorizontal: 16, width: "100%" }}>
-                <View className='h-56 bg-card mb-4 w-full' />
-                <View className='h-3 bg-card2 mb-3 w-24' />
-                <View className='h-8 bg-card2 mb-2 w-1/2' />
-                <View className='h-3 bg-card2 mb-6 w-2/3' />
-                <View className='h-12 bg-card2 w-full mb-3' />
-                <View className='h-14 bg-card2 w-full mb-3' />
-                <View className='h-24 bg-card2 mb-1 w-full' />
-              </View>
-            )}
-          </Animated.View>
-        )}
+        {/* Skeleton overlay - mounted only when neither item nor preview is available */}
+        {!item && !preview && <ItemSkeletonOverlay />}
       </View>
     </OfflineModeProvider>
   );

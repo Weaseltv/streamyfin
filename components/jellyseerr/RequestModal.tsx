@@ -30,6 +30,7 @@ import type {
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type { MediaRequestBody } from "@/utils/jellyseerr/server/interfaces/api/requestInterfaces";
 import { writeDebugLog } from "@/utils/log";
+import { phoneSignal } from "@/utils/query/phoneSignal";
 import {
   allSeasonsSelected,
   isSeasonPickable,
@@ -52,9 +53,22 @@ interface Props {
   seasons?: RequestSeason[];
   isAnime?: boolean;
   is4k?: boolean;
+  /** Gate service/user queries until the advanced request sheet is actually open. */
+  isOpen?: boolean;
   onRequested?: () => void;
   onDismiss?: () => void;
 }
+
+const REQUEST_MODAL_STALE_MS = 10 * 60 * 1000;
+
+const is403 = (error: unknown): boolean => {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { response?: { status?: number }; status?: number };
+  return (e.response?.status ?? e.status) === 403;
+};
+
+const retryNon403 = (failureCount: number, error: unknown) =>
+  !is403(error) && failureCount < 1;
 
 const CHECK = 20;
 
@@ -321,6 +335,7 @@ const RequestModal = forwardRef<
       type,
       seasons,
       isAnime = false,
+      isOpen = true,
       onRequested,
       onDismiss,
     },
@@ -366,18 +381,26 @@ const RequestModal = forwardRef<
 
     const { data: serviceSettings } = useQuery({
       queryKey: ["jellyseerr", "request", type, "service"],
-      queryFn: async () =>
-        jellyseerrApi?.service(type === "movie" ? "radarr" : "sonarr"),
-      enabled: !!jellyseerrApi && !!jellyseerrUser,
-      refetchOnMount: "always",
+      queryFn: async (ctx) =>
+        jellyseerrApi?.service(
+          type === "movie" ? "radarr" : "sonarr",
+          phoneSignal(ctx, Platform.isTV),
+        ),
+      enabled: isOpen && !!jellyseerrApi && !!jellyseerrUser,
+      staleTime: REQUEST_MODAL_STALE_MS,
+      retry: retryNon403,
     });
 
     const { data: users } = useQuery({
       queryKey: ["jellyseerr", "users"],
-      queryFn: async () =>
-        jellyseerrApi?.user({ take: 1000, sort: "displayname" }),
-      enabled: !!jellyseerrApi && !!jellyseerrUser,
-      refetchOnMount: "always",
+      queryFn: async (ctx) =>
+        jellyseerrApi?.user(
+          { take: 1000, sort: "displayname" },
+          phoneSignal(ctx, Platform.isTV),
+        ),
+      enabled: isOpen && !!jellyseerrApi && !!jellyseerrUser,
+      staleTime: REQUEST_MODAL_STALE_MS,
+      retry: retryNon403,
     });
 
     const defaultService = useMemo(
@@ -394,18 +417,16 @@ const RequestModal = forwardRef<
         "details",
         defaultService?.id,
       ],
-      queryFn: async () => {
-        setRequestOverrides((prev) => ({
-          ...prev,
-          serverId: defaultService?.id,
-        }));
-        return jellyseerrApi?.serviceDetails(
+      queryFn: async (ctx) =>
+        jellyseerrApi?.serviceDetails(
           type === "movie" ? "radarr" : "sonarr",
           defaultService!.id,
-        );
-      },
-      enabled: !!jellyseerrApi && !!jellyseerrUser && !!defaultService,
-      refetchOnMount: "always",
+          phoneSignal(ctx, Platform.isTV),
+        ),
+      enabled:
+        isOpen && !!jellyseerrApi && !!jellyseerrUser && !!defaultService,
+      staleTime: REQUEST_MODAL_STALE_MS,
+      retry: retryNon403,
     });
 
     const defaultProfile: QualityProfile = useMemo(
@@ -560,6 +581,7 @@ const RequestModal = forwardRef<
 
     const request = useCallback(() => {
       const body = {
+        serverId: requestOverrides.serverId ?? defaultService?.id,
         is4k: defaultService?.is4k || defaultServiceDetails?.server.is4k,
         profileId: defaultProfile?.id,
         rootFolder: defaultFolder?.path,

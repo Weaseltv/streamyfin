@@ -1,4 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFocused } from "expo-router";
+import { useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { toast } from "sonner-native";
@@ -7,7 +9,10 @@ import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
 import { glowProgress } from "@/constants/neon";
 import { useHaptic } from "@/hooks/useHaptic";
-import { useDownload } from "@/providers/DownloadProvider";
+import {
+  downloadingAtom,
+  useDownloadActions,
+} from "@/providers/DownloadProvider";
 import { ListItem } from "../list/ListItem";
 import {
   SettingsCard,
@@ -24,7 +29,9 @@ const INK = NeonBoard.settings;
  * row that confirms through the P14 dialog.
  */
 export const StorageSettings: React.FC = () => {
-  const { deleteAllFiles, appSizeUsage } = useDownload();
+  const { deleteAllFiles, appSizeUsage } = useDownloadActions();
+  const isDownloading = useAtomValue(downloadingAtom);
+  const isFocused = useIsFocused();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirmDialog();
@@ -43,8 +50,9 @@ export const StorageSettings: React.FC = () => {
         used: (app.total - app.remaining) / app.total,
       };
     },
-    // Keep the bar moving while a download is writing to disk.
-    refetchInterval: 10 * 1000,
+    staleTime: 30 * 1000,
+    // Poll only while Settings is visible and a download is actively writing.
+    refetchInterval: isFocused && isDownloading ? 10 * 1000 : false,
   });
 
   const onDeleteClicked = () => {

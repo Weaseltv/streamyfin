@@ -1,19 +1,30 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { getTvShowsApi } from "@jellyfin/sdk/lib/utils/api";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, View } from "react-native";
+import { Alert, Platform, View } from "react-native";
 import { Chip } from "@/components/common/Chip";
+import { prefetchServerImage } from "@/components/common/ServerImage";
 import { getItemNavigation } from "@/components/common/TouchableItemRouter";
 import { Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
 import { useFavorite } from "@/hooks/useFavorite";
 import { useMarkAsPlayed } from "@/hooks/useMarkAsPlayed";
 import { usePlayTrailer } from "@/hooks/usePlayTrailer";
 import { useShuffleQueue } from "@/hooks/useShuffleQueue";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { markNavTap } from "@/utils/navTiming";
+import {
+  DETAIL_ITEM_FIELDS,
+  fetchItemDetail,
+  itemDetailQueryKey,
+} from "@/utils/query/reusableItemMetadata";
 import { loadRandomItem } from "@/utils/randomItem";
+import { holdTappedCard } from "@/utils/tappedCard";
+import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
 
 /** The TV's buttons over artwork: white outline on a black backing. */
 const BUTTON_STYLE = { backgroundColor: "rgba(0,0,0,0.8)" } as const;
@@ -27,9 +38,11 @@ export const SeriesButtons: React.FC<{ item: BaseItemDto }> = ({ item }) => {
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
+  const queryClient = useQueryClient();
   const router = useRouter();
   const { isFavorite, toggleFavorite } = useFavorite(item);
-  const markAsPlayed = useMarkAsPlayed([item]);
+  const markItems = useMemo(() => [item], [item]);
+  const markAsPlayed = useMarkAsPlayed(markItems);
   const trailer = usePlayTrailer(item);
   const { startShuffle } = useShuffleQueue();
   const [busy, setBusy] = useState<"random" | "shuffle" | null>(null);
@@ -63,7 +76,38 @@ export const SeriesButtons: React.FC<{ item: BaseItemDto }> = ({ item }) => {
         recursive: true,
         includeItemTypes: ["Episode"],
       });
-      if (episode) router.push(getItemNavigation(episode, "(home)") as any);
+      if (episode) {
+        const nav = getItemNavigation(episode, "(home)");
+        markNavTap(nav);
+        const card = Platform.isTV ? undefined : holdTappedCard(episode);
+        if (!Platform.isTV && episode.Id && onlineManager.isOnline()) {
+          const epId = episode.Id;
+          const uid = user.Id;
+          void queryClient.prefetchQuery({
+            queryKey: itemDetailQueryKey(epId, DETAIL_ITEM_FIELDS),
+            queryFn: ({ signal }) =>
+              fetchItemDetail(
+                api,
+                uid,
+                epId,
+                signal,
+                DETAIL_ITEM_FIELDS,
+                false,
+              ),
+            staleTime: Freshness.detail,
+          });
+        }
+        router.push(
+          (card && "params" in nav
+            ? { ...nav, params: { ...nav.params, card } }
+            : nav) as any,
+        );
+        if (!Platform.isTV) {
+          for (const uri of titlePageArtworkUris(api, episode)) {
+            void prefetchServerImage(uri, api.basePath).catch(() => undefined);
+          }
+        }
+      }
     } finally {
       setBusy(null);
     }

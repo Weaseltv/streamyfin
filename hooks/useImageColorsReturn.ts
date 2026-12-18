@@ -5,10 +5,17 @@ import { Platform } from "react-native";
 import type * as ImageColorsType from "react-native-image-colors";
 import { apiAtom } from "@/providers/JellyfinProvider";
 
-// Conditionally import react-native-image-colors only on non-TV platforms
-const ImageColors = Platform.isTV
-  ? null
-  : (require("react-native-image-colors") as typeof ImageColorsType);
+// Lazy-loaded on first non-TV extraction so importing ThemeColors / the module
+// never eagerly initializes react-native-image-colors at startup.
+let cachedImageColors: typeof ImageColorsType | null | undefined;
+function getImageColorsModule(): typeof ImageColorsType | null {
+  if (Platform.isTV) return null;
+  if (cachedImageColors === undefined) {
+    cachedImageColors =
+      require("react-native-image-colors") as typeof ImageColorsType;
+  }
+  return cachedImageColors;
+}
 
 import {
   adjustToNearBlack,
@@ -90,6 +97,7 @@ export const useImageColorsReturn = ({
       }
 
       // Extract colors from the image
+      const ImageColors = getImageColorsModule();
       if (!ImageColors?.getColors) return;
 
       // The image lives on the Jellyfin server, which may sit behind an access

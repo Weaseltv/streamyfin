@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
+  InteractionManager,
   Keyboard,
   Platform,
   Pressable,
@@ -23,6 +24,7 @@ import { useHaptic } from "@/hooks/useHaptic";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useAccent } from "@/utils/atoms/pageAccent";
 import { quickConnectCodeEntryRequestAtom } from "@/utils/atoms/quickConnect";
+import { markNavStart } from "@/utils/navTiming";
 import {
   authorizeQuickConnectCode,
   QUICK_CONNECT_CODE_LENGTH as CODE_LENGTH,
@@ -35,6 +37,7 @@ import {
   neonMenuSheetModalProps,
 } from "../common/NeonSheet";
 import { Text } from "../common/Text";
+import { prewarmIosCameraPermission } from "./QuickConnectScanScreen";
 import {
   SettingsCard,
   SettingsPrimaryButton,
@@ -125,16 +128,21 @@ export const QuickConnect: React.FC<Props> = ({
   const bottomSheetModalRef = useRef<BottomSheetModal>(null);
 
   // The scan screen's "type the code instead" pops back here; reopen on the
-  // code step once the pop has settled.
+  // code step once the pop transition completes.
   useEffect(() => {
     if (!codeEntryRequested) return;
-    const handle = setTimeout(() => {
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (cancelled) return;
       setCodeEntryRequested(false);
       setQuickConnectCode("");
       setMode("code");
       bottomSheetModalRef.current?.present();
-    }, 300);
-    return () => clearTimeout(handle);
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
   }, [codeEntryRequested, setCodeEntryRequested]);
   const successHapticFeedback = useHaptic("success");
   const errorHapticFeedback = useHaptic("error");
@@ -196,6 +204,7 @@ export const QuickConnect: React.FC<Props> = ({
 
   const openScanner = useCallback(() => {
     // The sheet would sit on top of the camera otherwise.
+    markNavStart("quick-connect-scan", "page");
     bottomSheetModalRef.current?.dismiss();
     router.push("/(auth)/(tabs)/(home)/quick-connect-scan");
   }, [router]);
@@ -226,6 +235,7 @@ export const QuickConnect: React.FC<Props> = ({
         <SettingsPrimaryButton
           onPress={() => {
             // Reset to the scan step with an empty code when opening the sheet
+            prewarmIosCameraPermission();
             setQuickConnectCode("");
             setMode("scan");
             bottomSheetModalRef?.current?.present();

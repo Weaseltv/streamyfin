@@ -1,6 +1,6 @@
 import { isAxiosError } from "axios";
 import { atom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import {
   clearJellyseerrStorageData,
@@ -8,8 +8,15 @@ import {
   storeJellyseerrUser,
 } from "@/hooks/useJellyseerr";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { requestAccessAtom } from "@/utils/atoms/requestStatus";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  requestAccessAtom,
+  requestQueueVisibleAtom,
+} from "@/utils/atoms/requestStatus";
+import { useSetting, useSettingsActions } from "@/utils/atoms/settings";
+import {
+  startupReadySessionAtom,
+  startupSessionKey,
+} from "@/utils/atoms/startupReady";
 import { writeErrorLog, writeInfoLog } from "@/utils/log";
 import {
   ExchangeSupersededError,
@@ -90,6 +97,8 @@ export const requestSilentReconnect = () => {
  * utils/weaselSeerrConnectPolicy. A manually configured different Seerr
  * server is left alone.
  */
+const STARTUP_GATE_FALLBACK_MS = 6_000;
+
 export const useWeaselSeerrAutoConnect = () => {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
@@ -99,10 +108,31 @@ export const useWeaselSeerrAutoConnect = () => {
   const retryRequest = useAtomValue(retryRequestAtom);
   const reconnectRequest = useAtomValue(reconnectRequestAtom);
   const requestAccess = useAtomValue(requestAccessAtom);
-  const { settings, updateSettings } = useSettings();
+  const queueVisible = useAtomValue(requestQueueVisibleAtom);
+  const startupReadySession = useAtomValue(startupReadySessionAtom);
+  const jellyseerrServerUrl = useSetting("jellyseerrServerUrl");
+  const { updateSettings } = useSettingsActions();
   // Read after the exchange answers: the server URL must not have changed.
-  const serverUrlRef = useRef(settings?.jellyseerrServerUrl);
-  serverUrlRef.current = settings?.jellyseerrServerUrl;
+  const serverUrlRef = useRef(jellyseerrServerUrl);
+  serverUrlRef.current = jellyseerrServerUrl;
+
+  const startupKey = startupSessionKey(api?.basePath, user?.Id);
+  const [startupFallbackReady, setStartupFallbackReady] = useState(false);
+  useEffect(() => {
+    setStartupFallbackReady(false);
+    if (Platform.isTV || !startupKey) return;
+    const timer = setTimeout(
+      () => setStartupFallbackReady(true),
+      STARTUP_GATE_FALLBACK_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [startupKey]);
+
+  const startupGateOpen =
+    Platform.isTV ||
+    (!!startupKey && startupReadySession === startupKey) ||
+    queueVisible ||
+    startupFallbackReady;
 
   // One automatic attempt per Jellyfin user per app session: enough to
   // self-heal on the next launch or account switch, without hammering a
@@ -122,15 +152,13 @@ export const useWeaselSeerrAutoConnect = () => {
       setStatus("connected");
       return;
     }
-    if (
-      settings?.jellyseerrServerUrl &&
-      settings.jellyseerrServerUrl !== WEASEL_SEERR_URL
-    ) {
+    if (jellyseerrServerUrl && jellyseerrServerUrl !== WEASEL_SEERR_URL) {
       return;
     }
     const manual = retryRequest !== handledRetry.current;
-    handledRetry.current = retryRequest;
     const reconnect = reconnectRequest !== handledReconnect.current;
+    if (!manual && !reconnect && !startupGateOpen) return;
+    handledRetry.current = retryRequest;
     handledReconnect.current = reconnectRequest;
     if (!manual && !reconnect && attemptedForUser.current === user.Id) return;
     attemptedForUser.current = user.Id;
@@ -217,10 +245,11 @@ export const useWeaselSeerrAutoConnect = () => {
     api,
     user?.Id,
     jellyseerrUser,
-    settings?.jellyseerrServerUrl,
+    jellyseerrServerUrl,
     retryRequest,
     reconnectRequest,
     requestAccess,
+    startupGateOpen,
     updateSettings,
     setJellyseerrUser,
     setStatus,

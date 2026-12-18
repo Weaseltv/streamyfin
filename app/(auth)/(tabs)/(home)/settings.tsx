@@ -1,6 +1,10 @@
+import type { PublicSystemInfo } from "@jellyfin/sdk/lib/generated-client/models";
+import { getLocalizationApi, getSystemApi } from "@jellyfin/sdk/lib/utils/api";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { t } from "i18next";
 import { useAtomValue } from "jotai";
-import { Platform } from "react-native";
+import { useEffect } from "react";
+import { InteractionManager, Platform } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { ListGroup } from "@/components/list/ListGroup";
 import { ListItem } from "@/components/list/ListItem";
@@ -14,6 +18,8 @@ import { UserInfo } from "@/components/settings/UserInfo";
 import { sectionAccent } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
 import { useRequestUpdatesSetting } from "@/hooks/useRequestStatus";
+import { apiAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { notificationPermissionAtom } from "@/utils/atoms/requestPush";
 import { requestsTabVisibleAtom } from "@/utils/atoms/requestStatus";
@@ -23,10 +29,14 @@ import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
 const SettingsTV = Platform.isTV ? require("./settings.tv").default : null;
 
 const ACCENT = sectionAccent("settings");
+const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
 
 // Mobile settings component
 function SettingsMobile() {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const api = useAtomValue(apiAtom);
+  const isOffline = useOfflineMode();
   const requestsVisible = useAtomValue(requestsTabVisibleAtom);
   const permission = useAtomValue(notificationPermissionAtom);
   const [updatesEnabled, setUpdatesEnabled] = useRequestUpdatesSetting();
@@ -34,6 +44,35 @@ function SettingsMobile() {
   useSetPageAccent(ACCENT);
   useNavTimingStage("settings", "hub", "content", true);
   useNavTimingStage("settings", "hub", "full", true);
+
+  // Idle-prefetch cultures and serverInfo while the member is on the Settings
+  // hub so Audio & Subtitles opens with `isReady === true` at 0ms.
+  useEffect(() => {
+    if (!api || isOffline || !onlineManager.isOnline()) return;
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (cancelled) return;
+      void queryClient.prefetchQuery({
+        queryKey: ["cultures"],
+        queryFn: async ({ signal }) => {
+          const res = await getLocalizationApi(api).getCultures({ signal });
+          return res.data;
+        },
+        staleTime: TWELVE_HOURS_MS,
+      });
+      void queryClient.prefetchQuery({
+        queryKey: ["jellyfin", "serverInfo"],
+        queryFn: async ({ signal }): Promise<PublicSystemInfo | null> => {
+          return (await getSystemApi(api).getPublicSystemInfo({ signal })).data;
+        },
+        staleTime: TWELVE_HOURS_MS,
+      });
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
+  }, [api, isOffline, queryClient]);
 
   // The WeaselTV app's Settings (owner mockup, 2026-12-03): Help, Quick
   // Connect, the Status card, then the settings, Storage, About and Log out.

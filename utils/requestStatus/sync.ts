@@ -46,7 +46,9 @@ export interface TitleReadApi {
 
 export const PAGE_SIZE = 50;
 export const MAX_ROWS = 1000;
-export const DETAIL_CONCURRENCY = 4;
+export const PAGE_CONCURRENCY = 4;
+export const DETAIL_CONCURRENCY = 6;
+export const MISSING_CONCURRENCY = 6;
 
 /** The HTTP status of a failed request (axios or fetch-style error), if any. */
 export function httpStatus(error: unknown): number | undefined {
@@ -138,22 +140,72 @@ export async function syncOwnRequests(
     });
 
   const rows = new Map<number, OwnRequest>();
-  let skip = 0;
   let complete = false;
-  while (skip < MAX_ROWS) {
-    const page = await api.listOwn({ take: PAGE_SIZE, skip, requestedBy: me });
+  const firstPage = await api.listOwn({
+    take: PAGE_SIZE,
+    skip: 0,
+    requestedBy: me,
+  });
+  if (!input.isCurrent()) return { kind: "superseded" };
+  const firstResults = firstPage.results ?? [];
+  for (const r of firstResults)
+    if (r?.requestedBy?.id === me) rows.set(r.id, r);
+  const firstInfo = firstPage.pageInfo;
+  if (
+    (firstInfo?.page != null &&
+      firstInfo.pages != null &&
+      firstInfo.page >= firstInfo.pages) ||
+    firstResults.length === 0 ||
+    firstResults.length < PAGE_SIZE
+  ) {
+    complete = true;
+  } else if (firstInfo?.pages != null && firstInfo.pages > 1) {
+    const maxPages = Math.floor(MAX_ROWS / PAGE_SIZE);
+    const totalPages = Math.min(firstInfo.pages, maxPages);
+    const skips: number[] = [];
+    for (let p = 2; p <= totalPages; p++) {
+      skips.push((p - 1) * PAGE_SIZE);
+    }
+    const laterPages = await mapLimit(skips, PAGE_CONCURRENCY, async (s) => {
+      if (!input.isCurrent()) return null;
+      return api.listOwn({ take: PAGE_SIZE, skip: s, requestedBy: me });
+    });
     if (!input.isCurrent()) return { kind: "superseded" };
-    const results = page.results ?? [];
-    for (const r of results) if (r?.requestedBy?.id === me) rows.set(r.id, r);
-    skip += results.length;
-    const info = page.pageInfo;
-    if (
-      (info?.page != null && info.pages != null && info.page >= info.pages) ||
-      results.length === 0 ||
-      results.length < PAGE_SIZE
-    ) {
-      complete = true;
-      break;
+    for (const page of laterPages) {
+      if (!page) continue;
+      for (const r of page.results ?? []) {
+        if (r?.requestedBy?.id === me) rows.set(r.id, r);
+      }
+    }
+    const lastFetched = laterPages[laterPages.length - 1];
+    const lastInfo = lastFetched?.pageInfo;
+    complete =
+      firstInfo.pages <= maxPages ||
+      (lastInfo?.page != null &&
+        lastInfo.pages != null &&
+        lastInfo.page >= lastInfo.pages) ||
+      (lastFetched?.results?.length ?? 0) < PAGE_SIZE;
+  } else {
+    let skip = firstResults.length;
+    while (skip < MAX_ROWS) {
+      const page = await api.listOwn({
+        take: PAGE_SIZE,
+        skip,
+        requestedBy: me,
+      });
+      if (!input.isCurrent()) return { kind: "superseded" };
+      const results = page.results ?? [];
+      for (const r of results) if (r?.requestedBy?.id === me) rows.set(r.id, r);
+      skip += results.length;
+      const info = page.pageInfo;
+      if (
+        (info?.page != null && info.pages != null && info.page >= info.pages) ||
+        results.length === 0 ||
+        results.length < PAGE_SIZE
+      ) {
+        complete = true;
+        break;
+      }
     }
   }
 
@@ -232,6 +284,7 @@ export async function syncOwnRequests(
   const missing = new Map(input.missing);
   const confirmedGone = new Set<number>();
   const tracked = new Set<number>([...old.keys(), ...input.trackedIds]);
+  const missingIdsToCheck: number[] = [];
   for (const id of tracked) {
     if (rows.has(id)) {
       missing.delete(id);
@@ -242,9 +295,27 @@ export async function syncOwnRequests(
       if (prior) items.push({ ...prior, fresh: false });
       continue;
     }
-    try {
-      const detail = await api.detail(id);
-      if (!input.isCurrent()) return { kind: "superseded" };
+    missingIdsToCheck.push(id);
+  }
+  const missingChecks = await mapLimit(
+    missingIdsToCheck,
+    MISSING_CONCURRENCY,
+    async (id) => {
+      if (!input.isCurrent()) return null;
+      const prior = old.get(id);
+      try {
+        const detail = await api.detail(id);
+        return { kind: "detail" as const, id, prior, detail };
+      } catch (error) {
+        return { kind: "error" as const, id, prior, error };
+      }
+    },
+  );
+  if (!input.isCurrent()) return { kind: "superseded" };
+  for (const check of missingChecks) {
+    if (!check) continue;
+    if (check.kind === "detail") {
+      const { id, prior, detail } = check;
       if (detail?.requestedBy?.id === me) {
         const fresh = detail.type !== "tv" || detail.media?.seasons != null;
         if (!fresh) detailFailures.add(id);
@@ -259,8 +330,8 @@ export async function syncOwnRequests(
         });
         missing.delete(id);
       }
-    } catch (error) {
-      if (!input.isCurrent()) return { kind: "superseded" };
+    } else {
+      const { id, prior, error } = check;
       const count = httpStatus(error) === 404 ? (missing.get(id) ?? 0) + 1 : 0;
       missing.set(id, count);
       if (count < 2 && prior) items.push({ ...prior, fresh: false });

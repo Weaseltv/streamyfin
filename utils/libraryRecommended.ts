@@ -10,8 +10,19 @@ import { shuffle } from "./shuffle";
  */
 const ROW_SIZE = 25;
 const FIELDS = ["PrimaryImageAspectRatio"] as const;
+const IMAGE_TYPES = ["Primary", "Backdrop"] as const;
 
 type Library = { id: string; movies: boolean };
+
+/**
+ * Round `maxPremiereDate` up to the end of the current hour so query strings
+ * stay stable for an hour without hiding titles released minutes ago.
+ */
+export function maxPremiereDateForHour(now: Date = new Date()): string {
+  const endOfHour = new Date(now.getTime());
+  endOfHour.setMinutes(59, 59, 999);
+  return endOfHour.toISOString();
+}
 
 /**
  * A list identity for each row, in order. A recycled list needs every row to
@@ -46,9 +57,11 @@ export async function loadJustReleased(
       sortOrder: library.movies
         ? ["Descending", "Ascending"]
         : ["Descending", "Ascending", "Descending"],
-      maxPremiereDate: new Date().toISOString(),
+      maxPremiereDate: maxPremiereDateForHour(),
       ...(library.movies ? {} : { isUnaired: false }),
       fields: [...FIELDS],
+      enableImageTypes: [...IMAGE_TYPES],
+      imageTypeLimit: 1,
       limit: ROW_SIZE,
       enableTotalRecordCount: false,
     },
@@ -73,6 +86,8 @@ export async function loadJustAdded(
       sortBy: ["DateCreated"],
       sortOrder: ["Descending"],
       fields: [...FIELDS],
+      enableImageTypes: [...IMAGE_TYPES],
+      imageTypeLimit: 1,
       limit: ROW_SIZE,
       enableTotalRecordCount: false,
     },
@@ -85,6 +100,9 @@ export async function loadJustAdded(
  * Your Suggestions, as the TV works it out: seeded by the last 3 titles you
  * watched, 40 % random unwatched titles in their genres, 30 % the newest
  * unwatched and 30 % random unwatched; without the seeds, shuffled, 25.
+ *
+ * `newest` and `random` have no dependency on `watched` or `seedIds`, so they
+ * run immediately in parallel with `watched` to cut sequential round trips.
  */
 export async function loadSuggestions(
   api: Api,
@@ -94,41 +112,6 @@ export async function loadSuggestions(
 ): Promise<BaseItemDto[]> {
   const items = getItemsApi(api);
   const type = library.movies ? "Movie" : "Series";
-  const watched = await items.getItems(
-    {
-      userId,
-      parentId: library.id,
-      recursive: true,
-      includeItemTypes: [library.movies ? "Movie" : "Episode"],
-      filters: ["IsPlayed"],
-      sortBy: ["DatePlayed"],
-      sortOrder: ["Descending"],
-      fields: ["Genres"],
-      limit: 30,
-      enableTotalRecordCount: false,
-    },
-    { signal },
-  );
-  const seedIds: string[] = [];
-  for (const item of watched.data.Items ?? []) {
-    const id = library.movies ? item.Id : item.SeriesId;
-    if (id && !seedIds.includes(id)) seedIds.push(id);
-    if (seedIds.length === 3) break;
-  }
-  let genres: string[] = [];
-  if (seedIds.length > 0) {
-    const seeds = library.movies
-      ? (watched.data.Items ?? []).filter((item) =>
-          seedIds.includes(item.Id ?? ""),
-        )
-      : ((
-          await items.getItems(
-            { userId, ids: seedIds, fields: ["Genres"] },
-            { signal },
-          )
-        ).data.Items ?? []);
-    genres = [...new Set(seeds.flatMap((seed) => seed.Genres ?? []))];
-  }
   const unwatched = (extra: object, limit: number) =>
     items
       .getItems(
@@ -139,6 +122,8 @@ export async function loadSuggestions(
           includeItemTypes: [type],
           isPlayed: false,
           fields: [...FIELDS],
+          enableImageTypes: [...IMAGE_TYPES],
+          imageTypeLimit: 1,
           limit,
           enableTotalRecordCount: false,
           ...extra,
@@ -146,12 +131,69 @@ export async function loadSuggestions(
         { signal },
       )
       .then((response) => response.data.Items ?? []);
-  const [inGenres, newest, random] = await Promise.all([
-    genres.length > 0
-      ? unwatched({ genres, sortBy: ["Random"] }, 10)
-      : Promise.resolve([] as BaseItemDto[]),
-    unwatched({ sortBy: ["DateCreated"], sortOrder: ["Descending"] }, 8),
-    unwatched({ sortBy: ["Random"] }, 7),
+
+  const newestPromise = unwatched(
+    { sortBy: ["DateCreated"], sortOrder: ["Descending"] },
+    8,
+  );
+  const randomPromise = unwatched({ sortBy: ["Random"] }, 7);
+
+  const seedGenresPromise = (async () => {
+    const watched = await items.getItems(
+      {
+        userId,
+        parentId: library.id,
+        recursive: true,
+        includeItemTypes: [library.movies ? "Movie" : "Episode"],
+        filters: ["IsPlayed"],
+        sortBy: ["DatePlayed"],
+        sortOrder: ["Descending"],
+        fields: ["Genres"],
+        enableImages: false,
+        enableUserData: false,
+        limit: 25,
+        enableTotalRecordCount: false,
+      },
+      { signal },
+    );
+    const seedIds: string[] = [];
+    for (const item of watched.data.Items ?? []) {
+      const id = library.movies ? item.Id : item.SeriesId;
+      if (id && !seedIds.includes(id)) seedIds.push(id);
+      if (seedIds.length === 3) break;
+    }
+    let genres: string[] = [];
+    if (seedIds.length > 0) {
+      const seeds = library.movies
+        ? (watched.data.Items ?? []).filter((item) =>
+            seedIds.includes(item.Id ?? ""),
+          )
+        : ((
+            await items.getItems(
+              {
+                userId,
+                ids: seedIds,
+                fields: ["Genres"],
+                enableImages: false,
+                enableUserData: false,
+                enableTotalRecordCount: false,
+              },
+              { signal },
+            )
+          ).data.Items ?? []);
+      genres = [...new Set(seeds.flatMap((seed) => seed.Genres ?? []))];
+    }
+    const inGenres =
+      genres.length > 0
+        ? await unwatched({ genres, sortBy: ["Random"] }, 10)
+        : ([] as BaseItemDto[]);
+    return { seedIds, inGenres };
+  })();
+
+  const [{ seedIds, inGenres }, newest, random] = await Promise.all([
+    seedGenresPromise,
+    newestPromise,
+    randomPromise,
   ]);
   const seen = new Set<string>(seedIds);
   const picked: BaseItemDto[] = [];

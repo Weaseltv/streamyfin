@@ -329,7 +329,7 @@ describe("streaming collections via the Jellyfin SDK", () => {
   test("indexes every collection page with server sort titles and movie/show scoping in either direction", async () => {
     const titles: BaseItemDto[] = [
       { Id: "number", SortName: "12 monkeys" },
-      ...Array.from({ length: 1000 }, (_, i) => ({
+      ...Array.from({ length: 2500 }, (_, i) => ({
         Id: `a-${i}`,
         SortName: `a ${i}`,
       })),
@@ -354,14 +354,14 @@ describe("streaming collections via the Jellyfin SDK", () => {
       "All",
       "Ascending",
     );
-    expect(index.totalCount).toBe(1003);
+    expect(index.totalCount).toBe(2503);
     expect(index.entries).toEqual([
       { letter: "#", index: 0, itemId: "number" },
       { letter: "A", index: 1, itemId: "a-0" },
-      { letter: "M", index: 1001, itemId: "m" },
-      { letter: "Z", index: 1002, itemId: "z" },
+      { letter: "M", index: 2501, itemId: "m" },
+      { letter: "Z", index: 2502, itemId: "z" },
     ]);
-    expect(requests.map((p) => p.get("startIndex"))).toEqual(["0", "1000"]);
+    expect(requests.map((p) => p.get("startIndex"))).toEqual(["0", "2500"]);
     for (const mediaType of ["Movie", "Series"] as const) {
       const reversed = await loadStreamingCollectionAlphabet(
         api,

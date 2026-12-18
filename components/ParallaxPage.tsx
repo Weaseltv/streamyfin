@@ -1,6 +1,11 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import type { PropsWithChildren, ReactElement } from "react";
+import {
+  type PropsWithChildren,
+  type ReactElement,
+  useEffect,
+  useRef,
+} from "react";
 import {
   type NativeScrollEvent,
   Platform,
@@ -30,6 +35,10 @@ interface Props extends ViewProps {
   /** How far the content overlaps the backdrop (the slate sits on it). */
   overlap?: number;
   onEndReached?: (() => void) | null | undefined;
+  /** When this changes after mount (e.g. in-place episode switch), jump scroll back to y=0. */
+  scrollResetKey?: string;
+  /** Forwarded to NearScreenProvider (default true). */
+  nearScreenReady?: boolean;
 }
 
 export const ParallaxScrollView: React.FC<PropsWithChildren<Props>> = ({
@@ -40,13 +49,24 @@ export const ParallaxScrollView: React.FC<PropsWithChildren<Props>> = ({
   overlap = 50,
   logo,
   onEndReached,
+  scrollResetKey,
+  nearScreenReady = true,
   ...props
 }: Props) => {
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollOffset = useScrollViewOffset(scrollRef);
   // Sections low on a phone page hold their requests until scrolled near,
   // judged on the UI thread from this same offset
-  const nearScreen = useNearScreenScroll(scrollOffset);
+  const nearScreen = useNearScreenScroll(scrollOffset, nearScreenReady);
+  const prevResetKey = useRef(scrollResetKey);
+  useEffect(() => {
+    if (prevResetKey.current !== scrollResetKey) {
+      prevResetKey.current = scrollResetKey;
+      if (scrollResetKey !== undefined) {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      }
+    }
+  }, [scrollResetKey, scrollRef]);
   const insets = useSafeAreaInsets();
   // Expo Router's native-stack measurement already includes the status inset.
   const navigationHeight = useHeaderHeight();

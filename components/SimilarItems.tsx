@@ -1,10 +1,10 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { getLibraryApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery } from "@tanstack/react-query";
-import { useAtom } from "jotai";
-import { useMemo } from "react";
+import { useAtomValue } from "jotai";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { View, type ViewProps } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
 import Animated from "react-native-reanimated";
 import { useNearScreen } from "@/components/common/NearScreen";
 import { ItemCard, railCardWidth } from "@/components/home/ItemCard";
@@ -21,9 +21,13 @@ interface SimilarItemsProps extends ViewProps {
   itemId?: string | null;
   accent?: string;
   hideIfEmpty?: boolean;
+  /** False holds NearScreen measurement until sections above have laid out (e.g. ItemPeopleSections). */
+  ready?: boolean;
 }
 
 const CARD_WIDTH = railCardWidth("vertical");
+const CARD_STYLE = { width: CARD_WIDTH } as const;
+const keyExtractor = (item: BaseItemDto, idx: number) => item.Id ?? String(idx);
 
 /**
  * MORE LIKE THIS, as on WeaselPlex TV: the server's similar titles (movies
@@ -33,19 +37,20 @@ export const SimilarItems: React.FC<SimilarItemsProps> = ({
   itemId,
   accent,
   hideIfEmpty = false,
+  ready = true,
   ...props
 }) => {
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
   const { t } = useTranslation();
   const isKid = user?.Policy?.MaxParentalRating != null;
   const scope = isKid ? startupSessionKey(api?.basePath, user?.Id) : null;
 
-  // The row sits at the bottom of the page. Its request waits until the
-  // viewer has scrolled near it (or the page is short enough that it already
-  // is), instead of taking a connection as the page opens. A row already in
-  // the cache is drawn at once either way.
-  const { ref, onLayout, near } = useNearScreen();
+  // The row sits at the bottom of the page. Its request waits until sections
+  // above have laid out (`ready`) and the viewer has scrolled near it (or the
+  // page is short enough that it already is), instead of taking a connection
+  // as the page opens. A row already in the cache is drawn at once either way.
+  const { ref, onLayout, near } = useNearScreen(ready);
 
   // Pending, not loading: a held request has nothing to show yet either
   const { data: similarItems, isPending } = useQuery<BaseItemDto[]>({
@@ -61,8 +66,17 @@ export const SimilarItems: React.FC<SimilarItemsProps> = ({
           userId: user.Id,
           limit: 25,
         },
-        // Leaving the page before the row arrives cancels the request
-        { signal },
+        // Leaving the page before the row arrives cancels the request; trim
+        // image metadata on phones.
+        Platform.isTV
+          ? { signal }
+          : {
+              signal,
+              params: {
+                imageTypeLimit: 1,
+                enableImageTypes: "Primary,Backdrop",
+              },
+            },
       );
 
       return response.data.Items || [];
@@ -78,6 +92,18 @@ export const SimilarItems: React.FC<SimilarItemsProps> = ({
     [similarItems],
   );
   const badgeFor = useMemo(() => rowBadges(items), [items]);
+  const renderItem = useCallback(
+    (item: BaseItemDto, idx: number) => (
+      <TouchableItemRouter key={item.Id ?? idx} item={item} style={CARD_STYLE}>
+        <View>
+          <ItemCard item={item} orientation='vertical' badge={badgeFor(item)} />
+          <ItemCardText item={item} />
+        </View>
+      </TouchableItemRouter>
+    ),
+    [badgeFor],
+  );
+
   if (hideIfEmpty && !isPending && items.length === 0) return null;
 
   return (
@@ -89,25 +115,11 @@ export const SimilarItems: React.FC<SimilarItemsProps> = ({
       />
       <HorizontalScroll
         data={items}
+        keyExtractor={keyExtractor}
         loading={isPending}
         height={POSTER_CAROUSEL_HEIGHT}
         noItemsText={t("item_card.no_similar_items_found")}
-        renderItem={(item: BaseItemDto, idx: number) => (
-          <TouchableItemRouter
-            key={idx}
-            item={item}
-            style={{ width: CARD_WIDTH }}
-          >
-            <View>
-              <ItemCard
-                item={item}
-                orientation='vertical'
-                badge={badgeFor(item)}
-              />
-              <ItemCardText item={item} />
-            </View>
-          </TouchableItemRouter>
-        )}
+        renderItem={renderItem}
       />
     </Animated.View>
   );

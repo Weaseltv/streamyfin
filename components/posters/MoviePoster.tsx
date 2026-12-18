@@ -1,11 +1,17 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
-import { useAtom } from "jotai";
-import { useMemo } from "react";
-import { PixelRatio } from "react-native";
+import { useAtomValue } from "jotai";
+import { memo, useMemo } from "react";
+import { Platform } from "react-native";
 import { Image } from "@/components/common/ServerImage";
 import { PosterFrame } from "@/components/posters/PosterFrame";
 import { Sizes } from "@/constants/neon";
 import { apiAtom } from "@/providers/JellyfinProvider";
+import {
+  buildJellyfinImageUrl,
+  ImageWidths,
+  imageWidthFor,
+  POSTER_QUALITY,
+} from "@/utils/imageSizes";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
 import { showPosterFor } from "@/utils/jellyfin/showCards";
 
@@ -19,15 +25,18 @@ type MoviePosterProps = {
   dimensions?: { w: number; h: number };
 };
 
+const IMAGE_STYLE = { width: "100%", height: "100%" } as const;
+const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
+
 /** 110×160 poster with a 1pt border, the type badge, played square and progress. */
-const MoviePoster: React.FC<MoviePosterProps> = ({
+const MoviePoster = memo<MoviePosterProps>(function MoviePoster({
   item,
   showProgress = true,
   size = "normal",
   badge,
   dimensions,
-}) => {
-  const [api] = useAtom(apiAtom);
+}) {
+  const api = useAtomValue(apiAtom);
 
   // A season without its own poster (a Streamyfin media list may hold one)
   // draws its show's, like every other season card
@@ -37,19 +46,39 @@ const MoviePoster: React.FC<MoviePosterProps> = ({
   );
 
   const url = useMemo(() => {
-    const width = dimensions
-      ? Math.max(300, Math.ceil(dimensions.w * PixelRatio.get()))
-      : 300;
+    if (!api?.basePath) return null;
+    const width =
+      dimensions && dimensions.w > Sizes.poster.w
+        ? imageWidthFor(dimensions.w)
+        : ImageWidths.posterCanonical;
     if (showPoster) {
-      return `${api?.basePath}/Items/${showPoster.seriesId}/Images/Primary?fillWidth=${width}&quality=80${showPoster.tag ? `&tag=${showPoster.tag}` : ""}`;
+      return buildJellyfinImageUrl({
+        basePath: api.basePath,
+        itemId: showPoster.seriesId,
+        imageType: "Primary",
+        quality: POSTER_QUALITY,
+        tag: showPoster.tag,
+        width,
+      });
     }
-    return getPrimaryImageUrl({ api, item, width });
+    return getPrimaryImageUrl({
+      api,
+      item,
+      width,
+      quality: POSTER_QUALITY,
+    });
   }, [api, item, dimensions?.w, showPoster]);
 
   const blurhash = useMemo(() => {
-    const key = (showPoster?.tag ?? item.ImageTags?.Primary) as string;
-    return item.ImageBlurHashes?.Primary?.[key];
+    const key = showPoster?.tag ?? item.ImageTags?.Primary;
+    return key ? item.ImageBlurHashes?.Primary?.[key] : undefined;
   }, [item, showPoster]);
+
+  const source = useMemo(() => (url ? { uri: url } : null), [url]);
+  const placeholder = useMemo(
+    () => (blurhash ? { blurhash } : undefined),
+    [blurhash],
+  );
 
   const box = size === "small" ? Sizes.posterSmall : Sizes.poster;
 
@@ -63,16 +92,17 @@ const MoviePoster: React.FC<MoviePosterProps> = ({
       progress={showProgress}
     >
       <Image
-        placeholder={{ blurhash }}
+        placeholder={placeholder}
         recyclingKey={item.Id}
         id={item.Id}
-        source={url ? { uri: url } : null}
-        cachePolicy={"memory-disk"}
+        source={source}
+        cachePolicy='memory-disk'
+        transition={DEFAULT_TRANSITION}
         contentFit='cover'
-        style={{ width: "100%", height: "100%" }}
+        style={IMAGE_STYLE}
       />
     </PosterFrame>
   );
-};
+});
 
 export default MoviePoster;

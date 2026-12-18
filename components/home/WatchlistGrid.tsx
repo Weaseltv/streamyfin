@@ -1,19 +1,19 @@
 import type {
   BaseItemDto,
-  BaseItemKind,
+  ItemSortBy,
+  SortOrder,
 } from "@jellyfin/sdk/lib/generated-client/models";
-import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import { FlashList } from "@shopify/flash-list";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useFocusEffect } from "expo-router";
 import { useAtomValue } from "jotai";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  FlatList,
-  RefreshControl,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { RefreshControl, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import {
@@ -23,6 +23,7 @@ import {
 import { EmptyState } from "@/components/common/EmptyState";
 import { LoadingLine } from "@/components/common/LoadingLine";
 import { PageHead } from "@/components/common/PageHead";
+import { prefetchServerImage } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
 import {
   getItemNavigation,
@@ -36,6 +37,7 @@ import { Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
 import { useManualRefresh } from "@/hooks/useManualRefresh";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import {
   SortByOption,
   SortOrderOption,
@@ -43,28 +45,127 @@ import {
   sortOrderOptions,
 } from "@/utils/atoms/filters";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
-import { useFocusNavTimingStage } from "@/utils/navTiming";
-import { favoriteScope } from "@/utils/query/favorites";
+import { markNavTap, useFocusNavTimingStage } from "@/utils/navTiming";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
+import {
+  favoriteScope,
+  WATCHLIST_TYPES,
+  type WatchlistGridPage,
+  watchlistGridQueryOptions,
+} from "@/utils/query/favorites";
+import { trimToFirstPage } from "@/utils/query/firstPageOnly";
 import { loadRandomItem } from "@/utils/randomItem";
+import { holdTappedCard } from "@/utils/tappedCard";
+import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
 
 const ACCENT = sectionAccent("watchlist");
-const PAGE_SIZE = 48;
 const GRID_GAP = 10;
 
-/** ALL / MOVIES / SHOWS as the TV's Watchlist reads them (SHOWS covers seasons and episodes). */
-const TYPES: Record<BrowseType, BaseItemKind[]> = {
-  All: [
-    "Movie",
-    "Series",
-    "Season",
-    "Episode",
-    "Video",
-    "BoxSet",
-    "MusicVideo",
-  ],
-  Movie: ["Movie"],
-  Series: ["Series", "Season", "Episode"],
+const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.stage };
+const FILTER_ROW_STYLE = {
+  flexDirection: "row" as const,
+  paddingHorizontal: Sizes.gutter,
+  paddingVertical: 12,
+  gap: 8,
 };
+const ERROR_CONTAINER_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  gap: 8,
+};
+
+const SORT_OPTION_KEYS = sortOptions.map((s) => s.key);
+const SORT_ORDER_KEYS = sortOrderOptions.map((s) => s.key);
+
+const renderSortByLabel = (item: SortByOption) =>
+  sortOptions.find((i) => i.key === item)?.value || "";
+
+const renderSortOrderLabel = (item: SortOrderOption) =>
+  sortOrderOptions.find((i) => i.key === item)?.value || "";
+
+const keyExtractor = (item: BaseItemDto) => item.Id ?? "";
+
+const CLIENT_SORTABLE = new Set<SortByOption>([
+  SortByOption.Default,
+  SortByOption.SortName,
+  SortByOption.DateCreated,
+  SortByOption.ProductionYear,
+  SortByOption.PremiereDate,
+  SortByOption.CommunityRating,
+  SortByOption.CriticRating,
+  SortByOption.Runtime,
+  SortByOption.OfficialRating,
+]);
+
+function sortKeyName(item: BaseItemDto): string {
+  return (item.SortName ?? item.Name ?? "").toLowerCase();
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function parseDateMs(value: string | null | undefined): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function filterAndSortLocal(
+  allItems: BaseItemDto[],
+  type: BrowseType,
+  sortBy: SortByOption,
+  sortOrder: SortOrderOption,
+): BaseItemDto[] {
+  const allowedTypes = WATCHLIST_TYPES[type];
+  const filtered =
+    type === "All"
+      ? [...allItems]
+      : allItems.filter(
+          (item) => item.Type != null && allowedTypes.includes(item.Type),
+        );
+
+  const dir = sortOrder === SortOrderOption.Descending ? -1 : 1;
+  if (!CLIENT_SORTABLE.has(sortBy)) {
+    return filtered;
+  }
+
+  filtered.sort((a, b) => {
+    let cmp = 0;
+    switch (sortBy) {
+      case SortByOption.DateCreated:
+        cmp = parseDateMs(a.DateCreated) - parseDateMs(b.DateCreated);
+        break;
+      case SortByOption.PremiereDate:
+        cmp = parseDateMs(a.PremiereDate) - parseDateMs(b.PremiereDate);
+        break;
+      case SortByOption.ProductionYear:
+        cmp = (a.ProductionYear ?? 0) - (b.ProductionYear ?? 0);
+        break;
+      case SortByOption.CommunityRating:
+        cmp = (a.CommunityRating ?? 0) - (b.CommunityRating ?? 0);
+        break;
+      case SortByOption.CriticRating:
+        cmp = (a.CriticRating ?? 0) - (b.CriticRating ?? 0);
+        break;
+      case SortByOption.Runtime:
+        cmp = (a.RunTimeTicks ?? 0) - (b.RunTimeTicks ?? 0);
+        break;
+      case SortByOption.OfficialRating:
+        cmp = compareStrings(
+          (a.OfficialRating ?? "").toLowerCase(),
+          (b.OfficialRating ?? "").toLowerCase(),
+        );
+        break;
+      default:
+        cmp = compareStrings(sortKeyName(a), sortKeyName(b));
+        break;
+    }
+    if (cmp !== 0) return cmp * dir;
+    return compareStrings(sortKeyName(a), sortKeyName(b));
+  });
+
+  return filtered;
+}
 
 /**
  * The Watchlist tab as one grid, as on WeaselPlex TV (owner decision 4):
@@ -76,6 +177,8 @@ export function WatchlistGrid() {
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
+  const isOffline = useOfflineMode();
+  const queryClient = useQueryClient();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
@@ -99,59 +202,136 @@ export function WatchlistGrid() {
       columns,
   );
 
-  const scope = favoriteScope(user?.ServerId || api?.basePath, user?.Id);
-  const {
-    data,
-    isLoading,
-    isFetching,
-    isError,
-    fetchNextPage,
-    hasNextPage,
-    refetch,
-  } = useInfiniteQuery({
-    queryKey: [...scope, "grid", type, sortBy[0], sortOrder[0]],
-    queryFn: async ({ pageParam, signal }) => {
-      if (!api || !user?.Id) return { items: [] as BaseItemDto[], total: 0 };
-      const response = await getItemsApi(api).getItems(
-        {
-          userId: user.Id,
-          recursive: true,
-          isFavorite: true,
-          includeItemTypes: TYPES[type],
-          sortBy: [sortBy[0], "SortName"],
-          sortOrder: [sortOrder[0]],
-          fields: ["PrimaryImageAspectRatio", "ChildCount"],
-          startIndex: pageParam,
-          limit: PAGE_SIZE,
-        },
-        { signal },
-      );
-      return {
-        items: response.data.Items ?? [],
-        total: response.data.TotalRecordCount ?? 0,
+  const server = user?.ServerId || api?.basePath;
+  const scope = useMemo(
+    () => favoriteScope(server, user?.Id),
+    [server, user?.Id],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        trimToFirstPage(queryClient, scope);
       };
-    },
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, pages) => {
-      const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
-      return lastPage.items.length === PAGE_SIZE && loaded < lastPage.total
-        ? loaded
-        : undefined;
-    },
-    enabled: !!api && !!user?.Id,
+    }, [queryClient, scope]),
+  );
+
+  const activeSortBy = sortBy[0] ?? SortByOption.SortName;
+  const activeSortOrder = sortOrder[0] ?? SortOrderOption.Ascending;
+  const isDefaultQuery =
+    type === "All" &&
+    activeSortBy === SortByOption.SortName &&
+    activeSortOrder === SortOrderOption.Ascending;
+
+  const baseOptions = useMemo(
+    () =>
+      watchlistGridQueryOptions({
+        api,
+        userId: user?.Id,
+        server,
+        type: "All",
+        sortBy: "SortName",
+        sortOrder: "Ascending",
+      }),
+    [api, user?.Id, server],
+  );
+
+  const baseQuery = useInfiniteQuery(baseOptions);
+
+  const baseItems = useMemo(
+    () => baseQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [baseQuery.data],
+  );
+  const baseTotal = baseQuery.data?.pages[0]?.total;
+  const allLoadedInMemory =
+    baseQuery.data !== undefined &&
+    baseTotal !== undefined &&
+    baseItems.length >= baseTotal;
+
+  const useLocalDerivation =
+    !isDefaultQuery && allLoadedInMemory && CLIENT_SORTABLE.has(activeSortBy);
+
+  const derivedItems = useMemo(() => {
+    if (isDefaultQuery) return baseItems;
+    if (!baseQuery.data) return [];
+    return filterAndSortLocal(baseItems, type, activeSortBy, activeSortOrder);
+  }, [
+    isDefaultQuery,
+    baseQuery.data,
+    baseItems,
+    type,
+    activeSortBy,
+    activeSortOrder,
+  ]);
+
+  const filteredPlaceholder = useMemo<
+    InfiniteData<WatchlistGridPage, number> | undefined
+  >(() => {
+    if (isDefaultQuery || useLocalDerivation || !baseQuery.data) {
+      return undefined;
+    }
+    return {
+      pages: [{ items: derivedItems, total: derivedItems.length }],
+      pageParams: [0],
+    };
+  }, [isDefaultQuery, useLocalDerivation, baseQuery.data, derivedItems]);
+
+  const filteredOptions = useMemo(
+    () =>
+      watchlistGridQueryOptions({
+        api,
+        userId: user?.Id,
+        server,
+        type,
+        sortBy: activeSortBy as ItemSortBy,
+        sortOrder: activeSortOrder as SortOrder,
+      }),
+    [api, user?.Id, server, type, activeSortBy, activeSortOrder],
+  );
+
+  const filteredQuery = useInfiniteQuery({
+    ...filteredOptions,
+    enabled: !isDefaultQuery && !useLocalDerivation && Boolean(api && user?.Id),
+    placeholderData: filteredPlaceholder,
   });
-  const items = useMemo(
-    () => data?.pages.flatMap((page) => page.items) ?? [],
-    [data],
-  );
-  const total = data?.pages[0]?.total;
-  useFocusNavTimingStage("favorites", "tab", "content", data !== undefined);
-  useFocusNavTimingStage(
-    "favorites",
-    "tab",
-    "full",
-    !isLoading && data !== undefined,
-  );
+
+  const activeQuery =
+    isDefaultQuery || useLocalDerivation ? baseQuery : filteredQuery;
+
+  const items = useMemo(() => {
+    if (isDefaultQuery) return baseItems;
+    if (useLocalDerivation) return derivedItems;
+    return filteredQuery.data?.pages.flatMap((page) => page.items) ?? [];
+  }, [
+    isDefaultQuery,
+    useLocalDerivation,
+    baseItems,
+    derivedItems,
+    filteredQuery.data,
+  ]);
+
+  const total = useLocalDerivation
+    ? derivedItems.length
+    : activeQuery.data?.pages[0]?.total;
+
+  const isLoading = activeQuery.isLoading;
+  const isFetching = activeQuery.isFetching;
+  const isError = activeQuery.isError;
+  const hasNextPage = useLocalDerivation ? false : activeQuery.hasNextPage;
+  const isPlaceholderData = useLocalDerivation
+    ? false
+    : activeQuery.isPlaceholderData;
+  const fetchNextPage = activeQuery.fetchNextPage;
+  const refetch = activeQuery.refetch;
+
+  const hasData =
+    isDefaultQuery || useLocalDerivation
+      ? baseQuery.data !== undefined
+      : filteredQuery.data !== undefined;
+
+  useFocusNavTimingStage("favorites", "tab", "content", hasData);
+  useFocusNavTimingStage("favorites", "tab", "full", !isLoading && hasData);
+
   const { refreshing, onRefresh } = useManualRefresh(() =>
     refetch({ throwOnError: true }),
   );
@@ -161,120 +341,203 @@ export function WatchlistGrid() {
     if (!api || !user?.Id || randomBusy) return;
     setRandomBusy(true);
     try {
-      const item = await loadRandomItem(api, {
-        userId: user.Id,
-        recursive: true,
-        isFavorite: true,
-        includeItemTypes: TYPES[type],
-      });
-      if (item) router.push(getItemNavigation(item, "(favorites)") as any);
+      let item: BaseItemDto | null | undefined = null;
+      if (items.length > 0 && total !== undefined && items.length >= total) {
+        item = items[Math.floor(Math.random() * items.length)] ?? null;
+      } else {
+        item = await loadRandomItem(api, {
+          userId: user.Id,
+          recursive: true,
+          isFavorite: true,
+          includeItemTypes: WATCHLIST_TYPES[type],
+        });
+      }
+      if (!item) return;
+      const navigation = getItemNavigation(item, "(favorites)");
+      markNavTap(navigation);
+      const card = isOffline ? undefined : holdTappedCard(item);
+      if (!isOffline) {
+        prefetchItemRoute(queryClient, api, user, item, {
+          isOffline,
+          isTV: false,
+        });
+      }
+      router.push(
+        (card && "params" in navigation
+          ? { ...navigation, params: { ...navigation.params, card } }
+          : navigation) as any,
+      );
+      if (!isOffline) {
+        for (const uri of titlePageArtworkUris(api, item)) {
+          void prefetchServerImage(uri, api.basePath).catch(() => undefined);
+        }
+      }
     } finally {
       setRandomBusy(false);
     }
-  }, [api, user?.Id, randomBusy, type, router]);
+  }, [
+    api,
+    user,
+    randomBusy,
+    items,
+    total,
+    type,
+    isOffline,
+    queryClient,
+    router,
+  ]);
+
+  const handleEndReached = useCallback(() => {
+    if (hasNextPage && !isFetching && !isPlaceholderData) {
+      void fetchNextPage();
+    }
+  }, [hasNextPage, isFetching, isPlaceholderData, fetchNextPage]);
+
+  const handleRetry = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingLeft: insets.left + Sizes.gutter,
+      paddingRight: insets.right + Sizes.gutter,
+      paddingBottom: 24,
+    }),
+    [insets.left, insets.right],
+  );
 
   // Cancels the list's gutter so the head rule runs edge to edge
-  const header = (
-    <View
-      style={{
-        marginLeft: -(insets.left + Sizes.gutter),
-        marginRight: -(insets.right + Sizes.gutter),
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
-      }}
-    >
-      <LoadingLine accent={ACCENT} active={isLoading} />
-      <PageHead
-        eyebrow={t("favorites.eyebrow")}
-        title={t("tabs.favorites")}
-        accent={ACCENT}
-        trailing={total ? t("favorites.saved_count", { count: total }) : null}
-        bleedRule
-      />
-      <TypeButtonRow
-        value={type}
-        onChange={setType}
-        onRandom={openRandom}
-        randomBusy={randomBusy}
-      />
-      <FlatList
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{
-          paddingHorizontal: Sizes.gutter,
-          paddingVertical: 12,
-          gap: 8,
+  const header = useMemo(
+    () => (
+      <View
+        style={{
+          marginLeft: -(insets.left + Sizes.gutter),
+          marginRight: -(insets.right + Sizes.gutter),
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
         }}
-        data={["sortBy", "sortOrder"]}
-        keyExtractor={(key) => key}
-        renderItem={({ item: key }) =>
-          key === "sortBy" ? (
-            <FilterButton
-              accent={ACCENT}
-              showValue
-              id='watchlist'
-              queryKey='sortBy'
-              queryFn={async () => sortOptions.map((s) => s.key)}
-              set={setSortBy}
-              values={sortBy}
-              title={t("library.filters.sort_by")}
-              renderItemLabel={(item) =>
-                sortOptions.find((i) => i.key === item)?.value || ""
-              }
-            />
-          ) : (
-            <FilterButton
-              accent={ACCENT}
-              showValue
-              id='watchlist'
-              queryKey='sortOrder'
-              queryFn={async () => sortOrderOptions.map((s) => s.key)}
-              set={setSortOrder}
-              values={sortOrder}
-              title={t("library.filters.sort_order")}
-              renderItemLabel={(item) =>
-                sortOrderOptions.find((i) => i.key === item)?.value || ""
-              }
-            />
-          )
-        }
-      />
-      {isError && items.length === 0 ? (
-        <View style={{ paddingHorizontal: Sizes.gutter, gap: 8 }}>
-          <Text variant='meta' muted>
-            {t("home.section_failed")}
-          </Text>
-          <Button
+      >
+        <LoadingLine accent={ACCENT} active={isLoading} />
+        <PageHead
+          eyebrow={t("favorites.eyebrow")}
+          title={t("tabs.favorites")}
+          accent={ACCENT}
+          trailing={total ? t("favorites.saved_count", { count: total }) : null}
+          bleedRule
+        />
+        <TypeButtonRow
+          value={type}
+          onChange={setType}
+          onRandom={openRandom}
+          randomBusy={randomBusy}
+        />
+        <View style={FILTER_ROW_STYLE}>
+          <FilterButton
             accent={ACCENT}
-            variant='border'
-            loading={isFetching}
-            onPress={() => refetch()}
-          >
-            {t("home.retry")}
-          </Button>
+            showValue
+            id='watchlist'
+            queryKey='sortBy'
+            options={SORT_OPTION_KEYS}
+            set={setSortBy}
+            values={sortBy}
+            title={t("library.filters.sort_by")}
+            renderItemLabel={renderSortByLabel}
+          />
+          <FilterButton
+            accent={ACCENT}
+            showValue
+            id='watchlist'
+            queryKey='sortOrder'
+            options={SORT_ORDER_KEYS}
+            set={setSortOrder}
+            values={sortOrder}
+            title={t("library.filters.sort_order")}
+            renderItemLabel={renderSortOrderLabel}
+          />
         </View>
-      ) : null}
-    </View>
+        {isError && items.length === 0 ? (
+          <View style={ERROR_CONTAINER_STYLE}>
+            <Text variant='meta' muted>
+              {t("home.section_failed")}
+            </Text>
+            <Button
+              accent={ACCENT}
+              variant='border'
+              loading={isFetching}
+              onPress={handleRetry}
+            >
+              {t("home.retry")}
+            </Button>
+          </View>
+        ) : null}
+      </View>
+    ),
+    [
+      insets.left,
+      insets.right,
+      isLoading,
+      t,
+      total,
+      type,
+      openRandom,
+      randomBusy,
+      sortBy,
+      sortOrder,
+      isError,
+      items.length,
+      isFetching,
+      handleRetry,
+    ],
+  );
+
+  const emptyComponent = useMemo(
+    () =>
+      isLoading || isError ? null : (
+        <EmptyState
+          icon='heart'
+          accent={ACCENT}
+          title={t("favorites.noDataTitle")}
+          detail={t("favorites.noData")}
+        />
+      ),
+    [isLoading, isError, t],
+  );
+
+  const cardInnerStyle = useMemo(() => ({ width: cardWidth }), [cardWidth]);
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: BaseItemDto; index: number }) => (
+      <TouchableItemRouter
+        item={item}
+        style={{
+          width: "100%",
+          marginBottom: 6,
+          alignItems:
+            index % columns === 0
+              ? "flex-start"
+              : (index + 1) % columns === 0
+                ? "flex-end"
+                : "center",
+        }}
+      >
+        <View style={cardInnerStyle}>
+          <ItemPoster item={item} width={cardWidth} />
+          <ItemCardText item={item} />
+        </View>
+      </TouchableItemRouter>
+    ),
+    [columns, cardInnerStyle, cardWidth],
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+    <View style={STAGE_STYLE}>
       <FlashList
         data={items}
         numColumns={columns}
-        keyExtractor={(item) => item.Id ?? ""}
+        keyExtractor={keyExtractor}
         contentInsetAdjustmentBehavior='automatic'
         ListHeaderComponent={header}
-        ListEmptyComponent={
-          isLoading || isError ? null : (
-            <EmptyState
-              icon='heart'
-              accent={ACCENT}
-              title={t("favorites.noDataTitle")}
-              detail={t("favorites.noData")}
-            />
-          )
-        }
+        ListEmptyComponent={emptyComponent}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -284,35 +547,10 @@ export function WatchlistGrid() {
             progressBackgroundColor={NeonBoard.card}
           />
         }
-        onEndReached={() => {
-          if (hasNextPage && !isFetching) void fetchNextPage();
-        }}
+        onEndReached={handleEndReached}
         onEndReachedThreshold={1}
-        contentContainerStyle={{
-          paddingLeft: insets.left + Sizes.gutter,
-          paddingRight: insets.right + Sizes.gutter,
-          paddingBottom: 24,
-        }}
-        renderItem={({ item, index }) => (
-          <TouchableItemRouter
-            item={item}
-            style={{
-              width: "100%",
-              marginBottom: 6,
-              alignItems:
-                index % columns === 0
-                  ? "flex-start"
-                  : (index + 1) % columns === 0
-                    ? "flex-end"
-                    : "center",
-            }}
-          >
-            <View style={{ width: cardWidth }}>
-              <ItemPoster item={item} width={cardWidth} />
-              <ItemCardText item={item} />
-            </View>
-          </TouchableItemRouter>
-        )}
+        contentContainerStyle={contentContainerStyle}
+        renderItem={renderItem}
       />
     </View>
   );

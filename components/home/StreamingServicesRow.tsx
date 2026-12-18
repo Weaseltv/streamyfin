@@ -2,10 +2,11 @@ import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   TouchableOpacity,
@@ -20,19 +21,34 @@ import { Text } from "@/components/common/Text";
 import { TouchableItemRouter } from "@/components/common/TouchableItemRouter";
 import { HomeRowScrollView } from "@/components/home/HomeRowScrollView";
 import { RAIL_GAP, railCardWidth } from "@/components/home/ItemCard";
+import { RailSkeleton } from "@/components/home/RailSkeleton";
 import { NeonBoard } from "@/constants/Colors";
 import { Scrims, Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { imageWidthFor } from "@/utils/imageSizes";
+import { ImageWidths, POSTER_QUALITY } from "@/utils/imageSizes";
 import { loadStreamingCollections } from "@/utils/streamingCollections";
 import { loadStreamingOrder, saveStreamingOrder } from "@/utils/streamingOrder";
 
 interface Props {
   queryKey: (string | undefined)[];
+  onSettled?: () => void;
 }
 
 const WIDTH = railCardWidth("vertical");
 const HEIGHT = Math.round(WIDTH * 1.5);
+const DEFAULT_TRANSITION = Platform.isTV ? 300 : 0;
+const ROW_CONTAINER_STYLE = { gap: RAIL_GAP } as const;
+const CARD_TOUCH_STYLE = { width: WIDTH } as const;
+const CARD_FRAME_STYLE = {
+  width: WIDTH,
+  height: HEIGHT,
+  borderWidth: 1,
+  borderColor: NeonBoard.line2,
+  backgroundColor: NeonBoard.card2,
+  overflow: "hidden",
+} as const;
+const FULL_IMAGE_STYLE = { width: "100%", height: "100%" } as const;
 
 /**
  * Home's Streaming Services row, as on WeaselPlex TV: "COLLECTIONS" over
@@ -41,7 +57,10 @@ const HEIGHT = Math.round(WIDTH * 1.5);
  * press a service to reorder the row or reset it; the order is saved on this
  * device for this member, as on the TV.
  */
-export const StreamingServicesRow: React.FC<Props> = ({ queryKey }) => {
+export const StreamingServicesRow = memo<Props>(function StreamingServicesRow({
+  queryKey,
+  onSettled,
+}) {
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
@@ -51,7 +70,7 @@ export const StreamingServicesRow: React.FC<Props> = ({ queryKey }) => {
   const { showActionSheetWithOptions, actionSheet } = useMenuActionSheet();
   const [reordering, setReordering] = useState<BaseItemDto[] | null>(null);
 
-  const { data } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       api && user?.Id
@@ -63,11 +82,23 @@ export const StreamingServicesRow: React.FC<Props> = ({ queryKey }) => {
           )
         : Promise.resolve([]),
     enabled: !!api && !!user?.Id,
-    // No timer: the services change when the owner changes them. The row is
-    // asked for again when its order is saved or reset (below), on Home's
-    // pull-to-refresh and when the server reports a library change (both
-    // mark every "home" query), and when the connection returns.
+    staleTime: Freshness.catalog,
+    refetchOnWindowFocus: false,
   });
+
+  const settledRef = useRef(false);
+  useEffect(() => {
+    if (!settledRef.current && !isLoading && (data !== undefined || isError)) {
+      settledRef.current = true;
+      onSettled?.();
+    }
+  }, [isLoading, data, isError, onSettled]);
+
+  const rowKey = useMemo(() => JSON.stringify(queryKey), [queryKey]);
+  const itemKeys = useMemo(
+    () => data?.map((item) => item.Id ?? "") ?? [],
+    [data],
+  );
 
   const saveOrder = useCallback(
     (ids: string[]) => {
@@ -96,7 +127,10 @@ export const StreamingServicesRow: React.FC<Props> = ({ queryKey }) => {
     );
   }, [data, saveOrder, showActionSheetWithOptions, t]);
 
-  if (!data || data.length === 0) return null;
+  // Collapse only after loading settles empty; while loading, reserve vertical
+  // height with RailSkeleton so FlashList doesn't pull below-the-fold JustWatch
+  // rows into the initial viewport and cause layout jumps.
+  if (!isLoading && (!data || data.length === 0)) return null;
 
   const move = (from: number, to: number) => {
     setReordering((current) => {
@@ -115,44 +149,46 @@ export const StreamingServicesRow: React.FC<Props> = ({ queryKey }) => {
         title={t("home.streaming")}
         accent={NeonBoard.collections}
       />
-      <HomeRowScrollView
-        rowKey={JSON.stringify(queryKey)}
-        itemKeys={data?.map((item) => item.Id ?? "") ?? []}
-        showsHorizontalScrollIndicator={false}
-      >
-        <View className='flex flex-row px-4' style={{ gap: RAIL_GAP }}>
-          {data.map((item) => (
-            <TouchableItemRouter
-              key={item.Id}
-              item={item}
-              onLongPress={showMenu}
-              accessible
-              accessibilityRole='button'
-              accessibilityLabel={item.Name ?? undefined}
-              style={{ width: WIDTH }}
-            >
-              {/* The owner's poster card for the service, from the server */}
-              <View
-                style={{
-                  width: WIDTH,
-                  height: HEIGHT,
-                  borderWidth: 1,
-                  borderColor: NeonBoard.line2,
-                  backgroundColor: NeonBoard.card2,
-                  overflow: "hidden",
-                }}
+      {isLoading ? (
+        <RailSkeleton
+          orientation='vertical'
+          width={WIDTH}
+          height={HEIGHT}
+          imageOnly
+        />
+      ) : (
+        <HomeRowScrollView
+          rowKey={rowKey}
+          itemKeys={itemKeys}
+          showsHorizontalScrollIndicator={false}
+        >
+          <View className='flex flex-row px-4' style={ROW_CONTAINER_STYLE}>
+            {data?.map((item) => (
+              <TouchableItemRouter
+                key={item.Id}
+                item={item}
+                onLongPress={showMenu}
+                accessible
+                accessibilityRole='button'
+                accessibilityLabel={item.Name ?? undefined}
+                style={CARD_TOUCH_STYLE}
               >
-                <ItemImage
-                  item={item}
-                  variant='Primary'
-                  width={imageWidthFor(WIDTH)}
-                  style={{ width: "100%", height: "100%" }}
-                />
-              </View>
-            </TouchableItemRouter>
-          ))}
-        </View>
-      </HomeRowScrollView>
+                {/* The owner's poster card for the service, from the server */}
+                <View style={CARD_FRAME_STYLE}>
+                  <ItemImage
+                    item={item}
+                    variant='Primary'
+                    width={ImageWidths.posterCanonical}
+                    quality={POSTER_QUALITY}
+                    transition={DEFAULT_TRANSITION}
+                    style={FULL_IMAGE_STYLE}
+                  />
+                </View>
+              </TouchableItemRouter>
+            ))}
+          </View>
+        </HomeRowScrollView>
+      )}
       {actionSheet}
       <Modal
         visible={reordering !== null}
@@ -265,4 +301,4 @@ export const StreamingServicesRow: React.FC<Props> = ({ queryKey }) => {
       </Modal>
     </View>
   );
-};
+});

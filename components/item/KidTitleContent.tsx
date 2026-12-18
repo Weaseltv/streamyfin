@@ -4,6 +4,7 @@ import type {
   ItemFields,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { useAtomValue } from "jotai";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, View } from "react-native";
 import { ItemImage } from "@/components/common/ItemImage";
@@ -45,19 +46,41 @@ export function useKidTitleQuery(itemId: string | undefined) {
   );
 }
 
+const ARTWORK_STYLE = { width: "100%", height: "100%" } as const;
+
 export function KidTitleArtwork({ item }: { item: BaseItemDto }) {
   const api = useAtomValue(apiAtom);
-  const seriesUrl =
-    item.Type === "Series" ? seriesBackdropUrl(api, item) : null;
-  const style = { width: "100%", height: "100%" } as const;
-  return seriesUrl ? (
-    <Image source={{ uri: seriesUrl }} style={style} />
+  const seriesUrl = useMemo(
+    () => (item.Type === "Series" ? seriesBackdropUrl(api, item) : null),
+    [api, item],
+  );
+  const seriesSource = useMemo(
+    () => (seriesUrl ? { uri: seriesUrl } : null),
+    [seriesUrl],
+  );
+  const backdropTag = item.BackdropImageTags?.[0];
+  const backdropBlurhash = backdropTag
+    ? item.ImageBlurHashes?.Backdrop?.[backdropTag]
+    : undefined;
+  const seriesPlaceholder = useMemo(
+    () => (backdropBlurhash ? { blurhash: backdropBlurhash } : undefined),
+    [backdropBlurhash],
+  );
+  return seriesSource ? (
+    <Image
+      source={seriesSource}
+      placeholder={seriesPlaceholder}
+      cachePolicy='memory-disk'
+      contentFit='cover'
+      transition={0}
+      style={ARTWORK_STYLE}
+    />
   ) : (
     <ItemImage
       {...titleHeaderArt(item)}
       item={item}
       transition={0}
-      style={style}
+      style={ARTWORK_STYLE}
     />
   );
 }

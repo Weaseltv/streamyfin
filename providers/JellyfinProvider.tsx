@@ -1,12 +1,22 @@
 import "@/augmentations";
 import { type Api, Jellyfin } from "@jellyfin/sdk";
 import type { UserDto } from "@jellyfin/sdk/lib/generated-client/models";
-import { getUserApi } from "@jellyfin/sdk/lib/utils/api";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  getItemsApi,
+  getTvShowsApi,
+  getUserApi,
+} from "@jellyfin/sdk/lib/utils/api";
+import {
+  hydrate,
+  onlineManager,
+  type QueryClient,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { AxiosError } from "axios";
 import { router as appRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { atom, useAtom } from "jotai";
+import { atom, useAtom, useAtomValue } from "jotai";
 import type React from "react";
 import {
   createContext,
@@ -14,6 +24,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,15 +34,27 @@ import { AppState, Platform } from "react-native";
 import { getDeviceNameSync } from "react-native-device-info";
 import { toast } from "sonner-native";
 import { JELLYFIN_CLIENT_NAME } from "@/constants/Client";
+import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
 import { useInterval } from "@/hooks/useInterval";
-import { JellyseerrApi, useJellyseerr } from "@/hooks/useJellyseerr";
+import {
+  clearJellyseerrStorageData,
+  JellyseerrApi,
+  storeJellyseerrUser,
+} from "@/hooks/useJellyseerr";
 import {
   confirmRequestPolicy,
   registerPolicyRefresh,
   requestPolicyAtom,
 } from "@/utils/atoms/requestPolicy";
-import { useSettingsActions } from "@/utils/atoms/settings";
+import {
+  effectiveSettingsAtom,
+  useSettingsActions,
+} from "@/utils/atoms/settings";
+import {
+  startupReadySessionAtom,
+  startupSessionKey,
+} from "@/utils/atoms/startupReady";
 import { needsFirstAvatar } from "@/utils/avatars/avatarCatalog";
 import { getIntegrationHeaders } from "@/utils/customHeaders";
 import { getOrSetDeviceId } from "@/utils/device";
@@ -56,6 +79,15 @@ import {
   requiresParent,
   savePhoneProfile,
 } from "@/utils/profiles/phoneProfiles";
+import {
+  OFFLINE_CACHE_KEY,
+  type OfflinePersister,
+  offlineCacheScope,
+} from "@/utils/query/offlinePersistence";
+import {
+  clearUserViewsSnapshot,
+  userViewsQuery,
+} from "@/utils/query/userViews";
 import { seerrExchanges } from "@/utils/requestStatus/exchangeQueue";
 import {
   resetPushState,
@@ -75,7 +107,10 @@ import {
   saveAccountCredential,
   updateAccountToken,
 } from "@/utils/secureCredentials";
+import { isPlayerRouteAtom } from "@/utils/snowfallTransition";
 import { store } from "@/utils/store";
+import { loadStreamingCollections } from "@/utils/streamingCollections";
+import { loadStreamingOrder } from "@/utils/streamingOrder";
 import { clearTVDiscoverySafely } from "@/utils/tvDiscovery/sync";
 import { APP_VERSION } from "@/utils/version";
 import { clearWeaselSeerrRefusal } from "@/utils/weaselSeerrRefusal";
@@ -88,8 +123,115 @@ interface Server {
 const sameServerUrl = (a: string | null | undefined, b: string) =>
   (a ?? "").replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
+const PLUGIN_FOREGROUND_COOLDOWN_MS = 10 * 60 * 1000;
+const PLUGIN_STARTUP_FALLBACK_MS = 6_000;
+
+/**
+ * Tracks when a live server call (e.g. `getCurrentUser`) last succeeded for a
+ * given server URL so `NetworkStatusProvider` can skip redundant startup
+ * `/System/Info/Public` probes within 10s.
+ */
+const lastServerConfirmedAt = new Map<string, number>();
+
+export function noteServerReachable(basePath: string | null | undefined): void {
+  if (!basePath) return;
+  lastServerConfirmedAt.set(basePath.replace(/\/+$/, ""), Date.now());
+}
+
+export function wasServerRecentlyConfirmed(
+  basePath: string | null | undefined,
+  withinMs = 10_000,
+): boolean {
+  if (!basePath) return false;
+  const at = lastServerConfirmedAt.get(basePath.replace(/\/+$/, ""));
+  return at !== undefined && Date.now() - at < withinMs;
+}
+
+/**
+ * Profiles whose credential metadata and token already match what is saved in
+ * Keychain + MMKV, so `enterPhoneProfile` can skip a redundant Keychain write.
+ */
+const unchangedProfileCredentials = new WeakSet<PreparedProfile>();
+
+interface OptimisticAdultBoot {
+  serverUrl: string;
+  token: string;
+  user: UserDto & { Id: string };
+  account: PhoneProfile;
+}
+
+/**
+ * Strictly gated optimistic cold boot for a single unlocked adult profile on
+ * phones. Never triggers if there is more than one profile, any kid ceiling,
+ * an account PIN, device kid protection, missing/disabled Policy, or a
+ * non-null `MaxParentalRating`. Background live validation still runs and
+ * tears down fail-closed on 401/403, PIN addition, or policy change, while
+ * `requestPolicyAtom` stays unconfirmed until live `getCurrentUser` resolves.
+ */
+function readOptimisticAdultColdBoot(): OptimisticAdultBoot | null {
+  if (!phoneProfilesEnabled) return null;
+  try {
+    if (isKidProtected()) return null;
+    const token = storage.getString("token") || null;
+    const serverUrl = storage.getString("serverUrl") || null;
+    if (!token || !serverUrl) return null;
+    const storedUser = getUserFromStorage();
+    if (
+      !storedUser?.Id ||
+      !storedUser.Policy ||
+      storedUser.Policy.MaxParentalRating != null ||
+      storedUser.Policy.IsDisabled
+    ) {
+      return null;
+    }
+    const saved = profilesFor(serverUrl);
+    if (
+      saved.length !== 1 ||
+      saved[0].userId !== storedUser.Id ||
+      saved[0].ceiling !== null ||
+      saved[0].hasAccountPin !== false
+    ) {
+      return null;
+    }
+    if (profilesFor().some((p) => p.ceiling !== null)) {
+      return null;
+    }
+    return {
+      serverUrl,
+      token,
+      user: storedUser as UserDto & { Id: string },
+      account: saved[0],
+    };
+  } catch {
+    return null;
+  }
+}
+
+const optimisticAdultBoot = readOptimisticAdultColdBoot();
+
 const initialApi = (() => {
-  if (phoneProfilesEnabled) return null;
+  if (phoneProfilesEnabled) {
+    if (!optimisticAdultBoot) return null;
+    try {
+      const id = getOrSetDeviceId();
+      const deviceName = getDeviceNameSync();
+      const jellyfinInstance = new Jellyfin({
+        clientInfo: { name: JELLYFIN_CLIENT_NAME, version: APP_VERSION },
+        deviceInfo: {
+          name: deviceName,
+          id,
+        },
+      });
+      return createApiWithCustomHeaders(
+        jellyfinInstance,
+        optimisticAdultBoot.serverUrl,
+        optimisticAdultBoot.token,
+      );
+    } catch (e) {
+      console.error("Failed to initialize optimistic API synchronously:", e);
+      return null;
+    }
+  }
   try {
     const token = storage.getString("token") || null;
     const serverUrl = storage.getString("serverUrl") || null;
@@ -112,7 +254,9 @@ const initialApi = (() => {
 })();
 
 const initialUser = (() => {
-  if (phoneProfilesEnabled) return null;
+  if (phoneProfilesEnabled) {
+    return initialApi && optimisticAdultBoot ? optimisticAdultBoot.user : null;
+  }
   try {
     // Only return a stored user if we also have a token. Otherwise the
     // user atom would be populated while the api atom is null (e.g. after
@@ -130,6 +274,129 @@ const initialUser = (() => {
   }
   return null;
 })();
+
+/** Prefetch Adult Home Wave-1 queries during login/profile transition. Never called for kids. */
+function prefetchAdultHomeWave1(
+  queryClient: QueryClient,
+  api: Api,
+  userId: string,
+): void {
+  if (Platform.isTV || !onlineManager.isOnline()) return;
+
+  void queryClient.prefetchQuery(userViewsQuery(api, userId));
+  void queryClient.prefetchQuery({
+    queryKey: ["home", "streaming", api.basePath, userId],
+    queryFn: ({ signal }) =>
+      loadStreamingCollections(api, userId, signal, loadStreamingOrder(userId)),
+    staleTime: Freshness.catalog,
+  });
+
+  const merged = store.get(
+    effectiveSettingsAtom,
+  ).mergeNextUpAndContinueWatching;
+  if (merged) {
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: ["home", "continueAndNextUp"],
+      initialPageParam: 0,
+      staleTime: Freshness.progression,
+      queryFn: async ({ signal }) => {
+        const [resumeResponse, nextUpResponse] = await Promise.all([
+          getItemsApi(api).getResumeItems(
+            {
+              userId,
+              enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+              imageTypeLimit: 1,
+              enableTotalRecordCount: false,
+              mediaTypes: ["Video"],
+              includeItemTypes: ["Movie", "Episode"],
+              startIndex: 0,
+              limit: 20,
+            },
+            { signal },
+          ),
+          getTvShowsApi(api).getNextUp(
+            {
+              userId,
+              startIndex: 0,
+              limit: 20,
+              enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+              imageTypeLimit: 1,
+              enableTotalRecordCount: false,
+              enableResumable: false,
+            },
+            { signal },
+          ),
+        ]);
+        const resumeItems = resumeResponse.data.Items || [];
+        const nextUpItems = nextUpResponse.data.Items || [];
+        const resumingSeries = new Set(
+          resumeItems.map((item) => item.SeriesId).filter(Boolean),
+        );
+        const combined = [
+          ...resumeItems,
+          ...nextUpItems.filter(
+            (item) => !item.SeriesId || !resumingSeries.has(item.SeriesId),
+          ),
+        ];
+        combined.sort((a, b) => {
+          const dateA = a.UserData?.LastPlayedDate || a.DateCreated || "";
+          const dateB = b.UserData?.LastPlayedDate || b.DateCreated || "";
+          return new Date(dateB).getTime() - new Date(dateA).getTime();
+        });
+        const seen = new Set<string>();
+        return combined
+          .filter((item) => {
+            if (!item.Id || seen.has(item.Id)) return false;
+            seen.add(item.Id);
+            return true;
+          })
+          .slice(0, 10);
+      },
+    });
+  } else {
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: ["home", "resumeItems"],
+      initialPageParam: 0,
+      staleTime: Freshness.progression,
+      queryFn: async ({ signal }) =>
+        (
+          await getItemsApi(api).getResumeItems(
+            {
+              userId,
+              enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+              imageTypeLimit: 1,
+              enableTotalRecordCount: false,
+              mediaTypes: ["Video"],
+              includeItemTypes: ["Movie", "Episode"],
+              startIndex: 0,
+              limit: 10,
+            },
+            { signal },
+          )
+        ).data.Items || [],
+    });
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: ["home", "nextUp-all"],
+      initialPageParam: 0,
+      staleTime: Freshness.progression,
+      queryFn: async ({ signal }) =>
+        (
+          await getTvShowsApi(api).getNextUp(
+            {
+              userId,
+              startIndex: 0,
+              limit: 10,
+              enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+              imageTypeLimit: 1,
+              enableTotalRecordCount: false,
+              enableResumable: false,
+            },
+            { signal },
+          )
+        ).data.Items || [],
+    });
+  }
+}
 
 export const apiAtom = atom<Api | null>(initialApi);
 export const userAtom = atom<UserDto | null>(initialUser);
@@ -167,6 +434,7 @@ interface JellyfinContextValue {
   logout: () => Promise<void>;
   initiateQuickConnect: () => Promise<string | undefined>;
   stopQuickConnectPolling: () => void;
+  pollQuickConnectNow: () => Promise<boolean | undefined>;
   loginWithSavedCredential: (
     serverUrl: string,
     userId: string,
@@ -197,9 +465,10 @@ const JellyfinContext = createContext<JellyfinContextValue | undefined>(
   undefined,
 );
 
-export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
-  children,
-}) => {
+export const JellyfinProvider: React.FC<{
+  children: ReactNode;
+  offlinePersister?: OfflinePersister;
+}> = ({ children, offlinePersister }) => {
   const [jellyfin] = useState<Jellyfin | undefined>(() => {
     try {
       const id = getOrSetDeviceId();
@@ -232,8 +501,9 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
   const [secret, setSecret] = useState<string | null>(null);
   const { updateSettings, setPluginSettings, refreshStreamyfinPluginSettings } =
     useSettingsActions();
-  const { clearAllJellyseerData, setJellyseerrUser } = useJellyseerr();
   const queryClient = useQueryClient();
+  const offlinePersisterRef = useRef(offlinePersister);
+  offlinePersisterRef.current = offlinePersister;
 
   // Apply the phone account's subtitle mode at login/session restoration, not
   // only after visiting Audio & subtitles. This replaces an older cached Smart
@@ -260,44 +530,101 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
   const quickConnectSecret = useRef<string | null>(null);
   const exchangingSecret = useRef<string | null>(null);
 
-  // Shared teardown for manual logout AND forced session expiry — keeping it
-  // in one place prevents the two paths from drifting (a 401 expiry must wipe
-  // plugin settings / Jellyseerr state too, or the next login on the same
-  // device inherits the previous user's data).
-  // Saved credentials are kept so the user can quick-login again.
-  const clearSessionState = useCallback(async () => {
-    // All synchronous teardown first: if the async Jellyseerr cleanup below
-    // fails or resolves late (user may already be re-authenticating), the
-    // session/cache state is already gone.
-    sessionGeneration.current++;
-    storage.remove("token");
-    storage.remove("user");
-    storage.remove("REACT_QUERY_OFFLINE_CACHE");
-    clearTVDiscoverySafely();
-    setUser(null);
-    setApi(null);
-    // Request access ends with the session; a running request sign-in is
-    // abandoned so its answer is never saved for the next person.
-    store.set(requestPolicyAtom, null);
-    seerrExchanges.cancel();
-    // A forced expiry sends no DELETE (the website couldn't verify the token).
-    resetPushState();
-    setPluginSettings(undefined);
-    queryClient.clear();
+  const activateSessionScope = useCallback(
+    (
+      serverUrl: string,
+      userId: string | null | undefined,
+      ceiling: number | null,
+      keepCache: boolean,
+    ) => {
+      const persister = offlinePersisterRef.current;
+      const nextScope = offlineCacheScope(serverUrl, userId, ceiling);
+      if (
+        !keepCache ||
+        (persister && persister.getActiveScope() !== nextScope)
+      ) {
+        if (persister && persister.getActiveScope() !== nextScope) {
+          persister.flush();
+          persister.setActiveScope(null);
+        }
+        queryClient.clear();
+        if (persister && nextScope) {
+          persister.setActiveScope(nextScope);
+          const restored = persister.restoreClientForScope(nextScope);
+          if (restored?.clientState) {
+            hydrate(queryClient, restored.clientState);
+          }
+        }
+      }
+    },
+    [queryClient],
+  );
 
-    try {
-      await clearAllJellyseerData();
-    } catch (e) {
-      writeErrorLog(
-        `Failed to clear Jellyseerr data: ${e instanceof Error ? e.message : e}`,
-      );
-    }
-  }, [setUser, setApi, setPluginSettings, clearAllJellyseerData, queryClient]);
+  // Shared teardown for manual logout, profile switch, AND forced session
+  // expiry — keeping it in one place prevents paths from drifting.
+  // - Multi-profile switch / chooser: flush outgoing user -> setActiveScope(null)
+  //   -> queryClient.clear() so outgoing user's scoped MMKV cache survives for
+  //   instant re-entry with zero cross-profile in-memory bleed.
+  // - Explicit sign-out / forced expiry: pass `wipeScope` + `wipeLegacy: true`
+  //   to delete the outgoing user's scoped MMKV snapshot AND any legacy key.
+  const clearSessionState = useCallback(
+    async (options?: { wipeScope?: string | null; wipeLegacy?: boolean }) => {
+      // All synchronous teardown first: if anything async fails or resolves
+      // late (user may already be re-authenticating), session/cache state is
+      // already gone.
+      sessionGeneration.current++;
+      const persister = offlinePersisterRef.current;
+      if (persister) {
+        if (!options?.wipeScope) {
+          persister.flush();
+        }
+        persister.setActiveScope(null);
+        if (options?.wipeScope) {
+          persister.removeScope(options.wipeScope);
+        }
+      }
+      if (options?.wipeLegacy) {
+        storage.remove(OFFLINE_CACHE_KEY);
+      }
+      storage.remove("token");
+      storage.remove("user");
+      clearTVDiscoverySafely();
+      setUser(null);
+      setApi(null);
+      // Request access ends with the session; a running request sign-in is
+      // abandoned so its answer is never saved for the next person.
+      store.set(requestPolicyAtom, null);
+      seerrExchanges.cancel();
+      // A forced expiry sends no DELETE (the website couldn't verify the token).
+      resetPushState();
+      setPluginSettings(undefined);
+      queryClient.clear();
+
+      try {
+        clearJellyseerrStorageData();
+        updateSettings({ jellyseerrServerUrl: undefined });
+      } catch (e) {
+        writeErrorLog(
+          `Failed to clear Jellyseerr data: ${e instanceof Error ? e.message : e}`,
+        );
+      }
+    },
+    [setUser, setApi, setPluginSettings, updateSettings, queryClient],
+  );
 
   const handleSessionExpired = useCallback(() => {
     if (sessionExpiredRef.current) return; // run once per session
     sessionExpiredRef.current = true;
-    clearSessionState().catch((e) =>
+    const currentApi = store.get(apiAtom);
+    const currentUser = store.get(userAtom);
+    const scope = offlineCacheScope(
+      currentApi?.basePath,
+      currentUser?.Id,
+      phoneProfilesEnabled
+        ? (currentUser?.Policy?.MaxParentalRating ?? null)
+        : null,
+    );
+    clearSessionState({ wipeScope: scope, wipeLegacy: true }).catch((e) =>
       writeErrorLog(`Session-expiry cleanup failed: ${e?.message ?? e}`),
     );
   }, [clearSessionState]);
@@ -332,22 +659,30 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
         jellyfin,
         profile.account.serverUrl,
         accessToken,
-        undefined,
+        store.get(apiAtom),
         ceiling ?? undefined,
       );
       const nextUser = { ...profile.user, Name: profile.account.username };
-      if (!keepCache) {
-        queryClient.clear();
-        storage.remove("REACT_QUERY_OFFLINE_CACHE");
-      }
+      activateSessionScope(
+        profile.account.serverUrl,
+        profile.user.Id,
+        ceiling,
+        keepCache,
+      );
+      noteServerReachable(nextApi.basePath);
       storage.set("serverUrl", profile.account.serverUrl);
       storage.set("token", accessToken);
       storage.set("user", JSON.stringify(nextUser));
       confirmRequestPolicy(nextApi.basePath, accessToken, nextUser);
-      setApi(nextApi);
+      if (store.get(apiAtom) !== nextApi) setApi(nextApi);
       setUser(nextUser);
       store.set(pendingPhoneProfileAtom, null);
-      void refreshStreamyfinPluginSettings();
+      // Kick off Adult Home Wave-1 queries during the login/switch route
+      // transition (never for kids, and skipped on optimistic boot where Home
+      // is already mounted and fetching on frame 1).
+      if (!keepCache && ceiling === null) {
+        prefetchAdultHomeWave1(queryClient, nextApi, profile.user.Id);
+      }
       if (!profile.fresh && ceiling === null) {
         void import("@/utils/avatars/profilePicture")
           .then(({ assignMissingAvatar }) => {
@@ -371,24 +706,45 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
           .catch(() => {});
       }
     },
-    [jellyfin, queryClient, setApi, setUser, refreshStreamyfinPluginSettings],
+    [jellyfin, queryClient, setApi, setUser, activateSessionScope],
   );
 
-  const prepareSavedProfile = useCallback(
-    async (account: PhoneProfile) => {
+  const prepareSavedProfileInternal = useCallback(
+    async (
+      account: PhoneProfile,
+      options?: { knownToken?: string; tokenInKeychain?: boolean },
+    ) => {
       if (!jellyfin) throw new Error("Could not reach WeaselPlex.");
-      const credential = await getAccountCredential(
-        account.serverUrl,
-        account.userId,
-      );
-      if (!credential) throw new Error("Sign this profile in again.");
+      let token = options?.knownToken;
+      let tokenInKeychain = options?.tokenInKeychain ?? false;
+      if (!token) {
+        const credential = await getAccountCredential(
+          account.serverUrl,
+          account.userId,
+        );
+        if (!credential) throw new Error("Sign this profile in again.");
+        token = credential.token;
+        tokenInKeychain = true;
+      }
       const profileApi = createApiWithCustomHeaders(
         jellyfin,
         account.serverUrl,
-        credential.token,
+        token,
       );
       try {
-        return await preparePhoneProfile(profileApi, account);
+        const prepared = await preparePhoneProfile(profileApi, account);
+        noteServerReachable(account.serverUrl);
+        if (
+          tokenInKeychain &&
+          account.username === prepared.account.username &&
+          account.ceiling === prepared.account.ceiling &&
+          account.hasAccountPin === prepared.account.hasAccountPin &&
+          account.primaryImageTag === prepared.account.primaryImageTag &&
+          account.securityType === "none"
+        ) {
+          unchangedProfileCredentials.add(prepared);
+        }
+        return prepared;
       } catch (error) {
         if (
           account.ceiling != null &&
@@ -401,6 +757,11 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
       }
     },
     [jellyfin],
+  );
+
+  const prepareSavedProfile = useCallback(
+    (account: PhoneProfile) => prepareSavedProfileInternal(account),
+    [prepareSavedProfileInternal],
   );
 
   const enterPhoneProfile = useCallback(
@@ -431,10 +792,11 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
       };
       check();
       const initial = profile.account.ceiling;
-      if (initial !== null) {
+      if (initial !== null && Date.now() - profile.preparedAt >= 10_000) {
         const { data: latest } = await getUserApi(profile.api).getCurrentUser({
           timeout: 5_000,
         });
+        noteServerReachable(profile.account.serverUrl);
         const ceiling = latest.Policy?.MaxParentalRating;
         if (
           latest.Id !== profile.user.Id ||
@@ -445,9 +807,13 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
         }
         profile.user = { ...latest, Id: profile.user.Id };
         profile.account.ceiling = ceiling;
+        profile.preparedAt = Date.now();
+        unchangedProfileCredentials.delete(profile);
       }
       check();
-      await savePhoneProfile(profile);
+      if (!unchangedProfileCredentials.has(profile)) {
+        await savePhoneProfile(profile);
+      }
       check();
       lockProfile(profile);
       if (parent) lockProfile(parent);
@@ -490,7 +856,9 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
           savedAt: saved?.savedAt ?? Date.now(),
         },
         true,
+        user,
       );
+      noteServerReachable(serverUrl);
       if (!isCurrent()) return;
       if (
         profile.pinLength ||
@@ -621,27 +989,33 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
   }, []);
 
   const pollQuickConnect = useCallback(async () => {
-    if (!api || !secret || !jellyfin || exchangingSecret.current === secret)
+    const activeSecret = quickConnectSecret.current ?? secret;
+    if (
+      !api ||
+      !activeSecret ||
+      !jellyfin ||
+      exchangingSecret.current === activeSecret
+    )
       return;
 
     try {
       const response = await api.axiosInstance.get(
-        `${api.basePath}/QuickConnect/Connect?Secret=${secret}`,
+        `${api.basePath}/QuickConnect/Connect?Secret=${activeSecret}`,
       );
 
       if (response.status === 200) {
         if (
           response.data.Authenticated &&
-          quickConnectSecret.current === secret &&
-          exchangingSecret.current !== secret
+          quickConnectSecret.current === activeSecret &&
+          exchangingSecret.current !== activeSecret
         ) {
-          exchangingSecret.current = secret;
+          exchangingSecret.current = activeSecret;
           setIsPolling(false);
 
           const authResponse = await api.axiosInstance.post(
             `${api.basePath}/Users/AuthenticateWithQuickConnect`,
             {
-              secret,
+              secret: activeSecret,
             },
             {
               headers,
@@ -649,16 +1023,18 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
           );
 
           const { AccessToken, User } = authResponse.data;
-          if (quickConnectSecret.current !== secret) return false;
+          if (quickConnectSecret.current !== activeSecret) return false;
           if (phoneProfilesEnabled) {
             await admitPhoneSignIn(
               api.basePath,
               AccessToken,
               User,
-              () => quickConnectSecret.current === secret,
+              () => quickConnectSecret.current === activeSecret,
             );
             return true;
           }
+          activateSessionScope(api.basePath, User?.Id, null, false);
+          noteServerReachable(api.basePath);
           setUser(User);
           setApi(
             createApiWithCustomHeaders(jellyfin, api.basePath, AccessToken),
@@ -695,32 +1071,21 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
       console.error("Error polling Quick Connect:", error);
       throw error;
     } finally {
-      if (exchangingSecret.current === secret) exchangingSecret.current = null;
+      if (exchangingSecret.current === activeSecret)
+        exchangingSecret.current = null;
     }
-  }, [api, secret, headers, jellyfin, admitPhoneSignIn]);
+  }, [api, secret, headers, jellyfin, admitPhoneSignIn, activateSessionScope]);
 
-  useEffect(() => {
-    (async () => {
-      await refreshStreamyfinPluginSettings();
-    })();
-  }, []);
+  const pollQuickConnectNow = useCallback(
+    () => pollQuickConnect(),
+    [pollQuickConnect],
+  );
 
   useEffect(() => {
     store.set(apiAtom, api);
   }, [api]);
 
   useInterval(pollQuickConnect, isPolling ? 1000 : null);
-
-  // Refresh plugin settings when app comes to foreground
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextAppState) => {
-      if (nextAppState === "active") {
-        refreshStreamyfinPluginSettings();
-      }
-    });
-
-    return () => subscription.remove();
-  }, []);
 
   const discoverServers = async (url: string): Promise<Server[]> => {
     const servers =
@@ -819,6 +1184,8 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
             );
             return;
           }
+          activateSessionScope(api.basePath, auth.data.User.Id, null, false);
+          noteServerReachable(api.basePath);
           setUser(auth.data.User);
           storage.set("user", JSON.stringify(auth.data.User));
           setApi(
@@ -895,7 +1262,9 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
             );
             await jellyseerrApi.test().then((result) => {
               if (result.isValid && result.requiresPass) {
-                jellyseerrApi.login(username, password).then(setJellyseerrUser);
+                jellyseerrApi.login(username, password).then((loggedInUser) => {
+                  if (loggedInUser) storeJellyseerrUser(loggedInUser);
+                });
               }
             });
           }
@@ -938,8 +1307,17 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
   const logoutMutation = useMutation({
     mutationFn: async () => {
       if (isPhoneKid(store.get(userAtom))) return;
+      const currentApi = store.get(apiAtom);
+      const currentUser = store.get(userAtom);
+      const outgoingScope = offlineCacheScope(
+        currentApi?.basePath,
+        currentUser?.Id,
+        phoneProfilesEnabled
+          ? (currentUser?.Policy?.MaxParentalRating ?? null)
+          : null,
+      );
       // Fire-and-forget: don't block logout on server cleanup
-      api
+      currentApi
         ?.delete(`/Streamyfin/device/${deviceId}`)
         .then((_r) => writeInfoLog("Deleted expo push token for device"))
         .catch((_e) =>
@@ -948,12 +1326,20 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
 
       // WeaselPlex: a refused Seerr connect is forgotten on sign-out, so the
       // next sign-in tries straight away.
-      if (user?.Id) clearWeaselSeerrRefusal(user.Id);
+      if (currentUser?.Id) {
+        clearWeaselSeerrRefusal(currentUser.Id);
+        clearUserViewsSnapshot(currentApi?.basePath, currentUser.Id);
+      }
       // Request notifications (plan 5.10 step 2): removed with the outgoing
       // media token before it is discarded; bounded, so sign-out never hangs.
       const generation = sessionGeneration.current;
-      await unregisterBeforeSignOut(api?.accessToken);
-      if (generation === sessionGeneration.current) await clearSessionState();
+      await unregisterBeforeSignOut(currentApi?.accessToken);
+      if (generation === sessionGeneration.current) {
+        await clearSessionState({
+          wipeScope: outgoingScope,
+          wipeLegacy: true,
+        });
+      }
     },
     onError: (error) => {
       console.error("Logout failed:", error);
@@ -997,10 +1383,10 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
       // Validate token by fetching current user
       try {
         const response = await getUserApi(apiInstance).getCurrentUser();
+        noteServerReachable(apiInstance.basePath);
 
-        // Clear React Query cache to prevent data from previous account lingering
-        queryClient.clear();
-        storage.remove("REACT_QUERY_OFFLINE_CACHE");
+        // Switch cache scope cleanly to prevent data from previous account lingering
+        activateSessionScope(serverUrl, response.data.Id, null, false);
 
         // Token is valid, update state
         setApi(apiInstance);
@@ -1095,9 +1481,9 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
           );
           return;
         }
-        // Clear React Query cache to prevent data from previous account lingering
-        queryClient.clear();
-        storage.remove("REACT_QUERY_OFFLINE_CACHE");
+        // Switch cache scope cleanly to prevent data from previous account lingering
+        activateSessionScope(serverUrl, auth.data.User.Id, null, false);
+        noteServerReachable(serverUrl);
 
         setUser(auth.data.User);
         storage.set("user", JSON.stringify(auth.data.User));
@@ -1141,6 +1527,16 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
       serverUrl: string;
       userId: string;
     }) => {
+      const existing = profilesFor(serverUrl).find((p) => p.userId === userId);
+      const persister = offlinePersisterRef.current;
+      const adultScope = offlineCacheScope(serverUrl, userId);
+      if (persister && adultScope) persister.removeScope(adultScope);
+      if (persister && existing?.ceiling != null) {
+        const kidScope = offlineCacheScope(serverUrl, userId, existing.ceiling);
+        if (kidScope) persister.removeScope(kidScope);
+      }
+      storage.remove(OFFLINE_CACHE_KEY);
+      clearUserViewsSnapshot(serverUrl, userId);
       await deleteAccountCredential(serverUrl, userId);
       if (phoneProfilesEnabled) await forgetProfileBiometric(serverUrl, userId);
     },
@@ -1177,14 +1573,50 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
     [jellyfin, api, user],
   );
 
-  const [loaded, setLoaded] = useState(false);
-  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(() =>
+    Boolean(optimisticAdultBoot && initialApi && initialUser),
+  );
 
-  useEffect(() => {
-    if (initialLoaded) {
-      setLoaded(true);
+  // For optimistic single-unlocked-adult cold boot, launch live validation in
+  // useLayoutEffect (before child passive effects like RequestPolicyRunner) and
+  // register it with registerPolicyRefresh so RequestPolicyRunner reuses the
+  // exact same single RTT and stays strictly fail-closed on PIN/ceiling change.
+  const optimisticValidationRef = useRef<Promise<PreparedProfile> | null>(null);
+  useLayoutEffect(() => {
+    if (
+      !optimisticAdultBoot ||
+      !initialApi ||
+      !initialUser ||
+      !jellyfin ||
+      optimisticValidationRef.current
+    ) {
+      return;
     }
-  }, [initialLoaded]);
+    const validation = prepareSavedProfileInternal(
+      optimisticAdultBoot.account,
+      { knownToken: optimisticAdultBoot.token, tokenInKeychain: false },
+    );
+    optimisticValidationRef.current = validation;
+    const key = policySessionKey(
+      initialApi.basePath,
+      optimisticAdultBoot.token,
+      optimisticAdultBoot.user.Id,
+    );
+    registerPolicyRefresh(
+      key,
+      validation.then((profile) => {
+        if (
+          profile.pinLength > 0 ||
+          profile.account.ceiling !== null ||
+          isKidProtected() ||
+          profile.user.Policy?.IsDisabled
+        ) {
+          throw new Error("Profile policy requires re-verification");
+        }
+        return profile.user;
+      }),
+    );
+  }, [jellyfin, prepareSavedProfileInternal]);
 
   useEffect(() => {
     const initializeJellyfin = async () => {
@@ -1199,6 +1631,77 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
         const storedUser = getUserFromStorage();
 
         if (phoneProfilesEnabled) {
+          // Fast-boot path: optimistic single unlocked adult already painted
+          // Home on frame 1 from scoped MMKV cache while validating live in
+          // background. Fail-closed on 401/403, PIN addition, or ceiling change.
+          if (
+            optimisticAdultBoot &&
+            initialApi &&
+            initialUser &&
+            optimisticValidationRef.current
+          ) {
+            const generation = sessionGeneration.current;
+            const boot = optimisticAdultBoot;
+            const isSameBootSession = () =>
+              generation === sessionGeneration.current &&
+              getTokenFromStorage() === boot.token &&
+              sameServerUrl(getServerUrlFromStorage(), boot.serverUrl);
+            try {
+              const [profile, previousCredential] = await Promise.all([
+                optimisticValidationRef.current,
+                getAccountCredential(boot.serverUrl, boot.user.Id),
+              ]);
+              if (!isSameBootSession()) return;
+
+              if (
+                profile.pinLength > 0 ||
+                profile.account.ceiling !== null ||
+                isKidProtected() ||
+                profile.user.Policy?.IsDisabled
+              ) {
+                const wipeScope =
+                  profile.account.ceiling !== null
+                    ? offlineCacheScope(boot.serverUrl, boot.user.Id)
+                    : null;
+                await clearSessionState({ wipeScope });
+                if (!profile.user.Policy?.IsDisabled) {
+                  store.set(pendingPhoneProfileAtom, profile);
+                }
+                return;
+              }
+
+              if (
+                previousCredential?.token === boot.token &&
+                boot.account.username === profile.account.username &&
+                boot.account.ceiling === profile.account.ceiling &&
+                boot.account.hasAccountPin === profile.account.hasAccountPin &&
+                boot.account.primaryImageTag ===
+                  profile.account.primaryImageTag &&
+                boot.account.securityType === "none"
+              ) {
+                unchangedProfileCredentials.add(profile);
+              }
+
+              await enterPhoneProfile(
+                profile,
+                isSameBootSession,
+                undefined,
+                true,
+              );
+            } catch (error) {
+              if (!isSameBootSession()) return;
+              // Keep optimistic single-adult session open on pure network
+              // offline errors; fail-closed on 401/403 or any server rejection.
+              if (!(axios.isAxiosError(error) && !error.response)) {
+                await clearSessionState({
+                  wipeScope: offlineCacheScope(boot.serverUrl, boot.user.Id),
+                  wipeLegacy: true,
+                });
+              }
+            }
+            return;
+          }
+
           if (serverUrl && token && storedUser?.Id) {
             const account = profilesFor(serverUrl).find(
               (profile) => profile.userId === storedUser.Id,
@@ -1235,7 +1738,13 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
             }
             if (saved[0]) {
               try {
-                const profile = await prepareSavedProfile(saved[0]);
+                // Reuse the already-read Keychain token for the active user to
+                // avoid a duplicate Keychain IPC round-trip.
+                const hasCachedToken = saved[0].userId === storedUser.Id;
+                const profile = await prepareSavedProfileInternal(saved[0], {
+                  knownToken: hasCachedToken ? token : undefined,
+                  tokenInKeychain: hasCachedToken,
+                });
                 if (
                   profile.pinLength ||
                   (isKidProtected() && profile.account.ceiling === null) ||
@@ -1249,7 +1758,7 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
                     profile,
                     () => true,
                     undefined,
-                    profile.account.ceiling === (ceiling ?? null),
+                    false,
                   );
                 }
               } catch (error) {
@@ -1263,6 +1772,7 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
                   account?.hasAccountPin === false &&
                   !isKidProtected()
                 ) {
+                  activateSessionScope(serverUrl, storedUser.Id, null, false);
                   setApi(
                     createApiWithCustomHeaders(jellyfin, serverUrl, token),
                   );
@@ -1311,6 +1821,7 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
                 !sameServerUrl(getServerUrlFromStorage(), serverUrl)
               )
                 return;
+              noteServerReachable(apiInstance.basePath);
               setUser(response.data);
               // The confirmed policy decides request access, and is saved as
               // the next start's hint for the Requests tab (plan 5.3 rule 8).
@@ -1363,14 +1874,15 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
       } catch (e) {
         console.error(e);
       } finally {
-        setInitialLoaded(true);
+        setLoaded(true);
       }
     };
 
     initializeJellyfin();
   }, [jellyfin]);
 
-  const contextValue: JellyfinContextValue = {
+  const latestActionsRef = useRef<JellyfinContextValue>(null!);
+  latestActionsRef.current = {
     discoverServers,
     setServer: (server) => setServerMutation.mutateAsync(server),
     removeServer: () => removeServerMutation.mutateAsync(),
@@ -1380,6 +1892,7 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
     logout: () => logoutMutation.mutateAsync(),
     initiateQuickConnect,
     stopQuickConnectPolling,
+    pollQuickConnectNow,
     loginWithSavedCredential: (serverUrl, userId) =>
       loginWithSavedCredentialMutation.mutateAsync({ serverUrl, userId }),
     loginWithPassword: (serverUrl, username, password) =>
@@ -1394,16 +1907,55 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
     cancelPendingProfile,
   };
 
+  // Permanently stable context object so session/state updates in
+  // JellyfinProvider never cascade re-renders to context consumers.
+  const contextValue = useMemo<JellyfinContextValue>(
+    () => ({
+      discoverServers: (...args) =>
+        latestActionsRef.current.discoverServers(...args),
+      setServer: (...args) => latestActionsRef.current.setServer(...args),
+      removeServer: () => latestActionsRef.current.removeServer(),
+      login: (...args) => latestActionsRef.current.login(...args),
+      saveCurrentAccount: (...args) =>
+        latestActionsRef.current.saveCurrentAccount(...args),
+      logout: () => latestActionsRef.current.logout(),
+      initiateQuickConnect: () =>
+        latestActionsRef.current.initiateQuickConnect(),
+      stopQuickConnectPolling: () =>
+        latestActionsRef.current.stopQuickConnectPolling(),
+      pollQuickConnectNow: () => latestActionsRef.current.pollQuickConnectNow(),
+      loginWithSavedCredential: (...args) =>
+        latestActionsRef.current.loginWithSavedCredential(...args),
+      loginWithPassword: (...args) =>
+        latestActionsRef.current.loginWithPassword(...args),
+      removeSavedCredential: (...args) =>
+        latestActionsRef.current.removeSavedCredential(...args),
+      switchServerUrl: (...args) =>
+        latestActionsRef.current.switchServerUrl(...args),
+      openProfileChooser: () => latestActionsRef.current.openProfileChooser(),
+      prepareSavedProfile: (...args) =>
+        latestActionsRef.current.prepareSavedProfile(...args),
+      enterPhoneProfile: (...args) =>
+        latestActionsRef.current.enterPhoneProfile(...args),
+      addPhoneKid: (...args) => latestActionsRef.current.addPhoneKid(...args),
+      cancelPendingProfile: () =>
+        latestActionsRef.current.cancelPendingProfile(),
+    }),
+    [],
+  );
+
   useEffect(() => {
     if (loaded) {
       SplashScreen.hideAsync();
     }
   }, [loaded]);
 
-  useProtectedRoute(user, loaded);
-
   return (
     <JellyfinContext.Provider value={contextValue}>
+      <ProtectedRouteGuard loaded={loaded} />
+      <PluginSettingsRefresher
+        refreshStreamyfinPluginSettings={refreshStreamyfinPluginSettings}
+      />
       {children}
     </JellyfinContext.Provider>
   );
@@ -1416,9 +1968,22 @@ export const useJellyfin = (): JellyfinContextValue => {
   return context;
 };
 
-function useProtectedRoute(user: UserDto | null, loaded = false) {
+/**
+ * Isolated leaf for `useSegments()` route protection so ordinary push/pop/tab
+ * navigations never re-render `JellyfinProvider` at the app root. Also syncs
+ * `isPlayerRouteAtom` so `ChristmasSnowfall` never needs `useSegments()`.
+ */
+function ProtectedRouteGuard({ loaded }: { loaded: boolean }) {
+  const user = useAtomValue(userAtom);
   const segments = useSegments();
   const router = useRouter();
+
+  useEffect(() => {
+    const onPlayer = (segments as string[]).includes("player");
+    if (store.get(isPlayerRouteAtom) !== onPlayer) {
+      store.set(isPlayerRouteAtom, onPlayer);
+    }
+  }, [segments]);
 
   useEffect(() => {
     if (loaded === false) return;
@@ -1435,7 +2000,77 @@ function useProtectedRoute(user: UserDto | null, loaded = false) {
     ) {
       router.replace("/(auth)/(tabs)/(home)/");
     }
-  }, [user, segments, loaded]);
+  }, [user, segments, loaded, router]);
+
+  return null;
+}
+
+/**
+ * Isolated leaf that defers Streamyfin plugin config fetches behind
+ * `startupReadySessionAtom` (with a 6s fallback on phones) and enforces a
+ * 10-minute foreground cooldown so plugin config never races Home Wave-1.
+ */
+function PluginSettingsRefresher({
+  refreshStreamyfinPluginSettings,
+}: {
+  refreshStreamyfinPluginSettings: () => Promise<unknown>;
+}) {
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const startupReady = useAtomValue(startupReadySessionAtom);
+  const sessionKey = startupSessionKey(api?.basePath, user?.Id);
+  const lastRefreshRef = useRef<{ session: string; at: number }>({
+    session: "",
+    at: 0,
+  });
+
+  const triggerRefresh = useCallback(
+    (key: string, force: boolean) => {
+      const now = Date.now();
+      if (
+        !force &&
+        lastRefreshRef.current.session === key &&
+        now - lastRefreshRef.current.at < PLUGIN_FOREGROUND_COOLDOWN_MS
+      ) {
+        return;
+      }
+      lastRefreshRef.current = { session: key, at: now };
+      void refreshStreamyfinPluginSettings();
+    },
+    [refreshStreamyfinPluginSettings],
+  );
+
+  // Initial per-session fetch: immediate on TV, gated behind startupReady (or
+  // 6s fallback) on phones.
+  useEffect(() => {
+    if (!api?.accessToken || !sessionKey) return;
+    if (lastRefreshRef.current.session === sessionKey) return;
+    if (Platform.isTV || startupReady === sessionKey) {
+      triggerRefresh(sessionKey, true);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (lastRefreshRef.current.session !== sessionKey) {
+        triggerRefresh(sessionKey, true);
+      }
+    }, PLUGIN_STARTUP_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [api?.accessToken, sessionKey, startupReady, triggerRefresh]);
+
+  // Foreground refresh with 10-minute cooldown.
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextAppState) => {
+      if (nextAppState !== "active") return;
+      const currentApi = store.get(apiAtom);
+      const currentUser = store.get(userAtom);
+      const key = startupSessionKey(currentApi?.basePath, currentUser?.Id);
+      if (!currentApi?.accessToken || !key) return;
+      triggerRefresh(key, false);
+    });
+    return () => subscription.remove();
+  }, [triggerRefresh]);
+
+  return null;
 }
 
 export function getTokenFromStorage(): string | null {

@@ -1,11 +1,12 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { useAtomValue } from "jotai";
 import uniqBy from "lodash/uniqBy";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewProps } from "react-native";
 import CountryFlag from "react-native-country-flag";
 import { Text } from "@/components/common/Text";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { jellyseerrUserAtom } from "@/hooks/useJellyseerr";
 import { ANIME_KEYWORD_ID } from "@/utils/jellyseerr/server/api/themoviedb/constants";
 import type { TmdbRelease } from "@/utils/jellyseerr/server/api/themoviedb/interfaces";
 import type { MovieDetails } from "@/utils/jellyseerr/server/models/Movie";
@@ -49,17 +50,18 @@ const Fact: React.FC<{ title: string; fact?: string | null } & ViewProps> = ({
 
 const DetailFacts: React.FC<
   { details?: MovieDetails | TvDetails } & ViewProps
-> = ({ details, className, ...props }) => {
-  const { jellyseerrRegion: region, jellyseerrLocale: locale } =
-    useJellyseerr();
+> = memo(function DetailFacts({ details, className, ...props }) {
+  const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
+  const region = jellyseerrUser?.settings?.discoverRegion || "US";
+  const locale = jellyseerrUser?.settings?.locale || "en";
   const { t } = useTranslation();
 
   const releases = useMemo(
     () =>
-      (details as MovieDetails)?.releases?.results.find(
+      (details as MovieDetails)?.releases?.results?.find(
         (r: TmdbRelease) => r.iso_3166_1 === region,
       )?.release_dates as TmdbRelease["release_dates"],
-    [details],
+    [details, region],
   );
 
   // Release date types:
@@ -86,7 +88,7 @@ const DetailFacts: React.FC<
         dateOpts,
       );
     }
-  }, [details]);
+  }, [details, locale, region]);
 
   const nextAirDate = useMemo(() => {
     const firstAirDate = (details as TvDetails)?.firstAirDate;
@@ -97,7 +99,7 @@ const DetailFacts: React.FC<
         dateOpts,
       );
     }
-  }, [details]);
+  }, [details, locale, region]);
 
   const revenue = useMemo(
     () =>
@@ -105,7 +107,7 @@ const DetailFacts: React.FC<
         `${locale}-${region}`,
         { style: "currency", currency: "USD" },
       ),
-    [details],
+    [details, locale, region],
   );
 
   const budget = useMemo(
@@ -114,7 +116,7 @@ const DetailFacts: React.FC<
         `${locale}-${region}`,
         { style: "currency", currency: "USD" },
       ),
-    [details],
+    [details, locale, region],
   );
 
   const streamingProviders = useMemo(
@@ -122,14 +124,14 @@ const DetailFacts: React.FC<
       details?.watchProviders?.find(
         (provider) => provider.iso_3166_1 === region,
       )?.flatrate,
-    [details],
+    [details, region],
   );
 
   const networks = useMemo(() => (details as TvDetails)?.networks, [details]);
 
   const spokenLanguage = useMemo(
     () =>
-      details?.spokenLanguages.find(
+      details?.spokenLanguages?.find(
         (lng) => lng.iso_639_1 === details.originalLanguage,
       )?.name,
     [details],
@@ -148,7 +150,7 @@ const DetailFacts: React.FC<
             title={t("jellyseerr.original_title")}
             fact={(details as TvDetails)?.originalName}
           />
-          {details.keywords.some(
+          {details.keywords?.some(
             (keyword) => keyword.id === ANIME_KEYWORD_ID,
           ) && <Fact title={t("jellyseerr.series_type")} fact='Anime' />}
           <Facts
@@ -213,6 +215,6 @@ const DetailFacts: React.FC<
       </View>
     )
   );
-};
+});
 
 export default DetailFacts;

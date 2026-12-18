@@ -2,8 +2,30 @@
 // SDK 56 expo-router's Metro check rejects direct @react-navigation imports.
 import { useRouter } from "expo-router";
 import { NavigationContext } from "expo-router/react-navigation";
-import { useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import { useCallback, useContext, useMemo } from "react";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
+
+type NavPushGuard = {
+  inFlight: boolean;
+  listening: boolean;
+};
+
+/**
+ * Shared per-navigation push re-entry guard. Collapses 100+ per-card
+ * `navigation.addListener("focus")` subscriptions on Home/grids down to at
+ * most one listener lazily attached on the first `push()` per navigator, and
+ * releases automatically when the navigator is GC'd.
+ */
+const navPushGuards = new WeakMap<object, NavPushGuard>();
+
+function getNavPushGuard(navigation: object): NavPushGuard {
+  let guard = navPushGuards.get(navigation);
+  if (!guard) {
+    guard = { inFlight: false, listening: false };
+    navPushGuards.set(navigation, guard);
+  }
+  return guard;
+}
 
 /**
  * Drop-in replacement for expo-router's useRouter that automatically
@@ -29,31 +51,24 @@ export function useAppRouter() {
   // When present it reflects the focus state of the screen this hook lives in.
   const navigation = useContext(NavigationContext);
 
-  // Synchronous re-entry guard for TV: a single remote "select" on Android TV
-  // can fire onPress more than once within the same JS batch
-  // (react-native-tvos#110/#138), BEFORE react-navigation commits the pushed
-  // route — so isFocused() still reads true for the duplicate. The ref flips
-  // synchronously on the first push and resets when the screen regains focus.
-  const pushInFlightRef = useRef(false);
-
-  useEffect(() => {
-    if (!navigation) return;
-    return navigation.addListener("focus", () => {
-      pushInFlightRef.current = false;
-    });
-  }, [navigation]);
-
   const push = useCallback(
     (href: Parameters<typeof router.push>[0]) => {
       // Rapid-push guard: a push blurs the source screen synchronously in the
-      // navigation state (only the native render is slow). Any further push from
-      // this screen — duplicate or not — is dropped until focus returns, so taps
-      // fired before the pushed screen renders can't stack screens.
+      // navigation state (only the native render is slow). Also guards Android
+      // TV duplicate select presses fired in the same JS batch before blur.
       // No navigation context => nothing to guard (deep-link pushes from root).
+      let guard: NavPushGuard | undefined;
       if (navigation) {
-        if (navigation.isFocused?.() === false || pushInFlightRef.current)
-          return;
-        pushInFlightRef.current = true;
+        guard = getNavPushGuard(navigation);
+        if (navigation.isFocused?.() === false || guard.inFlight) return;
+        if (!guard.listening && typeof navigation.addListener === "function") {
+          guard.listening = true;
+          const targetGuard = guard;
+          navigation.addListener("focus", () => {
+            targetGuard.inFlight = false;
+          });
+        }
+        guard.inFlight = true;
       }
       try {
         if (typeof href === "string") {
@@ -73,7 +88,7 @@ export function useAppRouter() {
       } catch (e) {
         // A push that throws never blurs the screen, so the focus listener
         // would never reset the guard — release it here to avoid a stuck lock.
-        pushInFlightRef.current = false;
+        if (guard) guard.inFlight = false;
         throw e;
       }
     },

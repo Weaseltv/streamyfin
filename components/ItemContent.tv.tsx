@@ -45,7 +45,6 @@ import type { Track } from "@/components/video-player/controls/types";
 import { useScaledTVTypography } from "@/constants/TVTypography";
 import useRouter from "@/hooks/useAppRouter";
 import useDefaultPlaySettings from "@/hooks/useDefaultPlaySettings";
-import { useImageColorsReturn } from "@/hooks/useImageColorsReturn";
 import { usePlayMedia } from "@/hooks/usePlayMedia";
 import { useTVItemActionModal } from "@/hooks/useTVItemActionModal";
 import { useTVOptionModal } from "@/hooks/useTVOptionModal";
@@ -105,8 +104,6 @@ export const ItemContentTV: React.FC<ItemContentTVProps> = React.memo(
     const { showItemActions } = useTVItemActionModal();
     const { t } = useTranslation();
     const queryClient = useQueryClient();
-
-    const _itemColors = useImageColorsReturn({ item });
 
     // Auto-play theme music (handles fade in/out and cleanup)
     useTVThemeMusic(item?.Id);

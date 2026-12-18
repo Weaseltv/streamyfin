@@ -5,7 +5,7 @@ import type {
 
 export const LIBRARY_ALPHABET = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 export const ALPHABET_RAIL_WIDTH = 28;
-const INDEX_PAGE_SIZE = 1000;
+export const INDEX_PAGE_SIZE = 2500;
 
 export type AlphabetEntry = {
   letter: string;

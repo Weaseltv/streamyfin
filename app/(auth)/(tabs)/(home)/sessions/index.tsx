@@ -3,13 +3,13 @@ import { HardwareAccelerationType } from "@jellyfin/sdk/lib/generated-client";
 import {
   GeneralCommandType,
   PlaystateCommand,
-  SessionInfoDto,
+  type SessionInfoDto,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { getSessionApi } from "@jellyfin/sdk/lib/utils/api/session-api";
 import { FlashList } from "@shopify/flash-list";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, TouchableOpacity, View } from "react-native";
 import { Slider } from "react-native-awesome-slider";
@@ -26,9 +26,118 @@ import { useSessions, type useSessionsProps } from "@/hooks/useSessions";
 import { apiAtom } from "@/providers/JellyfinProvider";
 import { formatBitrate } from "@/utils/bitrate";
 import { formatEpisodeNumber } from "@/utils/episodes";
+import { imageWidthFor } from "@/utils/imageSizes";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
 import { useNavTimingStage } from "@/utils/navTiming";
 import { formatTimeString } from "@/utils/time";
+
+const POSTER_IMAGE_WIDTH = imageWidthFor(64);
+
+const SLIDER_THEME = {
+  maximumTrackTintColor: NeonBoard.line2,
+  minimumTrackTintColor: NeonBoard.volt,
+};
+
+const SLIDER_CONTAINER_STYLE = { borderRadius: 2 };
+const SLIDER_THUMB_STYLE = {
+  width: 14,
+  height: 14,
+  borderRadius: 7,
+  backgroundColor: NeonBoard.text,
+};
+
+const renderNullBubble = () => null;
+const renderSliderThumb = () => <View style={SLIDER_THUMB_STYLE} />;
+
+const TRANSCODING_ICON_MAP = {
+  bitrate: (
+    <Ionicons name='speedometer-outline' size={12} color={NeonBoard.mid} />
+  ),
+  codec: <Ionicons name='layers-outline' size={12} color={NeonBoard.mid} />,
+  videoRange: (
+    <Ionicons name='color-palette-outline' size={12} color={NeonBoard.mid} />
+  ),
+  resolution: <Ionicons name='film-outline' size={12} color={NeonBoard.mid} />,
+  language: (
+    <Ionicons name='language-outline' size={12} color={NeonBoard.mid} />
+  ),
+  audioChannels: (
+    <Ionicons name='mic-outline' size={12} color={NeonBoard.mid} />
+  ),
+  hwType: (
+    <Ionicons name='hardware-chip-outline' size={12} color={NeonBoard.mid} />
+  ),
+} as const;
+
+const DEFAULT_TRANSCODING_ICON = (
+  <Ionicons name='layers-outline' size={12} color={NeonBoard.mid} />
+);
+
+const LIST_CONTENT_STYLE = {
+  paddingTop: Platform.OS === "android" ? 10 : 0,
+  paddingHorizontal: Sizes.gutter,
+  paddingBottom: 150,
+};
+
+const sessionKeyExtractor = (item: SessionInfoDto) => item.Id || "";
+const renderSessionItem = ({ item }: { item: SessionInfoDto }) => (
+  <SessionCard session={item} />
+);
+
+/**
+ * True only for globally routable unicast IPs. Skips empty strings, hostnames,
+ * RFC1918 LANs, loopback, link-local, CGNAT (100.64.0.0/10), multicast, and
+ * IPv6 local/ULA/loopback ranges so private sessions never call freeipapi.com.
+ */
+function isPublicIp(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return false;
+
+  const ipv4Candidate = trimmed.startsWith("::ffff:")
+    ? trimmed.slice(7)
+    : trimmed;
+
+  const v4 = ipv4Candidate.split(".");
+  if (v4.length === 4 && v4.every((part) => /^\d{1,3}$/.test(part))) {
+    const [a, b, c, d] = v4.map(Number);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if (a === 0) return false;
+    if (a === 10) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a >= 224) return false;
+    return true;
+  }
+
+  if (!trimmed.includes(":") || !/^[0-9a-f:]+$/.test(trimmed)) return false;
+  if (trimmed === "::" || trimmed === "::1") return false;
+  const firstGroup = trimmed.split(":")[0] || "0";
+  const first = Number.parseInt(firstGroup, 16);
+  if (Number.isNaN(first)) return false;
+  if ((first & 0xfe00) === 0xfc00) return false;
+  if ((first & 0xffc0) === 0xfe80) return false;
+  if ((first & 0xff00) === 0xff00) return false;
+  return true;
+}
+
+function computeRemainingTicks(
+  duration?: number | null,
+  position?: number | null,
+): number {
+  if (
+    duration !== null &&
+    duration !== undefined &&
+    position !== null &&
+    position !== undefined
+  ) {
+    return Math.max(0, duration - position);
+  }
+  return 0;
+}
 
 export default function SessionsPage() {
   const { sessions, isLoading } = useSessions({} as useSessionsProps);
@@ -50,106 +159,200 @@ export default function SessionsPage() {
   return (
     <FlashList
       contentInsetAdjustmentBehavior='automatic'
-      contentContainerStyle={{
-        paddingTop: Platform.OS === "android" ? 10 : 0,
-        paddingHorizontal: Sizes.gutter,
-        paddingBottom: 150,
-      }}
+      contentContainerStyle={LIST_CONTENT_STYLE}
       data={sessions}
-      renderItem={({ item }) => <SessionCard session={item} />}
-      keyExtractor={(item) => item.Id || ""}
+      renderItem={renderSessionItem}
+      keyExtractor={sessionKeyExtractor}
     />
   );
 }
 
-interface SessionCardProps {
-  session: SessionInfoDto;
+interface SessionTimelineProps {
+  sessionId?: string | null;
+  runTimeTicks: number;
+  positionTicks?: number | null;
+  isPaused: boolean;
+  canSeek: boolean;
 }
 
-const SessionCard = ({ session }: SessionCardProps) => {
+/**
+ * Isolated 1-second playback clock + seek scrubber so per-second ticks never
+ * re-render `SessionCard`, `<Poster>`, or `<TranscodingView>`.
+ */
+const SessionTimeline = memo(function SessionTimeline({
+  sessionId,
+  runTimeTicks,
+  positionTicks,
+  isPaused,
+  canSeek,
+}: SessionTimelineProps) {
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
-  const [remainingTicks, setRemainingTicks] = useState<number>(0);
-
-  const tick = () => {
-    if (session.PlayState?.IsPaused) return;
-    setRemainingTicks(remainingTicks - 10000000);
-  };
-
-  const getProgressPercentage = () => {
-    if (!session.NowPlayingItem?.RunTimeTicks) {
-      return 0;
-    }
-
-    return Math.round(
-      (100 / session.NowPlayingItem?.RunTimeTicks) *
-        (session.NowPlayingItem?.RunTimeTicks - remainingTicks),
-    );
-  };
+  const [remainingTicks, setRemainingTicks] = useState<number>(() =>
+    computeRemainingTicks(runTimeTicks, positionTicks),
+  );
 
   useEffect(() => {
-    const currentTime = session.PlayState?.PositionTicks;
-    const duration = session.NowPlayingItem?.RunTimeTicks;
-    if (
-      duration !== null &&
-      duration !== undefined &&
-      currentTime !== null &&
-      currentTime !== undefined
-    ) {
-      const remainingTimeTicks = duration - currentTime;
-      setRemainingTicks(remainingTimeTicks);
-    }
-  }, [session]);
+    setRemainingTicks(computeRemainingTicks(runTimeTicks, positionTicks));
+  }, [runTimeTicks, positionTicks]);
+
+  const tick = useCallback(() => {
+    setRemainingTicks((prev) => Math.max(0, prev - 10_000_000));
+  }, []);
+
+  useInterval(tick, isPaused ? null : 1000);
 
   // Scrubber: position in ticks on a slider over the item's runtime. While the
   // user drags, the server's position updates are ignored so the thumb does
   // not jump back; releasing sends a Seek to the device.
-  const runTimeTicks = session.NowPlayingItem?.RunTimeTicks ?? 0;
-  const canSeek = runTimeTicks > 0 && session.PlayState?.CanSeek !== false;
-  const seekProgress = useSharedValue(0);
+  const initialPosition = Math.max(0, runTimeTicks - remainingTicks);
+  const seekProgress = useSharedValue(initialPosition);
   const seekMin = useSharedValue(0);
-  const seekMax = useSharedValue(1);
+  const seekMax = useSharedValue(runTimeTicks > 0 ? runTimeTicks : 1);
   const scrubbing = useRef(false);
+
   useEffect(() => {
     seekMax.value = runTimeTicks > 0 ? runTimeTicks : 1;
   }, [runTimeTicks, seekMax]);
+
   useEffect(() => {
     if (!scrubbing.current && runTimeTicks > 0) {
       seekProgress.value = Math.max(0, runTimeTicks - remainingTicks);
     }
   }, [remainingTicks, runTimeTicks, seekProgress]);
 
-  const handleSeek = async (positionTicks: number) => {
-    scrubbing.current = false;
-    if (!api || !session.Id) return;
-    const ticks = Math.round(
-      Math.min(Math.max(positionTicks, 0), runTimeTicks),
-    );
-    setRemainingTicks(runTimeTicks - ticks);
-    try {
-      await getSessionApi(api).sendPlaystateCommand({
-        sessionId: session.Id,
-        command: PlaystateCommand.Seek,
-        seekPositionTicks: ticks,
-      });
-    } catch (error) {
-      console.error("Error sending seek command:", error);
-    }
-  };
+  const handleSlidingStart = useCallback(() => {
+    scrubbing.current = true;
+  }, []);
+
+  const handleSeek = useCallback(
+    async (positionValue: number) => {
+      scrubbing.current = false;
+      if (!api || !sessionId) return;
+      const ticks = Math.round(
+        Math.min(Math.max(positionValue, 0), runTimeTicks),
+      );
+      setRemainingTicks(Math.max(0, runTimeTicks - ticks));
+      try {
+        await getSessionApi(api).sendPlaystateCommand({
+          sessionId,
+          command: PlaystateCommand.Seek,
+          seekPositionTicks: ticks,
+        });
+      } catch (error) {
+        console.error("Error sending seek command:", error);
+      }
+    },
+    [api, sessionId, runTimeTicks],
+  );
+
+  const handleSlidingComplete = useCallback(
+    (value: number) => {
+      void handleSeek(value);
+    },
+    [handleSeek],
+  );
+
+  const progressRatio =
+    runTimeTicks > 0
+      ? Math.max(0, Math.min(1, (runTimeTicks - remainingTicks) / runTimeTicks))
+      : 0;
+
+  return (
+    <>
+      <View className='flex flex-row justify-between align-bottom mb-1'>
+        <View className='-ml-0.5'>
+          {!isPaused ? (
+            <Ionicons name='play' size={14} color={NeonBoard.volt} />
+          ) : (
+            <Ionicons name='pause' size={14} color={NeonBoard.mid} />
+          )}
+        </View>
+        <Text variant='caption' muted>
+          {formatTimeString(Math.max(0, runTimeTicks - remainingTicks), "tick")}
+        </Text>
+        <Text variant='caption' muted className='text-right'>
+          {t("home.downloads.time_left", {
+            time: formatTimeString(remainingTicks, "tick"),
+          })}
+        </Text>
+      </View>
+      {canSeek ? (
+        <View style={{ height: 28, justifyContent: "center" }}>
+          <Slider
+            theme={SLIDER_THEME}
+            progress={seekProgress}
+            minimumValue={seekMin}
+            maximumValue={seekMax}
+            onSlidingStart={handleSlidingStart}
+            onSlidingComplete={handleSlidingComplete}
+            sliderHeight={4}
+            containerStyle={SLIDER_CONTAINER_STYLE}
+            renderBubble={renderNullBubble}
+            renderThumb={renderSliderThumb}
+          />
+        </View>
+      ) : (
+        <NeonProgress progress={progressRatio} color={NeonBoard.volt} />
+      )}
+    </>
+  );
+});
+
+interface SessionCardProps {
+  session: SessionInfoDto;
+}
+
+const SessionCard = memo(function SessionCard({ session }: SessionCardProps) {
+  const api = useAtomValue(apiAtom);
+  const runTimeTicks = session.NowPlayingItem?.RunTimeTicks ?? 0;
+  const canSeek = runTimeTicks > 0 && session.PlayState?.CanSeek !== false;
+  const isPaused = Boolean(session.PlayState?.IsPaused);
+
+  const posterUrl = useMemo(
+    () =>
+      getPrimaryImageUrl({
+        api,
+        item: session.NowPlayingItem,
+        width: POSTER_IMAGE_WIDTH,
+      }),
+    [api, session.NowPlayingItem],
+  );
+
+  const remoteIp = session.RemoteEndPoint;
+  const canLookupIp = isPublicIp(remoteIp);
 
   const { data: ipInfo } = useQuery<{
     cityName?: string;
     countryCode?: string;
   }>({
-    queryKey: ["ipinfo", session.RemoteEndPoint],
+    queryKey: ["ipinfo", remoteIp],
     staleTime: Number.POSITIVE_INFINITY,
-    queryFn: async () => {
-      const resp = await api!.axiosInstance.get(
-        `https://freeipapi.com/api/json/${session.RemoteEndPoint}`,
-      );
-      return resp.data;
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!remoteIp) return {};
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4_000);
+      const onAbort = () => controller.abort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        // Plain fetch: NEVER pass third-party GeoIP through api.axiosInstance
+        // (leaks Jellyfin/proxy headers and a 401 would log the user out).
+        const resp = await fetch(
+          `https://freeipapi.com/api/json/${encodeURIComponent(remoteIp)}`,
+          { signal: controller.signal },
+        );
+        if (!resp.ok) return {};
+        return (await resp.json()) as {
+          cityName?: string;
+          countryCode?: string;
+        };
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      }
     },
-    enabled: !!api,
+    enabled: canLookupIp,
   });
 
   // Handle session controls
@@ -157,73 +360,78 @@ const SessionCard = ({ session }: SessionCardProps) => {
     Record<string, boolean>
   >({});
 
-  const handleSystemCommand = async (command: GeneralCommandType) => {
-    if (!api || !session.Id) return false;
+  const handleSystemCommand = useCallback(
+    async (command: GeneralCommandType) => {
+      if (!api || !session.Id) return false;
 
-    setIsControlLoading({ ...isControlLoading, [command]: true });
+      setIsControlLoading((prev) => ({ ...prev, [command]: true }));
 
-    try {
-      getSessionApi(api).sendSystemCommand({
-        sessionId: session.Id,
-        command,
-      });
-      return true;
-    } catch (error) {
-      console.error(`Error sending ${command} command:`, error);
-      return false;
-    } finally {
-      setIsControlLoading({ ...isControlLoading, [command]: false });
-    }
-  };
+      try {
+        await getSessionApi(api).sendSystemCommand({
+          sessionId: session.Id,
+          command,
+        });
+        return true;
+      } catch (error) {
+        console.error(`Error sending ${command} command:`, error);
+        return false;
+      } finally {
+        setIsControlLoading((prev) => ({ ...prev, [command]: false }));
+      }
+    },
+    [api, session.Id],
+  );
 
-  const handlePlaystateCommand = async (command: PlaystateCommand) => {
-    if (!api || !session.Id) return false;
+  const handlePlaystateCommand = useCallback(
+    async (command: PlaystateCommand) => {
+      if (!api || !session.Id) return false;
 
-    setIsControlLoading({ ...isControlLoading, [command]: true });
+      setIsControlLoading((prev) => ({ ...prev, [command]: true }));
 
-    try {
-      getSessionApi(api).sendPlaystateCommand({
-        sessionId: session.Id,
-        command,
-      });
+      try {
+        await getSessionApi(api).sendPlaystateCommand({
+          sessionId: session.Id,
+          command,
+        });
+        return true;
+      } catch (error) {
+        console.error(`Error sending playstate ${command} command:`, error);
+        return false;
+      } finally {
+        setIsControlLoading((prev) => ({ ...prev, [command]: false }));
+      }
+    },
+    [api, session.Id],
+  );
 
-      return true;
-    } catch (error) {
-      console.error(`Error sending playstate ${command} command:`, error);
-      return false;
-    } finally {
-      setIsControlLoading({ ...isControlLoading, [command]: false });
-    }
-  };
-
-  const handlePlayPause = async () => {
-    console.log("handlePlayPause");
-    await handlePlaystateCommand(PlaystateCommand.PlayPause);
-  };
-
-  const handleStop = async () => {
-    await handlePlaystateCommand(PlaystateCommand.Stop);
-  };
-
-  const handlePrevious = async () => {
-    await handlePlaystateCommand(PlaystateCommand.PreviousTrack);
-  };
-
-  const handleNext = async () => {
-    await handlePlaystateCommand(PlaystateCommand.NextTrack);
-  };
-
-  const handleToggleMute = async () => {
-    await handleSystemCommand(GeneralCommandType.ToggleMute);
-  };
-  const handleVolumeUp = async () => {
-    await handleSystemCommand(GeneralCommandType.VolumeUp);
-  };
-  const handleVolumeDown = async () => {
-    await handleSystemCommand(GeneralCommandType.VolumeDown);
-  };
-
-  useInterval(tick, 1000);
+  const handlePlayPause = useCallback(
+    () => handlePlaystateCommand(PlaystateCommand.PlayPause),
+    [handlePlaystateCommand],
+  );
+  const handleStop = useCallback(
+    () => handlePlaystateCommand(PlaystateCommand.Stop),
+    [handlePlaystateCommand],
+  );
+  const handlePrevious = useCallback(
+    () => handlePlaystateCommand(PlaystateCommand.PreviousTrack),
+    [handlePlaystateCommand],
+  );
+  const handleNext = useCallback(
+    () => handlePlaystateCommand(PlaystateCommand.NextTrack),
+    [handlePlaystateCommand],
+  );
+  const handleToggleMute = useCallback(
+    () => handleSystemCommand(GeneralCommandType.ToggleMute),
+    [handleSystemCommand],
+  );
+  const handleVolumeUp = useCallback(
+    () => handleSystemCommand(GeneralCommandType.VolumeUp),
+    [handleSystemCommand],
+  );
+  const handleVolumeDown = useCallback(
+    () => handleSystemCommand(GeneralCommandType.VolumeDown),
+    [handleSystemCommand],
+  );
 
   return (
     <View
@@ -232,10 +440,7 @@ const SessionCard = ({ session }: SessionCardProps) => {
     >
       <View className='flex flex-row py-3'>
         <View className='w-20 pr-4'>
-          <Poster
-            id={session.NowPlayingItem?.Id}
-            url={getPrimaryImageUrl({ api, item: session.NowPlayingItem })}
-          />
+          <Poster id={session.NowPlayingItem?.Id} url={posterUrl} />
         </View>
         <View className='w-full flex-1'>
           <View className='flex flex-row justify-between'>
@@ -273,61 +478,13 @@ const SessionCard = ({ session }: SessionCardProps) => {
           </View>
           <View className='flex-1' />
           <View className='flex flex-col align-bottom'>
-            <View className='flex flex-row justify-between align-bottom mb-1'>
-              <View className='-ml-0.5'>
-                {!session.PlayState?.IsPaused ? (
-                  <Ionicons name='play' size={14} color={NeonBoard.volt} />
-                ) : (
-                  <Ionicons name='pause' size={14} color={NeonBoard.mid} />
-                )}
-              </View>
-              <Text variant='caption' muted>
-                {formatTimeString(
-                  Math.max(0, runTimeTicks - remainingTicks),
-                  "tick",
-                )}
-              </Text>
-              <Text variant='caption' muted className='text-right'>
-                {t("home.downloads.time_left", {
-                  time: formatTimeString(remainingTicks, "tick"),
-                })}
-              </Text>
-            </View>
-            {canSeek ? (
-              <View style={{ height: 28, justifyContent: "center" }}>
-                <Slider
-                  theme={{
-                    maximumTrackTintColor: NeonBoard.line2,
-                    minimumTrackTintColor: NeonBoard.volt,
-                  }}
-                  progress={seekProgress}
-                  minimumValue={seekMin}
-                  maximumValue={seekMax}
-                  onSlidingStart={() => {
-                    scrubbing.current = true;
-                  }}
-                  onSlidingComplete={(value) => void handleSeek(value)}
-                  sliderHeight={4}
-                  containerStyle={{ borderRadius: 2 }}
-                  renderBubble={() => null}
-                  renderThumb={() => (
-                    <View
-                      style={{
-                        width: 14,
-                        height: 14,
-                        borderRadius: 7,
-                        backgroundColor: NeonBoard.text,
-                      }}
-                    />
-                  )}
-                />
-              </View>
-            ) : (
-              <NeonProgress
-                progress={getProgressPercentage() / 100}
-                color={NeonBoard.volt}
-              />
-            )}
+            <SessionTimeline
+              sessionId={session.Id}
+              runTimeTicks={runTimeTicks}
+              positionTicks={session.PlayState?.PositionTicks}
+              isPaused={isPaused}
+              canSeek={canSeek}
+            />
 
             {/* Session controls */}
             <View className='flex flex-row mt-2 space-x-4 justify-center'>
@@ -356,7 +513,7 @@ const SessionCard = ({ session }: SessionCardProps) => {
                     : 1,
                 }}
               >
-                {session.PlayState?.IsPaused ? (
+                {isPaused ? (
                   <Ionicons name='play' size={24} color={NeonBoard.text} />
                 ) : (
                   <Ionicons name='pause' size={24} color={NeonBoard.text} />
@@ -437,66 +594,43 @@ const SessionCard = ({ session }: SessionCardProps) => {
       <TranscodingView session={session} />
     </View>
   );
-};
+});
 
 interface TranscodingBadgesProps {
   properties: StreamProps;
 }
 
-const TranscodingBadges = ({ properties }: TranscodingBadgesProps) => {
-  const iconMap = {
-    bitrate: (
-      <Ionicons name='speedometer-outline' size={12} color={NeonBoard.mid} />
-    ),
-    codec: <Ionicons name='layers-outline' size={12} color={NeonBoard.mid} />,
-    videoRange: (
-      <Ionicons name='color-palette-outline' size={12} color={NeonBoard.mid} />
-    ),
-    resolution: (
-      <Ionicons name='film-outline' size={12} color={NeonBoard.mid} />
-    ),
-    language: (
-      <Ionicons name='language-outline' size={12} color={NeonBoard.mid} />
-    ),
-    audioChannels: (
-      <Ionicons name='mic-outline' size={12} color={NeonBoard.mid} />
-    ),
-    hwType: (
-      <Ionicons name='hardware-chip-outline' size={12} color={NeonBoard.mid} />
-    ),
-  } as const;
+const formatTranscodingVal = (key: string, val: any) => {
+  switch (key) {
+    case "bitrate":
+      return formatBitrate(val);
+    case "hwType":
+      return val === HardwareAccelerationType.None ? "sw" : "hw";
+    default:
+      return val;
+  }
+};
 
-  const icon = (val: string) => {
-    return (
-      iconMap[val as keyof typeof iconMap] ?? (
-        <Ionicons name='layers-outline' size={12} color={NeonBoard.mid} />
-      )
-    );
-  };
+const BADGE_STYLE = { marginRight: 4, marginBottom: 4 };
 
-  const formatVal = (key: string, val: any) => {
-    switch (key) {
-      case "bitrate":
-        return formatBitrate(val);
-      case "hwType":
-        return val === HardwareAccelerationType.None ? "sw" : "hw";
-      default:
-        return val;
-    }
-  };
-
+const TranscodingBadges = memo(function TranscodingBadges({
+  properties,
+}: TranscodingBadgesProps) {
   return Object.entries(properties)
     .filter(([_, value]) => value !== undefined && value !== null)
     .map(([key]) => (
       <Badge
         key={key}
         variant='outline'
-        style={{ marginRight: 4, marginBottom: 4 }}
-        text={formatVal(key, properties[key as keyof StreamProps])}
-        iconLeft={icon(key)}
+        style={BADGE_STYLE}
+        text={formatTranscodingVal(key, properties[key as keyof StreamProps])}
+        iconLeft={
+          TRANSCODING_ICON_MAP[key as keyof typeof TRANSCODING_ICON_MAP] ??
+          DEFAULT_TRANSCODING_ICON
+        }
       />
     ));
-};
+});
 
 interface StreamProps {
   hwType?: HardwareAccelerationType | null | undefined;
@@ -517,12 +651,12 @@ interface TranscodingStreamViewProps {
   transcodeProperties?: StreamProps;
 }
 
-const TranscodingStreamView = ({
+const TranscodingStreamView = memo(function TranscodingStreamView({
   title,
   isTranscoding,
   properties,
   transcodeProperties,
-}: TranscodingStreamViewProps) => {
+}: TranscodingStreamViewProps) {
   return (
     <View className='flex flex-col pt-2 first:pt-0'>
       <View className='flex flex-row'>
@@ -554,39 +688,43 @@ const TranscodingStreamView = ({
       ) : null}
     </View>
   );
-};
+});
 
-const TranscodingView = ({ session }: SessionCardProps) => {
+const TranscodingView = memo(function TranscodingView({
+  session,
+}: SessionCardProps) {
   const { t } = useTranslation();
   const videoStream = useMemo(() => {
-    return session.NowPlayingItem?.MediaStreams?.filter(
+    return session.NowPlayingItem?.MediaStreams?.find(
       (s) => s.Type === "Video",
-    )[0];
-  }, [session]);
+    );
+  }, [session.NowPlayingItem?.MediaStreams]);
 
   const audioStream = useMemo(() => {
     const index = session.PlayState?.AudioStreamIndex;
     return index !== null && index !== undefined
       ? session.NowPlayingItem?.MediaStreams?.[index]
       : undefined;
-  }, [session.PlayState?.AudioStreamIndex]);
+  }, [
+    session.PlayState?.AudioStreamIndex,
+    session.NowPlayingItem?.MediaStreams,
+  ]);
 
   const subtitleStream = useMemo(() => {
     const index = session.PlayState?.SubtitleStreamIndex;
     return index !== null && index !== undefined
       ? session.NowPlayingItem?.MediaStreams?.[index]
       : undefined;
-  }, [session.PlayState?.SubtitleStreamIndex]);
+  }, [
+    session.PlayState?.SubtitleStreamIndex,
+    session.NowPlayingItem?.MediaStreams,
+  ]);
 
-  const isTranscoding = useMemo(() => {
-    return (
-      session.PlayState?.PlayMethod === "Transcode" && session.TranscodingInfo
-    );
-  }, [session.PlayState?.PlayMethod, session.TranscodingInfo]);
+  const isTranscoding = Boolean(
+    session.PlayState?.PlayMethod === "Transcode" && session.TranscodingInfo,
+  );
 
-  const videoStreamTitle = () => {
-    return videoStream?.DisplayTitle?.split(" ")[0];
-  };
+  const videoStreamTitle = videoStream?.DisplayTitle?.split(" ")[0];
 
   return (
     <View
@@ -596,7 +734,7 @@ const TranscodingView = ({ session }: SessionCardProps) => {
       <TranscodingStreamView
         title={t("common.video")}
         properties={{
-          resolution: videoStreamTitle(),
+          resolution: videoStreamTitle,
           bitrate: videoStream?.BitRate,
           codec: videoStream?.Codec,
         }}
@@ -640,4 +778,4 @@ const TranscodingView = ({ session }: SessionCardProps) => {
       )}
     </View>
   );
-};
+});

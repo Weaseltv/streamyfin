@@ -1,5 +1,36 @@
 import { describe, expect, test } from "bun:test";
-import { uniqueRowIds } from "./libraryRecommended";
+import type { Api } from "@jellyfin/sdk";
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import {
+  loadJustAdded,
+  loadJustReleased,
+  loadSuggestions,
+  maxPremiereDateForHour,
+  uniqueRowIds,
+} from "./libraryRecommended";
+
+function mockApi(
+  handler: (
+    url: string,
+    params: URLSearchParams,
+  ) => Promise<BaseItemDto[]> | BaseItemDto[],
+): Api {
+  return {
+    basePath: "https://media.example.test",
+    configuration: {
+      basePath: "https://media.example.test",
+      isJsonMime: () => true,
+    },
+    axiosInstance: {
+      defaults: { baseURL: "" },
+      request: async (config: { url?: string }) => {
+        const parsed = new URL(config.url ?? "", "https://media.example.test");
+        const items = await handler(parsed.pathname, parsed.searchParams);
+        return { data: { Items: items } };
+      },
+    },
+  } as unknown as Api;
+}
 
 describe("uniqueRowIds", () => {
   test("rows keep their own name and order when no two share one", () => {
@@ -14,5 +45,92 @@ describe("uniqueRowIds", () => {
   test("never hands out the same identity twice", () => {
     const ids = uniqueRowIds(["a", "a", "a#1", "a", "a#1"]);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("maxPremiereDateForHour", () => {
+  test("rounds up to the end of the current hour for cache stability", () => {
+    const early = maxPremiereDateForHour(new Date("2026-12-18T14:01:05.123Z"));
+    const late = maxPremiereDateForHour(new Date("2026-12-18T14:58:42.890Z"));
+    expect(early).toBe("2026-12-18T14:59:59.999Z");
+    expect(late).toBe(early);
+  });
+});
+
+describe("libraryRecommended loaders", () => {
+  test("loadJustReleased and loadJustAdded bound image types and round maxPremiereDate", async () => {
+    const seen: URLSearchParams[] = [];
+    const api = mockApi((_url, params) => {
+      seen.push(params);
+      return [{ Id: "m1" }];
+    });
+
+    await loadJustReleased(api, "u1", { id: "movies", movies: true });
+    await loadJustAdded(api, "u1", { id: "movies", movies: true });
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0].getAll("enableImageTypes")).toEqual(["Primary", "Backdrop"]);
+    expect(seen[0].get("imageTypeLimit")).toBe("1");
+    expect(seen[0].get("maxPremiereDate")).toMatch(/:59:59\.999Z$/);
+    expect(seen[1].getAll("enableImageTypes")).toEqual(["Primary", "Backdrop"]);
+    expect(seen[1].get("imageTypeLimit")).toBe("1");
+  });
+
+  test("loadSuggestions launches newest and random in parallel with watched and strips seed images/userData", async () => {
+    const calls: URLSearchParams[] = [];
+    let releaseWatched!: () => void;
+    const watchedGate = new Promise<void>((resolve) => {
+      releaseWatched = resolve;
+    });
+
+    const api = mockApi(async (_url, params) => {
+      calls.push(params);
+      if (params.get("filters") === "IsPlayed") {
+        // Before watched resolves, newest and random must ALREADY have started.
+        await watchedGate;
+        return [{ Id: "ep1", SeriesId: "s1" }];
+      }
+      if (params.get("ids")) {
+        return [{ Id: "s1", Genres: ["Sci-Fi"] }];
+      }
+      if (params.get("genres")) {
+        return [{ Id: "s1" }, { Id: "g1" }];
+      }
+      if (params.get("sortBy") === "DateCreated") {
+        return [{ Id: "n1" }];
+      }
+      return [{ Id: "r1" }, { Id: "n1" }];
+    });
+
+    const promise = loadSuggestions(api, "u1", { id: "tv", movies: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toHaveLength(3);
+    expect(calls.some((p) => p.get("sortBy") === "DateCreated")).toBe(true);
+    expect(
+      calls.some((p) => p.get("sortBy") === "Random" && !p.get("genres")),
+    ).toBe(true);
+    expect(calls.some((p) => p.get("filters") === "IsPlayed")).toBe(true);
+
+    releaseWatched();
+    const result = await promise;
+
+    const watchedCall = calls.find((p) => p.get("filters") === "IsPlayed")!;
+    expect(watchedCall.get("enableImages")).toBe("false");
+    expect(watchedCall.get("enableUserData")).toBe("false");
+    expect(watchedCall.get("limit")).toBe("25");
+
+    const seedCall = calls.find((p) => p.get("ids") === "s1")!;
+    expect(seedCall.get("enableImages")).toBe("false");
+    expect(seedCall.get("enableUserData")).toBe("false");
+
+    const unwatchedCalls = calls.filter((p) => p.get("isPlayed") === "false");
+    expect(unwatchedCalls).toHaveLength(3);
+    for (const c of unwatchedCalls) {
+      expect(c.getAll("enableImageTypes")).toEqual(["Primary", "Backdrop"]);
+      expect(c.get("imageTypeLimit")).toBe("1");
+    }
+
+    // Seed s1 excluded, duplicate n1 deduplicated
+    expect(result.map((item) => item.Id).sort()).toEqual(["g1", "n1", "r1"]);
   });
 });

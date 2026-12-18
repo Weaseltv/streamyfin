@@ -1,7 +1,8 @@
 import { Feather } from "@expo/vector-icons";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
-import { useAtomValue } from "jotai";
-import type { ReactNode } from "react";
+import { useAtomValue, useStore } from "jotai";
+import { memo, type ReactNode, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
@@ -12,7 +13,9 @@ import { NeonBoard } from "@/constants/Colors";
 import { glowOverline, Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
 import { useHaptic } from "@/hooks/useHaptic";
+import { sessionsQueryOptions } from "@/hooks/useSessions";
 import {
+  apiAtom,
   getServerUrlFromStorage,
   useJellyfin,
   userAtom,
@@ -47,68 +50,75 @@ interface Props {
 }
 
 /** The mascot beside the text wordmark: `WEASEL` in `text`, `PLEX` in volt. */
-export const BrandLockup: React.FC<{ size?: number; dim?: boolean }> = ({
-  size = 36,
-  dim,
-}) => {
-  const christmas = useChristmas();
-  return (
-    <View
-      className='flex flex-row items-center'
-      style={{ gap: 8, opacity: dim ? 0.4 : 1 }}
-    >
-      <Image
-        source={
-          christmas
-            ? require("@/assets/images/weaselplex-christmas-ios-1024.png")
-            : require("@/assets/images/weaselplex-mascot-white.png")
-        }
-        style={{
-          width: size,
-          height: size,
-          borderRadius: christmas ? size * 0.22 : 0,
-        }}
-        contentFit='contain'
-      />
-      <Text
-        variant='section'
-        allowFontScaling={false}
-        // Audiowide is wide: at this size the wordmark and three header icons
-        // fit a 360-wide phone.
-        style={{
-          fontSize: size * 0.4,
-          lineHeight: size * 0.5,
-          letterSpacing: 0.5,
-        }}
+export const BrandLockup: React.FC<{ size?: number; dim?: boolean }> = memo(
+  function BrandLockup({ size = 36, dim }) {
+    const christmas = useChristmas();
+    return (
+      <View
+        className='flex flex-row items-center'
+        style={{ gap: 8, opacity: dim ? 0.4 : 1 }}
       >
-        WEASEL
+        <Image
+          source={
+            christmas
+              ? require("@/assets/images/weaselplex-christmas-header-128.png")
+              : require("@/assets/images/weaselplex-mascot-white.png")
+          }
+          style={{
+            width: size,
+            height: size,
+            borderRadius: christmas ? size * 0.22 : 0,
+          }}
+          contentFit='contain'
+        />
         <Text
           variant='section'
           allowFontScaling={false}
-          accent={NeonBoard.volt}
+          // Audiowide is wide: at this size the wordmark and three header icons
+          // fit a 360-wide phone.
           style={{
             fontSize: size * 0.4,
             lineHeight: size * 0.5,
             letterSpacing: 0.5,
           }}
         >
-          PLEX
+          WEASEL
+          <Text
+            variant='section'
+            allowFontScaling={false}
+            accent={NeonBoard.volt}
+            style={{
+              fontSize: size * 0.4,
+              lineHeight: size * 0.5,
+              letterSpacing: 0.5,
+            }}
+          >
+            PLEX
+          </Text>
         </Text>
-      </Text>
-    </View>
-  );
-};
+      </View>
+    );
+  },
+);
 
 /** A 44 square icon button with a white glyph, for the brand row. */
 export const HeaderIconButton: React.FC<{
   name: HeaderIconName;
   onPress: () => void;
+  onPressIn?: () => void;
   tintColor?: string;
   accessibilityLabel?: string;
-}> = ({ name, onPress, tintColor = NeonBoard.text, accessibilityLabel }) => {
+}> = ({
+  name,
+  onPress,
+  onPressIn,
+  tintColor = NeonBoard.text,
+  accessibilityLabel,
+}) => {
   const haptic = useHaptic("light");
   return (
     <Pressable
+      onPressIn={onPressIn}
       onPress={() => {
         haptic();
         onPress();
@@ -139,10 +149,22 @@ export const HeaderIconButton: React.FC<{
  */
 const SessionsHeaderButton: React.FC = () => {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const store = useStore();
+
+  const handlePressIn = useCallback(() => {
+    if (!onlineManager.isOnline()) return;
+    const api = store.get(apiAtom);
+    const user = store.get(userAtom);
+    if (!api || !user?.Id) return;
+    void queryClient.prefetchQuery(sessionsQueryOptions(api, user));
+  }, [queryClient, store]);
+
   return (
     <HeaderIconButton
       name='sessions'
       accessibilityLabel='Sessions'
+      onPressIn={handlePressIn}
       onPress={() => {
         markNavStart("sessions", "page");
         router.push("/(auth)/(tabs)/(home)/sessions");
@@ -231,7 +253,10 @@ export const NeonHeader: React.FC<Props> = ({
             <Pressable
               accessibilityRole='button'
               accessibilityLabel={t("profiles.whos_watching")}
-              onPress={openProfileChooser}
+              onPress={() => {
+                markNavStart("profile-chooser", "chooser");
+                openProfileChooser();
+              }}
               style={{
                 width: Sizes.iconButton,
                 height: Sizes.iconButton,

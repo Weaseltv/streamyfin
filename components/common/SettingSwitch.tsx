@@ -49,13 +49,18 @@ export const SettingSwitch: React.FC<SwitchProps> = ({
   const onFilledRow = useRowFilled();
   const inSettingsPage = useInSettingsPage();
   const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
+  const didMount = useRef(false);
 
   useEffect(() => {
+    if (!didMount.current) {
+      didMount.current = true;
+      return;
+    }
     Animated.timing(anim, {
       toValue: value ? 1 : 0,
       duration: 120,
       easing: Easing.out(Easing.quad),
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
   }, [value, anim]);
 

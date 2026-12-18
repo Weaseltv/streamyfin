@@ -10,11 +10,11 @@ import {
   getUserApi,
 } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery } from "@tanstack/react-query";
-import { useAtomValue } from "jotai";
+import { useAtomValue, useStore } from "jotai";
 import { useCallback, useEffect, useRef } from "react";
 import { Platform } from "react-native";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
-import { apiAtom } from "@/providers/JellyfinProvider";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { type Settings, useSettings } from "@/utils/atoms/settings";
 import {
   ORIGINAL_LANGUAGE,
@@ -24,6 +24,7 @@ import {
   buildUserConfigurationPayload,
   subtitleModeFromProfile,
 } from "@/utils/jellyfin/userConfiguration";
+import { phoneSignal } from "@/utils/query/phoneSignal";
 
 /**
  * The settings that are not really Streamyfin's own: they mirror fields of the
@@ -79,26 +80,38 @@ export interface MediaPreferences {
 export function useMediaPreferences(): MediaPreferences {
   const { settings, updateSettings, pluginSettings } = useSettings();
   const api = useAtomValue(apiAtom);
+  const store = useStore();
   const queryClient = useNetworkAwareQueryClient();
 
-  const { data: user } = useQuery({
+  const { data: user } = useQuery<UserDto | undefined>({
     queryKey: ["authUser"],
-    queryFn: async () => {
-      if (!api) return;
-      const res = await getUserApi(api).getCurrentUser();
+    queryFn: async (context) => {
+      if (!api) return undefined;
+      const res = await getUserApi(api).getCurrentUser({
+        signal: phoneSignal(context, Platform.isTV),
+      });
       return res.data;
     },
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      const current = store.get(userAtom);
+      return current?.Configuration ? current : undefined;
+    },
     enabled: !!api,
-    staleTime: 0,
+    staleTime: 60 * 1000,
   });
 
   // Kept aligned with the other consumers of this key (useJellyfinServerId,
   // the Streamystats components): same shape, same nullable contract.
   const { data: serverInfo, isSuccess: isServerInfoAvailable } = useQuery({
     queryKey: ["jellyfin", "serverInfo"],
-    queryFn: async (): Promise<PublicSystemInfo | null> => {
+    queryFn: async (context): Promise<PublicSystemInfo | null> => {
       if (!api) return null;
-      return (await getSystemApi(api).getPublicSystemInfo()).data;
+      return (
+        await getSystemApi(api).getPublicSystemInfo({
+          signal: phoneSignal(context, Platform.isTV),
+        })
+      ).data;
     },
     enabled: !!api,
     staleTime: 43200000, // 12 hours
@@ -109,9 +122,11 @@ export function useMediaPreferences(): MediaPreferences {
   const { data: cultures = EMPTY_CULTURES, isSuccess: areCulturesAvailable } =
     useQuery({
       queryKey: ["cultures"],
-      queryFn: async () => {
+      queryFn: async (context) => {
         if (!api) return EMPTY_CULTURES;
-        const res = await getLocalizationApi(api).getCultures();
+        const res = await getLocalizationApi(api).getCultures({
+          signal: phoneSignal(context, Platform.isTV),
+        });
         return res.data;
       },
       enabled: !!api,
@@ -134,7 +149,9 @@ export function useMediaPreferences(): MediaPreferences {
    * comes back on its own. Folding each write into the baseline keeps a burst of
    * edits additive.
    */
-  const serverConfigRef = useRef<UserConfiguration | undefined>(undefined);
+  const serverConfigRef = useRef<UserConfiguration | undefined>(
+    user?.Configuration ?? undefined,
+  );
   useEffect(() => {
     if (user?.Configuration) serverConfigRef.current = user.Configuration;
   }, [user]);

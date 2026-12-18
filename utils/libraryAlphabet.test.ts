@@ -56,9 +56,7 @@ describe("library alphabet", () => {
       },
       controller.signal as unknown as AbortSignal,
     );
-    expect(requests).toEqual([
-      0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000,
-    ]);
+    expect(requests).toEqual([0, 2500, 5000, 7500]);
     expect(index.totalCount).toBe(8324);
     expect(index.entries).toHaveLength(27);
     expect(index.entries.find((entry) => entry.letter === "Z")).toEqual({

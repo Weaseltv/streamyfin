@@ -1,11 +1,6 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
 import { Badge } from "@/components/Badge";
 import { TouchableJellyseerrRouter } from "@/components/common/JellyseerrItemRouter";
 import { NeonProgress } from "@/components/common/NeonProgress";
@@ -18,7 +13,13 @@ import JellyseerrStatusIcon, {
 import { TitleBadge } from "@/components/jellyseerr/TitleProgress";
 import { NeonBoard } from "@/constants/Colors";
 import { rgba, Sizes } from "@/constants/neon";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import {
+  getJellyseerrMediaType,
+  getJellyseerrTitle,
+  getJellyseerrYear,
+  SEERR_IMAGE_SIZES,
+  useJellyseerrImageProxy,
+} from "@/hooks/useJellyseerr";
 import { useTitleStatus } from "@/hooks/useTitleProgress";
 import { useJellyseerrCanRequest } from "@/utils/_jellyseerr/useJellyseerrCanRequest";
 import {
@@ -28,7 +29,7 @@ import {
 import type MediaRequest from "@/utils/jellyseerr/server/entity/MediaRequest";
 import type { DownloadingItem } from "@/utils/jellyseerr/server/lib/downloadtracker";
 import type { MovieDetails } from "@/utils/jellyseerr/server/models/Movie";
-import { PersonCreditCast } from "@/utils/jellyseerr/server/models/Person";
+import type { PersonCreditCast } from "@/utils/jellyseerr/server/models/Person";
 import type {
   MovieResult,
   TvResult,
@@ -44,48 +45,51 @@ interface Props {
   mediaRequest?: MediaRequest;
 }
 
+const IMAGE_STYLE = { width: "100%", height: "100%" } as const;
+
 /**
  * A Seerr result card: the 96×140 poster (or 150×84 backdrop) in a 1pt
  * `line` frame, the status badge top-left (`Request` in volt when the item
  * can be requested, the type badge when it carries no status), the request
  * progress as a 3pt bar, then the title and "Movie · 2024" meta.
  */
-const JellyseerrPoster: React.FC<Props> = ({
+const JellyseerrPoster: React.FC<Props> = memo(function JellyseerrPoster({
   item,
   progress: titleProgress,
   horizontal,
   showDownloadInfo,
   mediaRequest,
-}) => {
-  const { jellyseerrApi, getTitle, getYear, getMediaType } = useJellyseerr();
-  const imageOpacity = useSharedValue(0);
+}) {
+  const imageProxy = useJellyseerrImageProxy();
   const { t } = useTranslation();
 
-  const imageAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: imageOpacity.value,
-  }));
-
-  const handleImageLoad = () => {
-    imageOpacity.value = withTiming(1, { duration: 300 });
-  };
+  const posterSrc = useMemo(
+    () =>
+      imageProxy?.(
+        item?.posterPath,
+        SEERR_IMAGE_SIZES.poster.filter,
+        SEERR_IMAGE_SIZES.poster.width,
+      ),
+    [item?.posterPath, imageProxy],
+  );
 
   const backdropSrc = useMemo(
     () =>
-      jellyseerrApi?.imageProxy(
-        item?.backdropPath,
-        "w1920_and_h800_multi_faces",
-      ),
-    [item, jellyseerrApi],
+      horizontal
+        ? imageProxy?.(
+            item?.backdropPath,
+            SEERR_IMAGE_SIZES.still.filter,
+            SEERR_IMAGE_SIZES.still.width,
+          )
+        : undefined,
+    [horizontal, item?.backdropPath, imageProxy],
   );
 
-  const posterSrc = useMemo(
-    () => jellyseerrApi?.imageProxy(item?.posterPath, "w300_and_h450_face"),
-    [item, jellyseerrApi],
-  );
+  const imageUri = horizontal ? backdropSrc : posterSrc;
 
-  const title = useMemo(() => getTitle(item), [item]);
-  const releaseYear = useMemo(() => getYear(item), [item]);
-  const mediaType = useMemo(() => getMediaType(item), [item]);
+  const title = useMemo(() => getJellyseerrTitle(item), [item]);
+  const releaseYear = useMemo(() => getJellyseerrYear(item), [item]);
+  const mediaType = useMemo(() => getJellyseerrMediaType(item), [item]);
 
   const box = horizontal ? Sizes.thumbSmall : Sizes.posterSmall;
 
@@ -170,17 +174,15 @@ const JellyseerrPoster: React.FC<Props> = ({
           overflow: "hidden",
         }}
       >
-        <Animated.View style={[imageAnimatedStyle, { flex: 1 }]}>
-          <Image
-            key={item?.id}
-            id={item?.id.toString()}
-            source={{ uri: horizontal ? backdropSrc : posterSrc }}
-            cachePolicy={"memory-disk"}
-            contentFit='cover'
-            style={{ width: "100%", height: "100%" }}
-            onLoad={handleImageLoad}
-          />
-        </Animated.View>
+        <Image
+          id={item?.id?.toString()}
+          recyclingKey={imageUri}
+          transition={0}
+          source={imageUri ? { uri: imageUri } : undefined}
+          cachePolicy={"memory-disk"}
+          contentFit='cover'
+          style={IMAGE_STYLE}
+        />
         {mediaRequest && showDownloadInfo && !status && !available && (
           <View
             pointerEvents='none'
@@ -249,6 +251,6 @@ const JellyseerrPoster: React.FC<Props> = ({
       </View>
     </TouchableJellyseerrRouter>
   );
-};
+});
 
 export default JellyseerrPoster;

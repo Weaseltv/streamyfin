@@ -1,9 +1,11 @@
 import { t } from "i18next";
+import { useAtomValue } from "jotai";
+import { memo } from "react";
 import { View, type ViewProps } from "react-native";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { NeonBoard } from "@/constants/Colors";
-import { useDownload } from "@/providers/DownloadProvider";
-import { JobStatus } from "@/providers/Downloads/types";
+import { processesAtom } from "@/providers/DownloadProvider";
+import type { JobStatus } from "@/providers/Downloads/types";
 import { DownloadCard } from "./DownloadCard";
 
 interface ActiveDownloadsProps extends ViewProps {}
@@ -12,8 +14,10 @@ interface ActiveDownloadsProps extends ViewProps {}
  * The "Active download" and "Queue" sections at the top of Downloads. Each
  * renders only when it has rows; with nothing in flight this is empty.
  */
-export default function ActiveDownloads({ ...props }: ActiveDownloadsProps) {
-  const { processes } = useDownload();
+const ActiveDownloads = memo(function ActiveDownloads({
+  ...props
+}: ActiveDownloadsProps) {
+  const processes = useAtomValue(processesAtom);
 
   // Filter out any invalid processes before rendering
   const validProcesses = processes?.filter((p) => p?.item?.Id) || [];
@@ -58,4 +62,6 @@ export default function ActiveDownloads({ ...props }: ActiveDownloadsProps) {
       )}
     </View>
   );
-}
+});
+
+export default ActiveDownloads;

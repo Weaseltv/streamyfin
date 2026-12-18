@@ -1,5 +1,10 @@
 import { FlashList, type FlashListProps } from "@shopify/flash-list";
-import React, { useImperativeHandle, useRef } from "react";
+import React, {
+  useCallback,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+} from "react";
 import { View, type ViewStyle } from "react-native";
 import { NeonBoard } from "@/constants/Colors";
 import { Text } from "./Text";
@@ -20,6 +25,9 @@ interface HorizontalScrollProps<T>
   extraData?: any;
   noItemsText?: string;
 }
+
+const ITEM_WRAPPER_STYLE = { marginRight: 10 } as const;
+const DEFAULT_CONTENT_CONTAINER_STYLE = { paddingHorizontal: 16 } as const;
 
 export const HorizontalScroll = <T,>(
   props: HorizontalScrollProps<T> & {
@@ -42,19 +50,50 @@ export const HorizontalScroll = <T,>(
 
   const flashListRef = useRef<React.ComponentRef<typeof FlashList<T>>>(null);
 
-  useImperativeHandle(ref!, () => ({
-    scrollToIndex: (index: number, viewOffset: number) => {
-      flashListRef.current?.scrollToIndex({
-        index,
-        animated: true,
-        viewPosition: 0,
-        viewOffset,
-      });
-    },
-  }));
+  useImperativeHandle(
+    ref!,
+    () => ({
+      scrollToIndex: (index: number, viewOffset: number) => {
+        flashListRef.current?.scrollToIndex({
+          index,
+          animated: true,
+          viewPosition: 0,
+          viewOffset,
+        });
+      },
+    }),
+    [],
+  );
 
-  const renderFlashListItem = ({ item, index }: { item: T; index: number }) => (
-    <View style={{ marginRight: 10 }}>{renderItem(item, index)}</View>
+  const renderFlashListItem = useCallback(
+    ({ item, index }: { item: T; index: number }) => (
+      <View style={ITEM_WRAPPER_STYLE}>{renderItem(item, index)}</View>
+    ),
+    [renderItem],
+  );
+
+  const mergedContentContainerStyle = useMemo(
+    () =>
+      contentContainerStyle
+        ? { ...DEFAULT_CONTENT_CONTAINER_STYLE, ...contentContainerStyle }
+        : DEFAULT_CONTENT_CONTAINER_STYLE,
+    [contentContainerStyle],
+  );
+
+  const containerBoxStyle = useMemo(
+    () => (containerStyle ? [{ height }, containerStyle] : { height }),
+    [height, containerStyle],
+  );
+
+  const emptyComponent = useMemo(
+    () => (
+      <View className='flex-1 justify-center items-center'>
+        <Text variant='meta' muted className='text-center'>
+          {noItemsText || "No data available"}
+        </Text>
+      </View>
+    ),
+    [noItemsText],
   );
 
   if (!data || loading) {
@@ -79,7 +118,7 @@ export const HorizontalScroll = <T,>(
   }
 
   return (
-    <View style={[{ height }, containerStyle]}>
+    <View style={containerBoxStyle}>
       <FlashList<T>
         ref={flashListRef}
         data={data}
@@ -87,18 +126,9 @@ export const HorizontalScroll = <T,>(
         renderItem={renderFlashListItem}
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          ...contentContainerStyle,
-        }}
+        contentContainerStyle={mergedContentContainerStyle}
         keyExtractor={keyExtractor}
-        ListEmptyComponent={() => (
-          <View className='flex-1 justify-center items-center'>
-            <Text variant='meta' muted className='text-center'>
-              {noItemsText || "No data available"}
-            </Text>
-          </View>
-        )}
+        ListEmptyComponent={emptyComponent}
         {...restProps}
       />
     </View>

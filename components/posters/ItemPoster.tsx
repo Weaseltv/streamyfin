@@ -1,8 +1,9 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { memo, useMemo } from "react";
 import { View, type ViewProps } from "react-native";
 import { PosterFrame } from "@/components/posters/PosterFrame";
 import { Sizes } from "@/constants/neon";
-import { ImageWidths } from "@/utils/imageSizes";
+import { ImageWidths, POSTER_QUALITY } from "@/utils/imageSizes";
 import { showPosterFor } from "@/utils/jellyfin/showCards";
 import { ItemImage } from "../common/ItemImage";
 
@@ -15,18 +16,20 @@ interface Props extends ViewProps {
   badge?: string | null;
 }
 
+const IMAGE_STYLE = { width: "100%", height: "100%" } as const;
+
 /**
  * Grid card: a 10:15 poster (or a square tile) in the shared PosterFrame.
  * Seasons use their own poster, else their show's, and episodes their show's,
  * as on the TV, so they line up with the movies and shows around them.
  */
-export const ItemPoster: React.FC<Props> = ({
+export const ItemPoster = memo<Props>(function ItemPoster({
   item,
   showProgress = true,
   width = Sizes.poster.w,
   badge,
   ...props
-}) => {
+}) {
   const isPoster =
     item.Type === "Movie" ||
     item.Type === "Series" ||
@@ -34,15 +37,19 @@ export const ItemPoster: React.FC<Props> = ({
     item.Type === "Season" ||
     item.Type === "Episode";
   const height = isPoster ? Math.round((width * 15) / 10) : width;
-  const showPoster = showPosterFor(item);
-  const imageItem: BaseItemDto = showPoster?.tag
-    ? {
-        Id: showPoster.seriesId,
-        Type: "Series",
-        ImageTags: { Primary: showPoster.tag },
-        ImageBlurHashes: item.ImageBlurHashes,
-      }
-    : item;
+  const showPoster = useMemo(() => showPosterFor(item), [item]);
+  const imageItem = useMemo<BaseItemDto>(
+    () =>
+      showPoster?.tag
+        ? {
+            Id: showPoster.seriesId,
+            Type: "Series",
+            ImageTags: { Primary: showPoster.tag },
+            ImageBlurHashes: item.ImageBlurHashes,
+          }
+        : item,
+    [item, showPoster],
+  );
 
   return (
     <View {...props}>
@@ -55,11 +62,12 @@ export const ItemPoster: React.FC<Props> = ({
         watched={isPoster}
       >
         <ItemImage
-          style={{ width: "100%", height: "100%" }}
+          style={IMAGE_STYLE}
           item={imageItem}
-          width={ImageWidths.poster}
+          width={ImageWidths.posterCanonical}
+          quality={POSTER_QUALITY}
         />
       </PosterFrame>
     </View>
   );
-};
+});

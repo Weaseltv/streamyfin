@@ -2,7 +2,7 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { AppState } from "react-native";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { storage } from "../mmkv";
@@ -28,6 +28,17 @@ const mmkvStorage = () => ({
   removeItem: (key: string) => storage.remove(key),
 });
 
+const DISMISSALS_STALE_MS = 60_000;
+const FOCUS_REFRESH_THROTTLE_MS = 60_000;
+const BACKGROUND_POLL_MS = 5 * 60 * 1000;
+
+export function dismissedNextUpQueryKey(
+  basePath: string | null | undefined,
+  userId: string | null | undefined,
+) {
+  return ["home", "nextUpDismissals", basePath ?? "", userId ?? ""] as const;
+}
+
 // Migration source only. New dismissals live on Jellyfin, not in this atom.
 export const dismissedNextUpAtom = atomWithStorage<DismissedByUser>(
   "dismissedNextUpSeries",
@@ -46,7 +57,7 @@ export const useDismissedNextUp = () => {
   const queryClient = useQueryClient();
   const userId = user?.Id ?? "";
   const queryKey = useMemo(
-    () => ["home", "nextUpDismissals", api?.basePath ?? "", userId],
+    () => dismissedNextUpQueryKey(api?.basePath, userId),
     [api?.basePath, userId],
   );
   const stillOwns = useCallback(
@@ -77,7 +88,8 @@ export const useDismissedNextUp = () => {
     queryKey,
     queryFn: load,
     enabled: !!api && !!userId,
-    staleTime: 30_000,
+    staleTime: DISMISSALS_STALE_MS,
+    refetchOnWindowFocus: false,
   });
   const refresh = useCallback(async () => {
     const result = await query.refetch();
@@ -125,22 +137,91 @@ export const useDismissedNextUp = () => {
   return { dismissed, dismiss, undismiss, excludeItem, refresh };
 };
 
-/** Home owns one foreground subscription; other hook callers share its query. */
+/**
+ * Home owns one foreground subscription; other hook callers share its query.
+ * Does NOT call `useDismissedNextUp()` a second time or refetch on initial
+ * mount (`useDismissedNextUp` already handles mount fetch), throttles focus
+ * returns to >= 60s, and refreshes on AppState foreground return or every 5m.
+ */
 export function useRefreshDismissedNextUp(active: boolean) {
-  const { refresh } = useDismissedNextUp();
+  const api = useAtomValue(apiAtom);
+  const userId = useAtomValue(userAtom)?.Id ?? "";
+  const queryClient = useQueryClient();
+  const basePath = api?.basePath ?? "";
+
+  const mountedRef = useRef(false);
+  const wasActiveRef = useRef(false);
+  const lastRefreshAtRef = useRef(0);
+  const prevAppStateRef = useRef(AppState.currentState);
+  const prevSessionRef = useRef(`${basePath}|${userId}`);
+
+  const queryKey = useMemo(
+    () => dismissedNextUpQueryKey(basePath, userId),
+    [basePath, userId],
+  );
+
+  const maybeInvalidate = useCallback(
+    (bypassThrottle = false) => {
+      if (!api || !userId || AppState.currentState !== "active") return;
+      const now = Date.now();
+      if (
+        !bypassThrottle &&
+        now - lastRefreshAtRef.current < FOCUS_REFRESH_THROTTLE_MS
+      ) {
+        return;
+      }
+      const state = queryClient.getQueryState(queryKey);
+      if (
+        !bypassThrottle &&
+        state &&
+        state.dataUpdatedAt > 0 &&
+        now - state.dataUpdatedAt < DISMISSALS_STALE_MS
+      ) {
+        return;
+      }
+      lastRefreshAtRef.current = now;
+      void queryClient.invalidateQueries({
+        queryKey,
+        refetchType: "active",
+      });
+    },
+    [api, userId, queryClient, queryKey],
+  );
+
   useEffect(() => {
-    if (!active) return;
-    const run = () => {
-      if (AppState.currentState === "active") void refresh().catch(() => {});
-    };
-    run();
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") run();
+    const session = `${basePath}|${userId}`;
+    if (prevSessionRef.current !== session) {
+      prevSessionRef.current = session;
+      mountedRef.current = false;
+      wasActiveRef.current = false;
+      lastRefreshAtRef.current = 0;
+    }
+
+    if (!active || !api || !userId) {
+      wasActiveRef.current = false;
+      return;
+    }
+
+    // Skip the very first active cycle (mount already triggers useDismissedNextUp).
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      wasActiveRef.current = true;
+    } else if (!wasActiveRef.current) {
+      wasActiveRef.current = true;
+      maybeInvalidate(false);
+    }
+
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      const prevState = prevAppStateRef.current;
+      prevAppStateRef.current = nextState;
+      if (prevState !== "active" && nextState === "active") {
+        maybeInvalidate(false);
+      }
     });
-    const timer = setInterval(run, 30_000);
+    const timer = setInterval(() => maybeInvalidate(false), BACKGROUND_POLL_MS);
     return () => {
       subscription.remove();
       clearInterval(timer);
     };
-  }, [active, refresh]);
+  }, [active, api, basePath, userId, maybeInvalidate]);
 }

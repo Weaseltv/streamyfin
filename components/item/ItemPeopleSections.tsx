@@ -3,9 +3,9 @@ import type {
   BaseItemPerson,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { useQueryClient } from "@tanstack/react-query";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useIsFocused } from "expo-router";
 import type React from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { ViewProps } from "react-native";
 import Animated from "react-native-reanimated";
 import { useNearScreen } from "@/components/common/NearScreen";
@@ -17,6 +17,13 @@ import { cancelItemPeopleWork } from "@/utils/query/cancelItemPeopleWork";
 
 interface Props extends ViewProps {
   item: BaseItemDto;
+  /**
+   * Called once the people query has settled (data — including 0 people — or
+   * error) and any actor rows above `SimilarItems` have laid out, so
+   * `SimilarItems` measures its true post-layout position instead of firing
+   * eagerly at y ≈ 716pt on Movie mount.
+   */
+  onSettled?: (itemId: string) => void;
 }
 
 /**
@@ -45,22 +52,23 @@ const ActorSection: React.FC<{
   );
 };
 
-export const ItemPeopleSections: React.FC<Props> = ({ item, ...props }) => {
+export const ItemPeopleSections: React.FC<Props> = ({
+  item,
+  onSettled,
+  ...props
+}) => {
   const isOffline = useOfflineMode();
   const queryClient = useQueryClient();
-  const [enabled, setEnabled] = useState(false);
+  // Synchronous focus check avoids the 0px `return null` first-render frame
+  // and keeps the section mounted across blur so SimilarItems never collapses
+  // into the viewport.
+  const isFocused = useIsFocused();
 
-  // In this RN version InteractionManager is a setImmediate stub. Use
-  // actual screen focus, and stop lower-section work when the screen blurs.
-  // This is a focus gate, not a guarantee that the native animation has ended.
+  // Cancel in-flight lower-section network work immediately on blur.
   useFocusEffect(
     useCallback(() => {
       if (isOffline) return;
-      setEnabled(true);
       return () => {
-        setEnabled(false);
-        // A frozen React tree may not commit that state update yet. Cancel
-        // in the focus callback itself so network work stops independently.
         void cancelItemPeopleWork(queryClient, item.Id);
       };
     }, [isOffline, item.Id, queryClient]),
@@ -70,12 +78,12 @@ export const ItemPeopleSections: React.FC<Props> = ({ item, ...props }) => {
   // condition. The cast is asked for when the viewer has scrolled near it,
   // or at once on a page short enough that it already is. Only a focused
   // page is measured, and a page that has started stays started.
-  const { ref, onLayout, near } = useNearScreen(enabled && !isOffline);
+  const { ref, onLayout, near } = useNearScreen(isFocused && !isOffline);
 
   // Pending, not loading: a held request has nothing to show yet either
   const { data, isPending } = useItemPeopleQuery(
     item.Id,
-    enabled && near && !isOffline,
+    isFocused && near && !isOffline,
   );
 
   const people = useMemo(() => (Array.isArray(data) ? data : []), [data]);
@@ -99,6 +107,41 @@ export const ItemPeopleSections: React.FC<Props> = ({ item, ...props }) => {
     return unique;
   }, [people]);
 
+  const settledForIdRef = useRef<string | null>(null);
+  const notifySettled = useCallback(() => {
+    if (!item.Id || settledForIdRef.current === item.Id) return;
+    settledForIdRef.current = item.Id;
+    onSettled?.(item.Id);
+  }, [item.Id, onSettled]);
+
+  // Once the people query has settled (0+ people OR error), report settled
+  // after actor rows have had a chance to lay out so SimilarItems measures its
+  // real y position below them.
+  useEffect(() => {
+    if (isOffline || isPending || !item.Id) return;
+    if (topPeople.length === 0) {
+      notifySettled();
+      return;
+    }
+    let raf2: number | undefined;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        notifySettled();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2 !== undefined) cancelAnimationFrame(raf2);
+    };
+  }, [isOffline, isPending, item.Id, topPeople.length, notifySettled]);
+
+  const handleLayout = useCallback(() => {
+    onLayout();
+    if (!isOffline && !isPending && topPeople.length > 0) {
+      notifySettled();
+    }
+  }, [onLayout, isOffline, isPending, topPeople.length, notifySettled]);
+
   const renderActorSection = useCallback(
     (person: BaseItemPerson, idx: number, total: number) => {
       if (!person.Id) return null;
@@ -118,12 +161,17 @@ export const ItemPeopleSections: React.FC<Props> = ({ item, ...props }) => {
     [item],
   );
 
-  if (isOffline || !enabled) return null;
+  if (isOffline) return null;
 
   const shouldSpaceCastAndCrew = topPeople.length > 0;
 
   return (
-    <Animated.View {...props} ref={ref} onLayout={onLayout} collapsable={false}>
+    <Animated.View
+      {...props}
+      ref={ref}
+      onLayout={handleLayout}
+      collapsable={false}
+    >
       <CastAndCrew
         item={itemWithPeople}
         loading={isPending}

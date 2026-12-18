@@ -111,24 +111,14 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
     }));
     return [{ options }];
   }, [subtitleScale, updateSettings]);
-  const subtitleSizeTrigger = (
-    <DropdownTrigger
-      value={scaleLabel(subtitleScale)}
-      disabled={subtitleSizeLocked}
-    />
-  );
-
+  const subtitleSizeLabel = scaleLabel(subtitleScale);
   const subtitleModeLocked = pluginSettings?.subtitleMode?.locked;
-  const subtitleModeTrigger = (
-    <DropdownTrigger
-      value={
-        (settings?.subtitleMode &&
-          t(subtitleModeKeys[settings.subtitleMode])) ||
-        t("home.settings.subtitles.loading")
-      }
-      disabled={subtitleModeLocked}
-    />
-  );
+  const subtitleModeLabel =
+    (settings?.subtitleMode && t(subtitleModeKeys[settings.subtitleMode])) ||
+    t("home.settings.subtitles.loading");
+  const subtitleLanguageLabel =
+    settings?.defaultSubtitleLanguage?.DisplayName ||
+    t("home.settings.subtitles.none");
 
   if (isTv) return null;
   if (!settings) return null;
@@ -142,14 +132,8 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
         >
           <PlatformDropdown
             groups={subtitleLanguageOptionGroups}
-            trigger={
-              <DropdownTrigger
-                value={
-                  settings?.defaultSubtitleLanguage?.DisplayName ||
-                  t("home.settings.subtitles.none")
-                }
-              />
-            }
+            presentation='sheet'
+            triggerLabel={subtitleLanguageLabel}
             title={t("home.settings.subtitles.language")}
           />
         </ListItem>
@@ -161,11 +145,12 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
         >
           {/* A locked choice is discarded on write, so its picker stays shut. */}
           {subtitleModeLocked ? (
-            subtitleModeTrigger
+            <DropdownTrigger value={subtitleModeLabel} disabled />
           ) : (
             <PlatformDropdown
               groups={subtitleModeOptionGroups}
-              trigger={subtitleModeTrigger}
+              triggerLabel={subtitleModeLabel}
+              triggerDisabled={subtitleModeLocked}
               title={t("home.settings.subtitles.subtitle_mode")}
             />
           )}
@@ -177,11 +162,12 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
           disabled={subtitleSizeLocked}
         >
           {subtitleSizeLocked ? (
-            subtitleSizeTrigger
+            <DropdownTrigger value={subtitleSizeLabel} disabled />
           ) : (
             <PlatformDropdown
               groups={subtitleSizeOptionGroups}
-              trigger={subtitleSizeTrigger}
+              triggerLabel={subtitleSizeLabel}
+              triggerDisabled={subtitleSizeLocked}
               title={t("home.settings.subtitles.subtitle_size")}
             />
           )}

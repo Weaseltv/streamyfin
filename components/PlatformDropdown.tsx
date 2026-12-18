@@ -14,6 +14,9 @@ import {
   useMenuPopover,
 } from "@/components/common/MenuPopover";
 import {
+  MENU_SEARCH_THRESHOLD,
+  type MenuOption,
+  NeonListMenu,
   NeonMenuGroupLabel,
   NeonMenuRow,
   NeonMenuSheet,
@@ -49,6 +52,8 @@ const useAndroidMenu = Platform.OS === "android" && !Platform.isTV;
 // upward shows them reversed. Keep the order they were provided in.
 // Built once, only where the native menu is available.
 const fixedOrder = useSwiftUI ? [menuOrder("fixed")] : [];
+
+const noop = () => {};
 
 // Option types
 export type RadioOption<T = any> = {
@@ -94,6 +99,15 @@ export type OptionGroup = {
 
 interface PlatformDropdownProps {
   trigger?: React.ReactNode;
+  /**
+   * Primitive trigger label rendered via `DropdownTrigger` when `trigger` is
+   * omitted. Prefer this over inline `trigger={<DropdownTrigger ... />}` JSX
+   * so `PlatformDropdown`'s `React.memo` avoids rebuilding native menus on
+   * unrelated parent re-renders.
+   */
+  triggerLabel?: string | null;
+  triggerDisabled?: boolean;
+  triggerCompact?: boolean;
   title?: string;
   groups: OptionGroup[];
   open?: boolean;
@@ -131,7 +145,12 @@ export const DropdownTrigger: React.FC<{
   accent?: string;
   disabled?: boolean;
   compact?: boolean;
-}> = ({ value, accent: accentProp, disabled = false, compact = true }) => {
+}> = React.memo(function DropdownTrigger({
+  value,
+  accent: accentProp,
+  disabled = false,
+  compact = true,
+}) {
   const inSettingsPage = useInSettingsPage();
   const accent = settingsAwareAccent(
     inSettingsPage,
@@ -191,7 +210,7 @@ export const DropdownTrigger: React.FC<{
       <Feather name='chevron-down' size={19} color={NeonBoard.mid} />
     </View>
   );
-};
+});
 
 const OptionItem: React.FC<{ option: Option; accent: string }> = ({
   option,
@@ -247,6 +266,63 @@ const BottomSheetContent: React.FC<{
   onClose?: () => void;
 }> = ({ title, groups, accent, onOptionSelect, onClose }) => {
   const { t } = useTranslation();
+
+  // Long single-group radio pickers (e.g., 200+ culture languages) use the
+  // virtualized searchable `NeonListMenu` (BottomSheetFlatList) instead of
+  // eagerly mounting every row inside a ScrollView.
+  const virtualizedRadioOptions = useMemo<RadioOption[] | null>(() => {
+    if (
+      groups.length === 1 &&
+      !groups[0].title &&
+      groups[0].options.length > MENU_SEARCH_THRESHOLD &&
+      groups[0].options.every((opt) => opt.type === "radio" && !opt.disabled)
+    ) {
+      return groups[0].options as RadioOption[];
+    }
+    return null;
+  }, [groups]);
+
+  const listMenuOptions = useMemo<MenuOption<number>[]>(
+    () =>
+      virtualizedRadioOptions
+        ? virtualizedRadioOptions.map((option, index) => ({
+            value: index,
+            title: option.label,
+          }))
+        : [],
+    [virtualizedRadioOptions],
+  );
+
+  const selectedListIndex = useMemo(
+    () =>
+      virtualizedRadioOptions
+        ? virtualizedRadioOptions.findIndex((option) => option.selected)
+        : -1,
+    [virtualizedRadioOptions],
+  );
+
+  const handleListSelect = useCallback(
+    (index: number) => {
+      const option = virtualizedRadioOptions?.[index];
+      if (!option) return;
+      option.onPress();
+      onOptionSelect?.(option.value);
+    },
+    [virtualizedRadioOptions, onOptionSelect],
+  );
+
+  if (virtualizedRadioOptions) {
+    return (
+      <NeonListMenu<number>
+        title={title ?? t("common.open_menu")}
+        options={listMenuOptions}
+        selection={selectedListIndex >= 0 ? selectedListIndex : null}
+        onSelect={handleListSelect}
+        accent={accent}
+        onClose={onClose ?? noop}
+      />
+    );
+  }
 
   // Wrap the groups to call onOptionSelect when an option is pressed
   const wrappedGroups = groups.map((group) => ({
@@ -311,6 +387,10 @@ const BottomSheetContent: React.FC<{
  */
 const AndroidMenuDropdown = ({
   trigger,
+  triggerLabel,
+  triggerDisabled,
+  triggerCompact,
+  accent: accentProp,
   groups,
   open: controlledOpen,
   onOpenChange,
@@ -351,10 +431,23 @@ const AndroidMenuDropdown = ({
   // Drawn by MenuPopoverHost at the app root, above sheets and the player.
   useMenuPopover(visible, anchor, rows, close);
 
+  const resolvedTrigger =
+    trigger ??
+    (triggerLabel !== undefined ? (
+      <DropdownTrigger
+        value={triggerLabel}
+        accent={accentProp}
+        disabled={triggerDisabled}
+        compact={triggerCompact}
+      />
+    ) : (
+      <DropdownTrigger value={t("common.open_menu")} />
+    ));
+
   return (
     <View ref={triggerRef} collapsable={false}>
       <TouchableOpacity onPress={() => setOpen(true)} activeOpacity={0.7}>
-        {trigger || <DropdownTrigger value={t("common.open_menu")} />}
+        {resolvedTrigger}
       </TouchableOpacity>
     </View>
   );
@@ -369,6 +462,9 @@ const PlatformDropdownComponent = (props: PlatformDropdownProps) =>
 
 const SheetOrNativeDropdown = ({
   trigger,
+  triggerLabel,
+  triggerDisabled,
+  triggerCompact,
   title,
   groups,
   open: controlledOpen,
@@ -383,6 +479,19 @@ const SheetOrNativeDropdown = ({
   const { t } = useTranslation();
   const { showModal, hideModal, isVisible } = useGlobalModal();
   const useSheet = Platform.OS === "android" || presentation === "sheet";
+
+  const resolvedTrigger =
+    trigger ??
+    (triggerLabel !== undefined ? (
+      <DropdownTrigger
+        value={triggerLabel}
+        accent={accentProp}
+        disabled={triggerDisabled}
+        compact={triggerCompact}
+      />
+    ) : (
+      <DropdownTrigger value={t("common.open_menu")} />
+    ));
 
   // Handle controlled open state for the sheet presentation
   useEffect(() => {
@@ -420,10 +529,10 @@ const SheetOrNativeDropdown = ({
     return (
       <View>
         <View pointerEvents='none' aria-hidden style={{ opacity: 0 }}>
-          {trigger}
+          {resolvedTrigger}
         </View>
         <Host style={[StyleSheet.absoluteFill, expoUIConfig?.hostStyle as any]}>
-          <Menu label={trigger} modifiers={fixedOrder}>
+          <Menu label={resolvedTrigger} modifiers={fixedOrder}>
             {groups.flatMap((group, groupIndex) => {
               // Check if this group has radio options
               const radioOptions = group.options.filter(
@@ -559,7 +668,7 @@ const SheetOrNativeDropdown = ({
 
   return (
     <TouchableOpacity onPress={handlePress} activeOpacity={0.7}>
-      {trigger || <DropdownTrigger value={t("common.open_menu")} />}
+      {resolvedTrigger}
     </TouchableOpacity>
   );
 };
@@ -575,7 +684,10 @@ export const PlatformDropdown = React.memo(
       prevProps.groups === nextProps.groups && // Reference equality (works because we memoize groups in caller)
       prevProps.accent === nextProps.accent &&
       prevProps.presentation === nextProps.presentation &&
-      prevProps.trigger === nextProps.trigger // Reference equality
+      prevProps.trigger === nextProps.trigger && // Reference equality (for custom triggers)
+      prevProps.triggerLabel === nextProps.triggerLabel &&
+      prevProps.triggerDisabled === nextProps.triggerDisabled &&
+      prevProps.triggerCompact === nextProps.triggerCompact
     );
   },
 );

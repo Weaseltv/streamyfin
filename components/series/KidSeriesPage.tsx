@@ -1,8 +1,14 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { getTvShowsApi } from "@jellyfin/sdk/lib/utils/api";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  type UseQueryResult,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useFocusEffect } from "expo-router";
 import { useAtomValue, useStore } from "jotai";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, View } from "react-native";
 import { Chip } from "@/components/common/Chip";
@@ -26,6 +32,7 @@ import { ParallaxScrollView } from "@/components/ParallaxPage";
 import { SimilarItems } from "@/components/SimilarItems";
 import { NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import { POSTER_CAROUSEL_HEIGHT } from "@/constants/Values";
 import useRouter from "@/hooks/useAppRouter";
 import { useShuffleQueue } from "@/hooks/useShuffleQueue";
@@ -39,8 +46,17 @@ import {
   loadKidEpisodes,
   pickKidNextEpisode,
 } from "@/utils/kidTitlePlayback";
+import { useNavTimingStage } from "@/utils/navTiming";
 
 type KidSeason = BaseItemDto & { Id: string };
+
+const filterKidSeasons = (items: BaseItemDto[]): KidSeason[] =>
+  items.filter(
+    (item): item is KidSeason => item.Type === "Season" && !!item.Id,
+  );
+
+const filterPlayableKidEpisodes = (items: BaseItemDto[]): BaseItemDto[] =>
+  items.filter(isPlayableKidEpisode);
 
 export function KidSeriesPage({
   seriesId,
@@ -53,26 +69,127 @@ export function KidSeriesPage({
 }) {
   const api = useAtomValue(apiAtom);
   const userId = useAtomValue(userAtom)?.Id;
+  const queryClient = useQueryClient();
   const scope = startupSessionKey(api?.basePath, userId);
-  const series = useKidTitleQuery(seriesId);
   const router = useRouter();
   useSetPageAccent(NeonBoard.show);
+
+  const showSeason = !!seasonId || (seasonIndex != null && seasonIndex !== "");
+
+  // All RTT-1 kid queries run in parallel through the kid-guarded `api`,
+  // strictly keeping `gcTime: 0` and `scope` in every key.
+  const series = useKidTitleQuery(seriesId);
+
   const seasons = useQuery({
     queryKey: ["seasons", seriesId, "kid", scope],
-    enabled: !!series.data && !!scope,
+    enabled: !!seriesId && !!scope,
     gcTime: 0,
+    staleTime: Freshness.detail,
     queryFn: async ({ signal }) => {
       if (!api || !userId) return [];
       const { data } = await getTvShowsApi(api).getSeasons(
         // Overview: the season's description heads its page
-        { seriesId, userId, fields: ["Overview"] },
+        { seriesId, userId, fields: ["Overview", "ItemCounts"] },
         { signal },
       );
-      return (data.Items ?? []).filter(
-        (item): item is KidSeason => item.Type === "Season" && !!item.Id,
+      return data.Items ?? [];
+    },
+    select: filterKidSeasons,
+  });
+
+  const nextUp = useQuery({
+    queryKey: ["nextUp", seriesId, "kid", scope],
+    enabled: !showSeason && !!seriesId && !!scope,
+    gcTime: 0,
+    staleTime: Freshness.progression,
+    queryFn: async ({ signal }) => {
+      if (!api || !userId) return null;
+      const shows = getTvShowsApi(api);
+      const { data } = await shows.getNextUp({ seriesId, userId }, { signal });
+      const next = data.Items?.find(isPlayableKidEpisode);
+      if (next) return next;
+      const episodes = await loadKidEpisodes(
+        async (startIndex, limit) =>
+          (
+            await shows.getEpisodes(
+              {
+                seriesId,
+                userId,
+                startIndex,
+                limit,
+                enableImages: false,
+                isMissing: false,
+              },
+              { signal },
+            )
+          ).data,
       );
+      return pickKidNextEpisode(episodes) ?? null;
     },
   });
+
+  const season = seasons.data?.find((item) =>
+    seasonId ? item.Id === seasonId : item.IndexNumber === Number(seasonIndex),
+  );
+  // Start season episodes in RTT 1 whenever route `seasonId` is already known,
+  // sharing `["kid-episodes", seriesId, activeSeasonId, scope]` with tap-time
+  // prefetch and including `fields: ["Overview"]` to eliminate RTT 4.
+  const activeSeasonId = season?.Id ?? seasonId;
+  const seasonEpisodes = useQuery({
+    queryKey: ["kid-episodes", seriesId, activeSeasonId, scope],
+    enabled: showSeason && !!activeSeasonId && !!scope,
+    gcTime: 0,
+    staleTime: Freshness.detail,
+    queryFn: async ({ signal }) => {
+      if (!api || !userId || !activeSeasonId) return [];
+      const { data } = await getTvShowsApi(api).getEpisodes(
+        {
+          seriesId,
+          userId,
+          seasonId: activeSeasonId,
+          isMissing: false,
+          enableUserData: true,
+          fields: ["Overview"],
+          imageTypeLimit: 1,
+          enableImageTypes: ["Primary"],
+        },
+        { signal },
+      );
+      return data.Items ?? [];
+    },
+    select: filterPlayableKidEpisodes,
+  });
+
+  // Refresh resume ticks when returning from the player (never on initial mount).
+  const didBlurRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (didBlurRef.current && scope) {
+        void queryClient.invalidateQueries({
+          queryKey: ["kid-episodes", seriesId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["nextUp", seriesId, "kid", scope],
+        });
+      }
+      return () => {
+        didBlurRef.current = true;
+      };
+    }, [queryClient, seriesId, scope]),
+  );
+
+  useNavTimingStage("series", seriesId, "content", !!series.data);
+  useNavTimingStage(
+    "series",
+    seriesId,
+    "full",
+    Boolean(
+      series.data &&
+        (showSeason
+          ? !!season?.Id && !seasonEpisodes.isPending
+          : !seasons.isPending && !nextUp.isPending),
+    ),
+  );
 
   if (series.isError) {
     return (
@@ -84,10 +201,6 @@ export function KidSeriesPage({
   }
   if (!series.data) return <KidSeriesStatus loading />;
 
-  const showSeason = !!seasonId || (seasonIndex != null && seasonIndex !== "");
-  const season = seasons.data?.find((item) =>
-    seasonId ? item.Id === seasonId : item.IndexNumber === Number(seasonIndex),
-  );
   // As in the main app: "Mia and Me · Season 4" over the season's
   // description, else the show's. It follows the season chip.
   const seasonHeader = season ? seasonPageHeader(series.data, season) : null;
@@ -122,9 +235,8 @@ export function KidSeriesPage({
           />
           <KidSeasonDetails
             key={season.Id}
-            seasonId={season.Id}
             series={series.data}
-            seriesId={seriesId}
+            episodes={seasonEpisodes}
           />
         </>
       ) : (
@@ -133,7 +245,11 @@ export function KidSeriesPage({
             item={series.data}
             seasonCount={seasons.data?.length}
           />
-          <KidSeriesButtons item={series.data} seriesId={seriesId} />
+          <KidSeriesButtons
+            item={series.data}
+            seriesId={seriesId}
+            nextUp={nextUp}
+          />
           <KidTitleOverview text={series.data.Overview} />
           <KidSeasons items={seasons.data ?? []} loading={seasons.isLoading} />
           <SimilarItems itemId={seriesId} accent={NeonBoard.show} hideIfEmpty />
@@ -146,46 +262,18 @@ export function KidSeriesPage({
 function KidSeriesButtons({
   item,
   seriesId,
+  nextUp,
 }: {
   item: BaseItemDto;
   seriesId: string;
+  nextUp: UseQueryResult<BaseItemDto | null, Error>;
 }) {
   const api = useAtomValue(apiAtom);
   const userId = useAtomValue(userAtom)?.Id;
   const store = useStore();
   const { t } = useTranslation();
-  const scope = startupSessionKey(api?.basePath, userId);
   const { startShuffle } = useShuffleQueue();
 
-  const nextUp = useQuery({
-    queryKey: ["nextUp", seriesId, "kid", scope],
-    enabled: !!scope,
-    gcTime: 0,
-    queryFn: async ({ signal }) => {
-      if (!api || !userId) return null;
-      const shows = getTvShowsApi(api);
-      const { data } = await shows.getNextUp({ seriesId, userId }, { signal });
-      const next = data.Items?.find(isPlayableKidEpisode);
-      if (next) return next;
-      const episodes = await loadKidEpisodes(
-        async (startIndex, limit) =>
-          (
-            await shows.getEpisodes(
-              {
-                seriesId,
-                userId,
-                startIndex,
-                limit,
-                enableImages: false,
-                isMissing: false,
-              },
-              { signal },
-            )
-          ).data,
-      );
-      return pickKidNextEpisode(episodes) ?? null;
-    },
-  });
   const shuffle = useMutation({
     mutationFn: async () => {
       if (!api || !userId) return [];
@@ -314,41 +402,16 @@ function KidSeasonPicker({
 }
 
 function KidSeasonDetails({
-  seasonId,
   series,
-  seriesId,
+  episodes,
 }: {
-  seasonId: string;
   series: BaseItemDto;
-  seriesId: string;
+  episodes: UseQueryResult<BaseItemDto[], Error>;
 }) {
-  const api = useAtomValue(apiAtom);
-  const userId = useAtomValue(userAtom)?.Id;
   const { t } = useTranslation();
-  const scope = startupSessionKey(api?.basePath, userId);
   const [selectedId, setSelectedId] = useState<string>();
-  const episodes = useQuery({
-    queryKey: ["episodes", seriesId, "kid", seasonId, scope],
-    enabled: !!scope,
-    gcTime: 0,
-    queryFn: async ({ signal }) => {
-      if (!api || !userId) return [];
-      const { data } = await getTvShowsApi(api).getEpisodes(
-        {
-          seriesId,
-          userId,
-          seasonId,
-          isMissing: false,
-        },
-        { signal },
-      );
-      return (data.Items ?? []).filter(isPlayableKidEpisode);
-    },
-  });
   const selected =
     episodes.data?.find((item) => item.Id === selectedId) ?? episodes.data?.[0];
-  const details = useKidTitleQuery(selected?.Id);
-  const episode = details.data ?? selected;
 
   return (
     <>
@@ -383,21 +446,15 @@ function KidSeasonDetails({
           </Pressable>
         )}
       />
-      {episode && (
+      {selected && (
         <>
           <KidTitleHeading
-            item={episode}
+            item={selected}
             fallbackRating={series.OfficialRating}
           />
-          <KidTitleButtons item={episode} playable={episode} />
-          <KidTitleOverview text={details.data?.Overview} />
+          <KidTitleButtons item={selected} playable={selected} />
+          <KidTitleOverview text={selected.Overview} />
         </>
-      )}
-      {details.isError && (
-        <TitleDetailsFailed
-          onRetry={() => void details.refetch()}
-          retrying={details.isFetching}
-        />
       )}
     </>
   );

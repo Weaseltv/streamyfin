@@ -1,22 +1,33 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
+import { useAtomValue } from "jotai";
 import uniqBy from "lodash/uniqBy";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
+import { Platform } from "react-native";
 import { Image } from "@/components/common/ServerImage";
 import ParallaxSlideShow from "@/components/jellyseerr/ParallaxSlideShow";
 import JellyseerrPoster from "@/components/posters/JellyseerrPoster";
-import { Endpoints, useJellyseerr } from "@/hooks/useJellyseerr";
+import { Freshness } from "@/constants/queryFreshness";
+import {
+  Endpoints,
+  isJellyseerrMovieOrTvResult,
+  jellyseerrApiAtom,
+  SEERR_IMAGE_SIZES,
+} from "@/hooks/useJellyseerr";
 import { useTitleProgress } from "@/hooks/useTitleProgress";
 import { DiscoverSliderType } from "@/utils/jellyseerr/server/constants/discover";
-import {
-  type MovieResult,
-  type TvResult,
+import type {
+  MovieResult,
+  TvResult,
 } from "@/utils/jellyseerr/server/models/Search";
 import { COMPANY_LOGO_IMAGE_FILTER } from "@/utils/jellyseerr/src/components/Discover/NetworkSlider";
+import { phoneSignal } from "@/utils/query/phoneSignal";
+
+const MAX_BACKDROPS = 10;
 
 export default function JellyseerrCompanyPage() {
   const local = useLocalSearchParams();
-  const { jellyseerrApi, isJellyseerrMovieOrTvResult } = useJellyseerr();
+  const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
 
   const { companyId, image, type } = local as unknown as {
     companyId: string;
@@ -25,28 +36,32 @@ export default function JellyseerrCompanyPage() {
     type: DiscoverSliderType; //This gets converted to a string because it's a url param
   };
 
-  const { data, fetchNextPage, hasNextPage, isLoading } = useInfiniteQuery({
-    queryKey: ["jellyseerr", "company", type, companyId],
-    queryFn: async ({ pageParam }) => {
-      const params: any = {
-        page: Number(pageParam),
-      };
-      return jellyseerrApi?.discover(
-        `${
-          Number(type) === DiscoverSliderType.NETWORKS
-            ? Endpoints.DISCOVER_TV_NETWORK
-            : Endpoints.DISCOVER_MOVIES_STUDIO
-        }/${companyId}`,
-        params,
-      );
-    },
-    enabled: !!jellyseerrApi && !!companyId,
-    initialPageParam: 1,
-    getNextPageParam: (lastPage, pages) =>
-      (lastPage?.page || pages?.findLast((p) => p?.results.length)?.page || 1) +
-      1,
-    staleTime: 0,
-  });
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
+    useInfiniteQuery({
+      queryKey: ["jellyseerr", "company", type, companyId],
+      queryFn: async (ctx) => {
+        const params: any = {
+          page: Number(ctx.pageParam),
+        };
+        return jellyseerrApi?.discover(
+          `${
+            Number(type) === DiscoverSliderType.NETWORKS
+              ? Endpoints.DISCOVER_TV_NETWORK
+              : Endpoints.DISCOVER_MOVIES_STUDIO
+          }/${companyId}`,
+          params,
+          phoneSignal(ctx, Platform.isTV),
+        );
+      },
+      enabled: !!jellyseerrApi && !!companyId,
+      initialPageParam: 1,
+      getNextPageParam: (lastPage) =>
+        lastPage && lastPage.page < lastPage.totalPages
+          ? lastPage.page + 1
+          : undefined,
+      staleTime: Freshness.catalog,
+      refetchOnWindowFocus: false,
+    });
 
   const flatData = useMemo(
     () =>
@@ -68,14 +83,51 @@ export default function JellyseerrCompanyPage() {
       jellyseerrApi
         ? flatData
             .filter((r) => !!(r as TvResult | MovieResult).backdropPath)
+            .slice(0, MAX_BACKDROPS)
             .map((r) =>
               jellyseerrApi.imageProxy(
                 (r as TvResult | MovieResult).backdropPath,
-                "w1920_and_h800_multi_faces",
+                SEERR_IMAGE_SIZES.backdrop.filter,
+                SEERR_IMAGE_SIZES.backdrop.width,
               ),
             )
         : [],
     [jellyseerrApi, flatData],
+  );
+
+  const keyExtractor = useCallback(
+    (item: MovieResult | TvResult) => item.id.toString(),
+    [],
+  );
+  const handleEndReached = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage) {
+      fetchNextPage();
+    }
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  const renderPoster = useCallback(
+    (item: MovieResult | TvResult, _index: number) => (
+      <JellyseerrPoster progress={progressFor(item)} item={item} />
+    ),
+    [progressFor],
+  );
+  const logoElement = useMemo(
+    () => (
+      <Image
+        id={companyId}
+        recyclingKey={companyId}
+        transition={0}
+        className='bottom-1 w-1/2'
+        source={{
+          uri: jellyseerrApi?.imageProxy(image, COMPANY_LOGO_IMAGE_FILTER),
+        }}
+        cachePolicy={"memory-disk"}
+        contentFit='contain'
+        style={{
+          aspectRatio: "4/3",
+        }}
+      />
+    ),
+    [companyId, jellyseerrApi, image],
   );
 
   return (
@@ -84,31 +136,11 @@ export default function JellyseerrCompanyPage() {
       data={flatData}
       images={backdrops}
       listHeader=''
-      keyExtractor={(item) => item.id.toString()}
-      onEndReached={() => {
-        if (hasNextPage) {
-          fetchNextPage();
-        }
-      }}
+      keyExtractor={keyExtractor}
+      onEndReached={handleEndReached}
       isLoading={isLoading}
-      logo={
-        <Image
-          id={companyId}
-          key={companyId}
-          className='bottom-1 w-1/2'
-          source={{
-            uri: jellyseerrApi?.imageProxy(image, COMPANY_LOGO_IMAGE_FILTER),
-          }}
-          cachePolicy={"memory-disk"}
-          contentFit='contain'
-          style={{
-            aspectRatio: "4/3",
-          }}
-        />
-      }
-      renderItem={(item, _index) => (
-        <JellyseerrPoster progress={progressFor(item)} item={item} />
-      )}
+      logo={logoElement}
+      renderItem={renderPoster}
     />
   );
 }

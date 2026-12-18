@@ -1,6 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useIsFocused } from "expo-router";
 import { useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -21,7 +22,7 @@ import { Text } from "@/components/common/Text";
 import { requestTitleQuery } from "@/components/jellyseerr/activity/ActivityRow";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { jellyseerrApiAtom, SEERR_IMAGE_SIZES } from "@/hooks/useJellyseerr";
 import {
   acknowledgeRequestEvents,
   useOpenRequestRow,
@@ -31,6 +32,7 @@ import {
   requestQueueAtom,
   requestSubmissionAtom,
 } from "@/utils/atoms/requestStatus";
+import { markNavStart } from "@/utils/navTiming";
 import {
   CARD_VISIBLE_MS,
   type CardModel,
@@ -43,6 +45,13 @@ import { store } from "@/utils/store";
 export const SUBMISSION_CARD_MS = 6_000;
 
 const ACCENT = sectionAccent("requests");
+
+const queueScopeKeyAtom = selectAtom(requestQueueAtom, (q) => q.scopeKey);
+const hasPendingRequestEventsAtom = selectAtom(
+  requestQueueAtom,
+  (q) => q.verified && q.journal.enabled && q.journal.pending.length > 0,
+);
+const sheetOpenAtom = selectAtom(requestLiveGateAtom, (g) => g.sheetOpen);
 
 /**
  * The card above the tab bar (plan 5.9; the TV's `RequestNotificationCard`). This pull request uses
@@ -68,7 +77,7 @@ export function RequestUpdateBanner() {
       toValue: 0,
       duration: left,
       easing: Easing.linear,
-      useNativeDriver: false,
+      useNativeDriver: true,
     });
     animation.start();
     const timer = setTimeout(() => {
@@ -85,13 +94,18 @@ export function RequestUpdateBanner() {
   }, [card, drain, openRow]);
 
   // A member or server change drops it.
-  const scopeKey = useAtomValue(requestQueueAtom).scopeKey;
+  const scopeKey = useAtomValue(queueScopeKeyAtom);
+  const hasPending = useAtomValue(hasPendingRequestEventsAtom);
   useEffect(() => {
     if (card && scopeKey !== card.scopeKey)
       store.set(requestSubmissionAtom, null);
   }, [card, scopeKey]);
 
-  if (!card) return <ReadyCard bottom={bar.height + insets.bottom + 8} />;
+  if (!card) {
+    return hasPending ? (
+      <ReadyCard bottom={bar.height + insets.bottom + 8} />
+    ) : null;
+  }
   const meta = [
     card.year,
     t(
@@ -152,10 +166,8 @@ export function RequestUpdateBanner() {
           style={[
             styles.drain,
             {
-              width: drain.interpolate({
-                inputRange: [0, 1],
-                outputRange: ["0%", "100%"],
-              }),
+              transformOrigin: "left",
+              transform: [{ scaleX: drain }],
             },
           ]}
         />
@@ -174,7 +186,7 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: "row", gap: 12, padding: 12 },
   poster: { width: 40, height: 60, backgroundColor: NeonBoard.card2 },
-  drain: { height: 2, backgroundColor: ACCENT },
+  drain: { width: "100%", height: 2, backgroundColor: ACCENT },
   actions: {
     flexDirection: "row",
     alignItems: "center",
@@ -203,9 +215,10 @@ function ReadyCard({ bottom }: { bottom: number }) {
   const router = useRouter();
   const openRow = useOpenRequestRow();
   const queue = useAtomValue(requestQueueAtom);
-  const sheetOpen = useAtomValue(requestLiveGateAtom).sheetOpen;
+  const sheetOpen = useAtomValue(sheetOpenAtom);
   const tabsFocused = useIsFocused();
-  const { jellyseerrApi: client } = useJellyseerr();
+  const client = useAtomValue(jellyseerrApiAtom);
+  const queryClient = useQueryClient();
   const [appActive, setAppActive] = useState(
     AppState.currentState === "active",
   );
@@ -261,7 +274,7 @@ function ReadyCard({ bottom }: { bottom: number }) {
       toValue: 0,
       duration: left,
       easing: Easing.linear,
-      useNativeDriver: false,
+      useNativeDriver: true,
     });
     animation.start();
     const events = model.events;
@@ -277,13 +290,15 @@ function ReadyCard({ bottom }: { bottom: number }) {
 
   const single = model?.single ?? null;
   const titleQuery = single
-    ? requestTitleQuery(client, queue.scopeKey, single.request)
+    ? requestTitleQuery(client, queue.scopeKey, single.request, queryClient)
     : null;
   const { data: metadata } = useQuery({
     queryKey: titleQuery?.queryKey ?? ["requestStatus", "title", "none"],
     queryFn: titleQuery?.queryFn ?? (async () => null),
+    initialData: titleQuery?.initialData,
+    initialDataUpdatedAt: titleQuery?.initialDataUpdatedAt,
     enabled: !!titleQuery?.enabled,
-    staleTime: 60 * 60 * 1000,
+    staleTime: titleQuery?.staleTime ?? 60 * 60 * 1000,
   });
 
   if (!show || !model) return null;
@@ -308,9 +323,13 @@ function ReadyCard({ bottom }: { bottom: number }) {
           ? "request_status.row.requested_show"
           : "request_status.row.requested_movie",
       ));
-  // Only the request server's configured widths are served (see ActivityRow).
+  // Canonical poster width (384) shares cache with ActivityRow, JellyseerrPoster, and detail page.
   const poster = metadata?.posterPath
-    ? client?.imageProxy(metadata.posterPath, "w300_and_h450_face", 256)
+    ? client?.imageProxy(
+        metadata.posterPath,
+        SEERR_IMAGE_SIZES.poster.filter,
+        SEERR_IMAGE_SIZES.poster.width,
+      )
     : null;
 
   const onPrimary = () => {
@@ -320,6 +339,7 @@ function ReadyCard({ bottom }: { bottom: number }) {
       p.kind === "view_all" ? "all" : p.requestId,
     );
     if (p.kind === "watch") {
+      markNavStart(p.mediaType === "tv" ? "series" : "item", p.itemId);
       router.push(
         p.mediaType === "tv"
           ? {
@@ -348,6 +368,8 @@ function ReadyCard({ bottom }: { bottom: number }) {
             {poster ? (
               <Image
                 source={{ uri: poster }}
+                recyclingKey={poster}
+                transition={0}
                 style={styles.poster}
                 contentFit='cover'
               />
@@ -419,10 +441,8 @@ function ReadyCard({ bottom }: { bottom: number }) {
           style={[
             styles.drain,
             {
-              width: drain.interpolate({
-                inputRange: [0, 1],
-                outputRange: ["0%", "100%"],
-              }),
+              transformOrigin: "left",
+              transform: [{ scaleX: drain }],
             },
           ]}
         />

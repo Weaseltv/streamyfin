@@ -11,6 +11,16 @@ import {
   sectionCounts,
 } from "./activityRow";
 import { normalizeRecord } from "./progressRecord";
+import {
+  getCachedRowMetadata,
+  hasFreshRowMetadata,
+  ROW_META_MAX_ENTRIES,
+  ROW_META_TTL_MS,
+  type RowMetadataStorage,
+  setCachedRowMetadata,
+  setCachedRowMetadataBatch,
+  TMDB_ROW_META_KEY,
+} from "./rowMetadataCache";
 import { deriveRequestStage } from "./stage";
 import type {
   OwnRequest,
@@ -520,5 +530,94 @@ describe("rule 7, order and counts", () => {
       2, 5, 3, 4, 1,
     ]);
     expect(sectionCounts(rows)).toEqual({ ACTIVE: 2, WAITING: 1, READY: 2 });
+  });
+});
+
+describe("rowMetadataCache (public TMDB-only LRU)", () => {
+  function memoryStorage(): RowMetadataStorage & { data: Map<string, string> } {
+    const data = new Map<string, string>();
+    return {
+      data,
+      getString: (k) => data.get(k),
+      set: (k, v) => {
+        data.set(k, v);
+      },
+    };
+  }
+
+  test("persists only public TMDB fields, reloads from storage, and expires after 7d TTL", () => {
+    const backing = new Map<string, string>();
+    const s1: RowMetadataStorage = {
+      getString: (k) => backing.get(k),
+      set: (k, v) => {
+        backing.set(k, v);
+      },
+    };
+    setCachedRowMetadata(
+      s1,
+      "movie",
+      550,
+      {
+        title: "Fight Club",
+        year: 1999,
+        posterPath: "/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg",
+        availabilityDay: "1999-10-15",
+        ...({ requestedBy: "secret-user", email: "a@b.com" } as Record<
+          string,
+          unknown
+        >),
+      },
+      10_000,
+    );
+
+    const raw = backing.get(TMDB_ROW_META_KEY) ?? "";
+    expect(raw).not.toContain("secret-user");
+    expect(raw).not.toContain("a@b.com");
+
+    // New storage wrapper simulates cold app launch parsing persisted JSON.
+    const s2: RowMetadataStorage = {
+      getString: (k) => backing.get(k),
+      set: (k, v) => {
+        backing.set(k, v);
+      },
+    };
+    expect(getCachedRowMetadata(s2, "movie", 550, 10_001)).toEqual({
+      title: "Fight Club",
+      year: 1999,
+      posterPath: "/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg",
+      availabilityDay: "1999-10-15",
+    });
+    expect(hasFreshRowMetadata(s2, "movie", 550, 10_001)).toBe(true);
+    expect(
+      hasFreshRowMetadata(s2, "movie", 550, 10_000 + ROW_META_TTL_MS + 1),
+    ).toBe(false);
+  });
+
+  test("caps at ROW_META_MAX_ENTRIES (250) with LRU eviction", () => {
+    const store = memoryStorage();
+    const entries = Array.from(
+      { length: ROW_META_MAX_ENTRIES + 5 },
+      (_, i) => ({
+        type: "movie",
+        tmdbId: i + 1,
+        metadata: {
+          title: `Movie ${i + 1}`,
+          year: 2024,
+          posterPath: `/p${i + 1}.jpg`,
+          availabilityDay: null,
+        },
+      }),
+    );
+    setCachedRowMetadataBatch(store, entries, 1000);
+    // Oldest 5 evicted; newest 250 kept.
+    expect(getCachedRowMetadata(store, "movie", 1, 1001)).toBeUndefined();
+    expect(getCachedRowMetadata(store, "movie", 5, 1001)).toBeUndefined();
+    expect(getCachedRowMetadata(store, "movie", 6, 1001)?.title).toBe(
+      "Movie 6",
+    );
+    expect(
+      getCachedRowMetadata(store, "movie", ROW_META_MAX_ENTRIES + 5, 1001)
+        ?.title,
+    ).toBe(`Movie ${ROW_META_MAX_ENTRIES + 5}`);
   });
 });

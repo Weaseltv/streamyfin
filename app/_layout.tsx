@@ -11,18 +11,23 @@ import "@/augmentations";
 import { ActionSheetProvider } from "@expo/react-native-action-sheet";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import NetInfo from "@react-native-community/netinfo";
-import { onlineManager, QueryClient } from "@tanstack/react-query";
-import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
+import {
+  hydrate,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import * as BackgroundTask from "expo-background-task";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { Image } from "expo-image";
 import { DarkTheme, ThemeProvider } from "expo-router/react-navigation";
-import { AppState, Platform } from "react-native";
+import { AppState, InteractionManager, Platform } from "react-native";
 import { AppUpdatePrompt } from "@/components/AppUpdatePrompt";
 import { ConfirmDeleteHost } from "@/components/common/ConfirmDeleteHost";
 import { GlobalModal } from "@/components/GlobalModal";
 import { PendingAccountSaveModal } from "@/components/PendingAccountSaveModal";
+import { Freshness } from "@/constants/queryFreshness";
 import { useOpenRequestRow } from "@/hooks/useRequestStatus";
 import { enableTVMenuKeyInterception } from "@/hooks/useTVBackHandler";
 import i18n from "@/i18n";
@@ -55,10 +60,11 @@ import {
   writeToLog,
 } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
-import { markNavStart } from "@/utils/navTiming";
+import { markNavStartAt } from "@/utils/navTiming";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import {
   createOfflinePersister,
-  isOfflineCatalogKey,
+  offlineCacheScope,
 } from "@/utils/query/offlinePersistence";
 import { playbackRefreshQueue } from "@/utils/query/playbackRefresh";
 import {
@@ -66,6 +72,10 @@ import {
   onRequestNotificationReceived,
 } from "@/utils/requestStatus/native/pushHandling";
 import { isRequestKind } from "@/utils/requestStatus/pushPayload";
+import {
+  isPlayerRouteAtom,
+  resumeSnowfallAfterTransition,
+} from "@/utils/snowfallTransition";
 
 const Notifications = !Platform.isTV ? require("expo-notifications") : null;
 
@@ -129,13 +139,15 @@ if (!Platform.isTV) {
   });
 }
 
+const APP_START_MS = performance.now();
+
 // Keep the splash screen visible while we fetch resources
 SplashScreen.preventAutoHideAsync();
-markNavStart("home-cold", "cold");
+markNavStartAt("home-cold", "cold", APP_START_MS);
 
 // Set the animation options. This is optional.
 SplashScreen.setOptions({
-  duration: 500,
+  duration: 150,
   fade: true,
 });
 
@@ -258,7 +270,9 @@ const checkAndRequestPermissions = async () => {
 };
 
 export default function RootLayout() {
-  Appearance.setColorScheme("dark");
+  useEffect(() => {
+    Appearance.setColorScheme("dark");
+  }, []);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -296,10 +310,10 @@ onlineManager.setEventListener((setOnline) => {
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 0, // Always stale - triggers background refetch on mount
+      staleTime: Freshness.default, // Tiered freshness; WebSocket + PlaybackRefreshQueue push invalidations
       gcTime: 1000 * 60 * 60 * 24, // 24 hours - keep in cache for offline
       networkMode: "offlineFirst", // Return cache first, refetch if online
-      refetchOnMount: true, // Refetch when component mounts
+      refetchOnMount: true, // Refetch when stale on mount
       refetchOnReconnect: true, // Refetch when network reconnects
       refetchOnWindowFocus: false, // Not needed for mobile
       retry: (failureCount) => {
@@ -314,6 +328,8 @@ const queryClient = new QueryClient({
 });
 
 // Query snapshots are separate from the authoritative downloads store.
+// Scoped per authenticated user (and kid ceiling) with lazy dirty-flag
+// dehydration inside InteractionManager.runAfterInteractions when idle.
 const mmkvPersister = createOfflinePersister(
   {
     getItem: (key) => storage.getString(key) ?? null,
@@ -324,14 +340,136 @@ const mmkvPersister = createOfflinePersister(
     gate: playbackRefreshQueue(queryClient),
     // Phones save Home's rows ahead of visited titles; TV keeps its order.
     order: Platform.isTV ? "visitedFirst" : "homeFirst",
+    queryClient,
+    scoped: true,
     scheduleIdle: (callback) => {
-      const handle = requestIdleCallback(callback, { timeout: 5000 });
-      return () => cancelIdleCallback(handle);
+      let idleHandle: number | undefined;
+      let cancelled = false;
+      const interaction = InteractionManager.runAfterInteractions(() => {
+        if (cancelled) return;
+        if (typeof requestIdleCallback === "function") {
+          idleHandle = requestIdleCallback(
+            () => {
+              idleHandle = undefined;
+              if (!cancelled) callback();
+            },
+            { timeout: 5000 },
+          );
+        } else {
+          callback();
+        }
+      });
+      return () => {
+        cancelled = true;
+        interaction.cancel();
+        if (
+          idleHandle !== undefined &&
+          typeof cancelIdleCallback === "function"
+        ) {
+          cancelIdleCallback(idleHandle);
+        }
+      };
     },
   },
 );
 
-function Layout() {
+// Synchronously hydrate the authenticated user's scoped MMKV cache before
+// first render (eliminating PersistQueryClientProvider's `isRestoring` pause).
+// Multi-profile, kid, and PIN-protected phones start with null api/user atoms
+// so nothing is hydrated here until `publishPhoneProfile` finishes live checks.
+{
+  const bootApi = store.get(apiAtom);
+  const bootUser = store.get(userAtom);
+  if (bootApi?.basePath && bootUser?.Id && !isPhoneKid(bootUser)) {
+    const scope = offlineCacheScope(bootApi.basePath, bootUser.Id);
+    if (scope) {
+      mmkvPersister.setActiveScope(scope);
+      const restored = mmkvPersister.restoreClientForScope(scope);
+      if (restored?.clientState) {
+        hydrate(queryClient, restored.clientState);
+      }
+    }
+  }
+}
+
+mmkvPersister.subscribeQueryClient(queryClient);
+
+const ROOT_SCREEN_LISTENERS = ({
+  navigation,
+}: {
+  navigation: { getState: () => { routes: { name: string }[] } };
+}) => ({
+  state: () => {
+    const hasPlayer = navigation
+      .getState()
+      .routes.some((route) => route.name === "(auth)/player");
+    if (store.get(isPlayerRouteAtom) !== hasPlayer) {
+      store.set(isPlayerRouteAtom, hasPlayer);
+    }
+  },
+  transitionEnd: () => {
+    resumeSnowfallAfterTransition();
+    const hasPlayer = navigation
+      .getState()
+      .routes.some((route) => route.name === "(auth)/player");
+    if (store.get(isPlayerRouteAtom) !== hasPlayer) {
+      store.set(isPlayerRouteAtom, hasPlayer);
+    }
+    // Also covers a route replacement/logout: release only
+    // after a real native transition and when no player remains.
+    if (!hasPlayer) {
+      playbackRefreshQueue(queryClient).close();
+    }
+  },
+});
+
+const TOAST_OPTIONS = {
+  style: {
+    backgroundColor: "#262626",
+    borderColor: "#363639",
+    borderWidth: 1,
+  },
+  titleStyle: {
+    color: "white",
+  },
+};
+
+const TABS_SCREEN_OPTIONS = {
+  freezeOnBlur: !Platform.isTV,
+  headerShown: false,
+  title: "",
+  header: () => null,
+};
+
+const PLAYER_SCREEN_OPTIONS = {
+  headerShown: false,
+  title: "",
+  header: () => null,
+};
+
+const LOGIN_SCREEN_OPTIONS = {
+  headerShown: Platform.isTV,
+  title: "",
+  headerTransparent: Platform.OS === "ios",
+};
+
+const TV_MODAL_OPTIONS = {
+  headerShown: false,
+  presentation: "transparentModal" as const,
+  animation: "fade" as const,
+};
+
+function KeyedItemActionSheetHost() {
+  const user = useAtomValue(userAtom);
+  return <ItemActionSheetHost key={user?.Id ?? "signed-out"} />;
+}
+
+/**
+ * Leaf for volatile root session subscriptions (language, notifications,
+ * AppState background flush, TV menu key) so `Layout` never re-renders after
+ * mount.
+ */
+function RootSessionEffects() {
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "background" || state === "inactive") mmkvPersister.flush();
@@ -351,7 +489,7 @@ function Layout() {
   useEffect(() => {
     const language = preferedLanguage ?? getLocales()[0].languageCode ?? "en";
     if (i18n.language !== language) void i18n.changeLanguage(language);
-  }, [preferedLanguage, i18n]);
+  }, [preferedLanguage]);
 
   useNotificationObserver();
 
@@ -575,22 +713,14 @@ function Layout() {
     }
   }, [router]);
 
+  return null;
+}
+
+function Layout() {
   return (
-    <PersistQueryClientProvider
-      client={queryClient}
-      persistOptions={{
-        persister: mmkvPersister,
-        maxAge: 1000 * 60 * 60 * 24, // 24 hours max cache age
-        dehydrateOptions: {
-          shouldDehydrateQuery: (query) => {
-            if (query.state.status !== "success") return false;
-            if (query.options.gcTime === 0) return false;
-            return isOfflineCatalogKey(query.queryKey);
-          },
-        },
-      }}
-    >
-      <JellyfinProvider>
+    <QueryClientProvider client={queryClient}>
+      <JellyfinProvider offlinePersister={mmkvPersister}>
+        <RootSessionEffects />
         <InactivityProvider>
           <WifiSsidProvider>
             <ServerUrlProvider>
@@ -605,135 +735,61 @@ function Layout() {
                               <IntroSheetProvider>
                                 <ThemeProvider value={DarkTheme}>
                                   <SystemBars style='light' hidden={false} />
-                                  <ItemActionSheetHost
-                                    key={user?.Id ?? "signed-out"}
-                                  />
+                                  <KeyedItemActionSheetHost />
                                   <Stack
                                     initialRouteName='(auth)/(tabs)'
-                                    screenListeners={({ navigation }) => ({
-                                      transitionEnd: () => {
-                                        // Also covers a route replacement/logout: release only
-                                        // after a real native transition and when no player remains.
-                                        if (
-                                          !navigation
-                                            .getState()
-                                            .routes.some(
-                                              (route) =>
-                                                route.name === "(auth)/player",
-                                            )
-                                        ) {
-                                          playbackRefreshQueue(
-                                            queryClient,
-                                          ).close();
-                                        }
-                                      },
-                                    })}
+                                    screenListeners={ROOT_SCREEN_LISTENERS}
                                   >
                                     <Stack.Screen
                                       name='(auth)/(tabs)'
-                                      options={{
-                                        freezeOnBlur: !Platform.isTV,
-                                        headerShown: false,
-                                        title: "",
-                                        header: () => null,
-                                      }}
+                                      options={TABS_SCREEN_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='(auth)/player'
-                                      options={{
-                                        headerShown: false,
-                                        title: "",
-                                        header: () => null,
-                                      }}
+                                      options={PLAYER_SCREEN_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='login'
-                                      options={{
-                                        headerShown: Platform.isTV,
-                                        title: "",
-                                        headerTransparent:
-                                          Platform.OS === "ios",
-                                      }}
+                                      options={LOGIN_SCREEN_OPTIONS}
                                     />
                                     <Stack.Screen name='+not-found' />
                                     <Stack.Screen
                                       name='(auth)/tv-option-modal'
-                                      options={{
-                                        headerShown: false,
-                                        presentation: "transparentModal",
-                                        animation: "fade",
-                                      }}
+                                      options={TV_MODAL_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='(auth)/tv-subtitle-modal'
-                                      options={{
-                                        headerShown: false,
-                                        presentation: "transparentModal",
-                                        animation: "fade",
-                                      }}
+                                      options={TV_MODAL_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='(auth)/tv-request-modal'
-                                      options={{
-                                        headerShown: false,
-                                        presentation: "transparentModal",
-                                        animation: "fade",
-                                      }}
+                                      options={TV_MODAL_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='(auth)/tv-season-select-modal'
-                                      options={{
-                                        headerShown: false,
-                                        presentation: "transparentModal",
-                                        animation: "fade",
-                                      }}
+                                      options={TV_MODAL_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='(auth)/tv-series-season-modal'
-                                      options={{
-                                        headerShown: false,
-                                        presentation: "transparentModal",
-                                        animation: "fade",
-                                      }}
+                                      options={TV_MODAL_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='tv-account-action-modal'
-                                      options={{
-                                        headerShown: false,
-                                        presentation: "transparentModal",
-                                        animation: "fade",
-                                      }}
+                                      options={TV_MODAL_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='tv-account-select-modal'
-                                      options={{
-                                        headerShown: false,
-                                        presentation: "transparentModal",
-                                        animation: "fade",
-                                      }}
+                                      options={TV_MODAL_OPTIONS}
                                     />
                                     <Stack.Screen
                                       name='(auth)/tv-user-switch-modal'
-                                      options={{
-                                        headerShown: false,
-                                        presentation: "transparentModal",
-                                        animation: "fade",
-                                      }}
+                                      options={TV_MODAL_OPTIONS}
                                     />
                                   </Stack>
                                   <ChristmasSnowfall />
                                   <Toaster
                                     duration={4000}
-                                    toastOptions={{
-                                      style: {
-                                        backgroundColor: "#262626",
-                                        borderColor: "#363639",
-                                        borderWidth: 1,
-                                      },
-                                      titleStyle: {
-                                        color: "white",
-                                      },
-                                    }}
+                                    toastOptions={TOAST_OPTIONS}
                                     closeButton
                                   />
                                   {!Platform.isTV && <GlobalModal />}
@@ -763,6 +819,6 @@ function Layout() {
           </WifiSsidProvider>
         </InactivityProvider>
       </JellyfinProvider>
-    </PersistQueryClientProvider>
+    </QueryClientProvider>
   );
 }

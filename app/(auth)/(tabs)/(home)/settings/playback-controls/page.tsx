@@ -1,5 +1,4 @@
 import { GestureControls } from "@/components/settings/GestureControls";
-import { MediaProvider } from "@/components/settings/MediaContext";
 import { MediaToggles } from "@/components/settings/MediaToggles";
 import { MpvBufferSettings } from "@/components/settings/MpvBufferSettings";
 import { MpvVoSettings } from "@/components/settings/MpvVoSettings";
@@ -19,13 +18,11 @@ export default function PlaybackControlsPage() {
   return (
     <SettingsScrollPage>
       <VideoPlayerSelector />
-      <MediaProvider>
-        <MediaToggles />
-        <GestureControls />
-        <PlaybackControlsSettings />
-        <MpvBufferSettings />
-        <MpvVoSettings />
-      </MediaProvider>
+      <MediaToggles />
+      <GestureControls />
+      <PlaybackControlsSettings />
+      <MpvBufferSettings />
+      <MpvVoSettings />
     </SettingsScrollPage>
   );
 }

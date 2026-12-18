@@ -37,19 +37,29 @@ export function ReadyBackdrop({ images }: { images: string[] }) {
       }, 20_000);
       return () => clearTimeout(timeout);
     }
-    const timer = setTimeout(
-      () => {
+    if (!state.visible) {
+      // Initial frame: pick the first image immediately with no 0ms timer delay.
+      if (images.length > 0) {
         loadedUri.current = null;
-        opacity.setValue(0);
         setState((previous) => nextBackdrop(previous, images));
-      },
-      state.visible ? 5_000 : 0,
-    );
+      }
+      return;
+    }
+    const timer = setTimeout(() => {
+      loadedUri.current = null;
+      opacity.setValue(0);
+      setState((previous) => nextBackdrop(previous, images));
+    }, 5_000);
     return () => clearTimeout(timer);
   }, [state.pending, state.visible, images]);
   const loaded = (uri: string) => {
     if (current.current.pending !== uri || animating.current) return;
     loadedUri.current = uri;
+    // Initial frame commits immediately without a 250ms opacity fade.
+    if (current.current.visible === null) {
+      setState((previous) => finishBackdrop(previous, uri, true));
+      return;
+    }
     animating.current = true;
     opacity.setValue(0);
     Animated.timing(opacity, {
@@ -82,12 +92,16 @@ export function ReadyBackdrop({ images }: { images: string[] }) {
             pointerEvents='none'
             style={[
               StyleSheet.absoluteFill,
-              { opacity: uri === state.pending ? opacity : 1 },
+              {
+                opacity:
+                  uri === state.pending && state.visible !== null ? opacity : 1,
+              },
             ]}
           >
             <Image
               source={{ uri }}
               recyclingKey={uri}
+              transition={0}
               contentFit='cover'
               style={StyleSheet.absoluteFill}
               onLoad={() => {

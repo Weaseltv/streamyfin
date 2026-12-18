@@ -1,6 +1,12 @@
 import { Stack, Tabs, useSegments } from "expo-router";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect, useMemo } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { SystemBars } from "react-native-edge-to-edge";
@@ -31,6 +37,78 @@ import {
 } from "@/utils/profiles/phoneProfiles";
 
 const IS_ANDROID_TV = Platform.isTV && Platform.OS === "android";
+
+const renderTabBar: ComponentProps<typeof Tabs>["tabBar"] = (props) => (
+  <NeonTabBar {...props} />
+);
+
+const TAB_SCREEN_OPTIONS: ComponentProps<typeof Tabs>["screenOptions"] = {
+  headerShown: false,
+  lazy: true,
+  freezeOnBlur: true,
+  sceneStyle: { backgroundColor: NeonBoard.stage },
+};
+
+const HOME_TAB_LISTENERS = {
+  tabPress: () => {
+    eventBus.emit("scrollToTop");
+  },
+};
+
+const SEARCH_TAB_LISTENERS = {
+  tabPress: () => {
+    eventBus.emit("searchTabPressed");
+  },
+};
+
+const REQUESTS_TAB_LISTENERS: ComponentProps<typeof Tabs.Screen>["listeners"] =
+  ({ navigation }) => ({
+    tabPress: () => {
+      if (!navigation.isFocused()) return;
+      navigation.navigate("(requests)", { screen: "index" });
+      eventBus.emit("requestsTabPressed");
+    },
+  });
+
+/**
+ * Isolated leaf for WeaselPlex Seerr auto-connect so `TabLayout` never
+ * subscribes to full `useSettings()` or Seerr atoms.
+ */
+function WeaselSeerrAutoConnectController() {
+  useWeaselSeerrAutoConnect();
+  return null;
+}
+
+/**
+ * Isolated leaf that redirects away from `(requests)` if it becomes hidden
+ * (sign-out, kid profile) without forcing `TabLayout` to subscribe to
+ * `useSegments()` on every adult navigation.
+ */
+function RequestsTabRedirectGuard() {
+  const segments = useSegments();
+  const requestsVisible = useAtomValue(requestsTabVisibleAtom);
+  const router = useRouter();
+  const onRequestsTab = (segments as string[]).includes("(requests)");
+
+  useEffect(() => {
+    if (!IS_ANDROID_TV && onRequestsTab && !requestsVisible) {
+      router.replace("/(auth)/(tabs)/(home)");
+    }
+  }, [onRequestsTab, requestsVisible, router]);
+
+  return null;
+}
+
+/**
+ * Synchronous route guard for kid profiles: blocks rendering any adult-only
+ * route synchronously on the very frame it would mount, while leaving adult
+ * sessions completely free of `useSegments()` re-renders in `TabLayout`.
+ */
+function KidRouteBlocker({ children }: { children: ReactNode }) {
+  const segments = useSegments();
+  if (isAdultOnlyRoute(segments)) return null;
+  return <>{children}</>;
+}
 
 function TVTabLayout() {
   const { settings } = useSettings();
@@ -131,110 +209,90 @@ function TVTabLayout() {
  */
 export default function TabLayout() {
   const { t } = useTranslation();
-  const router = useRouter();
-  const segments = useSegments();
-  const requestsVisible = useAtomValue(requestsTabVisibleAtom);
   const user = useAtomValue(userAtom);
-  const onRequestsTab = (segments as string[]).includes("(requests)");
 
   // Must be called before any conditional return (rules of hooks)
   useTVHomeBackHandler();
-  // WeaselPlex: silently connect the pinned Seerr server with the Jellyfin
-  // session, so requesting works after one Quick Connect sign-in. Here, above
-  // the TV/phone split, so every form factor provisions the same way.
-  useWeaselSeerrAutoConnect();
 
-  // The Requests tab stopped being shown while open (sign-out, a kid profile):
-  // leave it, as TVTabLayout does for a hidden tab. Checked on every change,
-  // not only when visibility changes; the stack's own guard covers nested pages.
-  useEffect(() => {
-    if (!IS_ANDROID_TV && onRequestsTab && !requestsVisible) {
-      router.replace("/(auth)/(tabs)/(home)");
-    }
-  }, [onRequestsTab, requestsVisible, router]);
+  const homeOptions = useMemo(() => ({ title: t("tabs.home") }), [t]);
+  const searchOptions = useMemo(() => ({ title: t("tabs.search") }), [t]);
+  const favoritesOptions = useMemo(() => ({ title: t("tabs.favorites") }), [t]);
+  const requestsOptions = useMemo(() => ({ title: t("tabs.requests") }), [t]);
+  const librariesOptions = useMemo(() => ({ title: t("tabs.library") }), [t]);
+  const watchlistsOptions = useMemo(
+    () => ({ title: t("watchlists.title"), href: null as null }),
+    [t],
+  );
+  const customLinksOptions = useMemo(
+    () => ({ title: t("tabs.custom_links"), href: null as null }),
+    [t],
+  );
+  const settingsOptions = useMemo(
+    () => ({ title: t("tabs.settings"), href: null as null }),
+    [t],
+  );
 
-  if (
-    phoneProfilesEnabled &&
-    (!user || (isPhoneKid(user) && isAdultOnlyRoute(segments)))
-  )
-    return null;
-
-  if (IS_ANDROID_TV) {
-    return <TVTabLayout />;
+  if (phoneProfilesEnabled && !user) {
+    return <WeaselSeerrAutoConnectController />;
   }
 
-  return (
+  if (IS_ANDROID_TV) {
+    return (
+      <>
+        <WeaselSeerrAutoConnectController />
+        <TVTabLayout />
+      </>
+    );
+  }
+
+  const tabsTree = (
     <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
       <SystemBars hidden={false} style='light' />
+      <RequestsTabRedirectGuard />
       {/* tvOS renders this branch too; request status is phones only. */}
       {!Platform.isTV && <RequestPolicyRunner />}
       {!Platform.isTV && <RequestStatusCoordinator />}
       {!Platform.isTV && <RequestLiveController />}
       {!Platform.isTV && <RequestPushController />}
-      <Tabs
-        tabBar={(props) => <NeonTabBar {...props} />}
-        screenOptions={{
-          headerShown: false,
-          lazy: true,
-          freezeOnBlur: true,
-          sceneStyle: { backgroundColor: NeonBoard.stage },
-        }}
-      >
+      <Tabs tabBar={renderTabBar} screenOptions={TAB_SCREEN_OPTIONS}>
         <Tabs.Screen redirect name='index' />
         <Tabs.Screen
-          listeners={{
-            tabPress: () => {
-              eventBus.emit("scrollToTop");
-            },
-          }}
+          listeners={HOME_TAB_LISTENERS}
           name='(home)'
-          options={{ title: t("tabs.home") }}
+          options={homeOptions}
         />
         <Tabs.Screen
-          listeners={{
-            tabPress: () => {
-              eventBus.emit("searchTabPressed");
-            },
-          }}
+          listeners={SEARCH_TAB_LISTENERS}
           name='(search)'
-          options={{ title: t("tabs.search") }}
+          options={searchOptions}
         />
-        <Tabs.Screen
-          name='(favorites)'
-          options={{ title: t("tabs.favorites") }}
-        />
+        <Tabs.Screen name='(favorites)' options={favoritesOptions} />
         <Tabs.Screen
           // Pressing Requests while it is open returns to the queue, even from
           // a title page inside it, and clears the request search (plan 5.6).
-          listeners={({ navigation }) => ({
-            tabPress: () => {
-              if (!navigation.isFocused()) return;
-              navigation.navigate("(requests)", { screen: "index" });
-              eventBus.emit("requestsTabPressed");
-            },
-          })}
+          listeners={REQUESTS_TAB_LISTENERS}
           name='(requests)'
-          options={{ title: t("tabs.requests") }}
+          options={requestsOptions}
         />
-        <Tabs.Screen
-          name='(libraries)'
-          options={{ title: t("tabs.library") }}
-        />
-        <Tabs.Screen
-          name='(watchlists)'
-          options={{ title: t("watchlists.title"), href: null }}
-        />
-        <Tabs.Screen
-          name='(custom-links)'
-          options={{ title: t("tabs.custom_links"), href: null }}
-        />
-        <Tabs.Screen
-          name='(settings)'
-          options={{ title: t("tabs.settings"), href: null }}
-        />
+        <Tabs.Screen name='(libraries)' options={librariesOptions} />
+        <Tabs.Screen name='(watchlists)' options={watchlistsOptions} />
+        <Tabs.Screen name='(custom-links)' options={customLinksOptions} />
+        <Tabs.Screen name='(settings)' options={settingsOptions} />
       </Tabs>
       {/* "Request sent" (and, from pull request 6, request updates) above the bar. */}
       {!Platform.isTV && <RequestUpdateBanner />}
     </View>
+  );
+
+  // Synchronous kid guard: never renders an adult-only route frame for kids.
+  return (
+    <>
+      <WeaselSeerrAutoConnectController />
+      {phoneProfilesEnabled && isPhoneKid(user) ? (
+        <KidRouteBlocker>{tabsTree}</KidRouteBlocker>
+      ) : (
+        tabsTree
+      )}
+    </>
   );
 }
