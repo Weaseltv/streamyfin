@@ -150,7 +150,11 @@ export const LibraryItemCard: React.FC<Props> = memo(function LibraryItemCard({
     () => [ICON_BOX_BASE_STYLE, { borderColor: accent }],
     [accent],
   );
-  const chevronStyle = useMemo(() => glyphGlow(accent), [accent]);
+  // Omit filter dropShadow on Android (avoids 5-stage API 31+ RenderEffect blur per row).
+  const chevronStyle = useMemo(
+    () => (Platform.OS === "android" ? undefined : glyphGlow(accent)),
+    [accent],
+  );
 
   return (
     <TouchableItemRouter

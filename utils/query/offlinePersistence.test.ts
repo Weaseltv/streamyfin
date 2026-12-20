@@ -6,9 +6,12 @@ import {
   isOfflineCatalogKey,
   OFFLINE_CACHE_KEY,
   OFFLINE_CACHE_LIMITS,
+  offlineCacheBootKey,
   offlineCacheKeyForScope,
   offlineCacheScope,
+  offlineCacheWarmKey,
   serializeOfflineCache,
+  serializeOfflineCacheTiers,
   shouldDehydrateOfflineQuery,
   shouldMarkOfflineCacheDirty,
 } from "./offlinePersistence";
@@ -416,7 +419,9 @@ describe("what is saved first when the cache is over a limit", () => {
       persister.persistClient(client);
       persister.flush();
       expect(
-        homeRows(savedKeys(storage.values.get(OFFLINE_CACHE_KEY))),
+        homeRows(
+          savedKeys(storage.values.get(offlineCacheBootKey(OFFLINE_CACHE_KEY))),
+        ),
       ).toHaveLength(expected);
       const restored = persister.restoreClient() as PersistedClient;
       expect(restored.clientState.queries).toHaveLength(
@@ -745,11 +750,11 @@ describe("scoped persistence, gcTime:0 guard, priority tiers, and dirty-flag flu
     persister.flush();
     expect(storage.writes).toBe(0);
 
-    // User A signs in
+    // User A signs in (live has one :warm item + one :boot home query → 2 tier writes)
     persister.setActiveScope(adultScopeA);
     live.setQueryData(["home", "userViews", "user-a"], [{ Id: "lib-a" }]);
     persister.flush();
-    expect(storage.writes).toBe(1);
+    expect(storage.writes).toBe(2);
 
     // Switching out of User A: flush -> setActiveScope(null) -> queryClient.clear()
     persister.flush();
@@ -826,5 +831,403 @@ describe("scoped persistence, gcTime:0 guard, priority tiers, and dirty-flag flu
     expect(dehydrateCalls).toBe(2);
     expect(storage.writes).toBe(1);
     live.clear();
+  });
+});
+
+describe("two-tier :boot / :warm offline cache split", () => {
+  test("splits Priority 0+1 into :boot and Priority 2+3 into :warm within shared budget", () => {
+    const now = Date.now();
+    const client = snapshot([
+      {
+        key: ["home", "continueAndNextUp"],
+        data: [{ Id: "c1" }],
+        updatedAt: now,
+      },
+      {
+        key: ["home", "userViews", "u1"],
+        data: [{ Id: "v1" }],
+        updatedAt: now,
+      },
+      {
+        key: ["kidHome", "continue", "s"],
+        data: [{ Id: "k1" }],
+        updatedAt: now,
+      },
+      { key: ["library-count", "s", "u1", "movies"], data: 42, updatedAt: now },
+      {
+        key: ["recentlyAddedNewCount", "s", "u1", "show-1"],
+        data: 3,
+        updatedAt: now,
+      },
+      { key: ["item", "m1"], data: { Id: "m1" }, updatedAt: now },
+      { key: ["series", "s1"], data: { Id: "s1" }, updatedAt: now },
+      {
+        key: ["library-recommended", "released", "movies"],
+        data: [1],
+        updatedAt: now,
+      },
+      { key: ["favorites", "u1"], data: [2], updatedAt: now },
+    ]);
+
+    const { boot, warm } = serializeOfflineCacheTiers(client, now, "homeFirst");
+    expect(boot).toBeDefined();
+    expect(warm).toBeDefined();
+    expect((boot?.length ?? 0) + (warm?.length ?? 0)).toBeLessThanOrEqual(
+      OFFLINE_CACHE_LIMITS.characters,
+    );
+
+    const bootRoots = JSON.parse(boot!).clientState.queries.map(
+      (q: { queryKey: string[] }) => q.queryKey[0],
+    );
+    const warmRoots = JSON.parse(warm!).clientState.queries.map(
+      (q: { queryKey: string[] }) => q.queryKey[0],
+    );
+    expect(bootRoots.sort()).toEqual([
+      "home",
+      "home",
+      "kidHome",
+      "library-count",
+      "recentlyAddedNewCount",
+    ]);
+    expect(warmRoots.sort()).toEqual([
+      "favorites",
+      "item",
+      "library-recommended",
+      "series",
+    ]);
+  });
+
+  test("restoreBootClientForScope never reads :warm, and ensureWarmCacheHydrated hydrates once without dirtying or overwriting fresher live data", () => {
+    const readKeys: string[] = [];
+    const base = fakeStorage();
+    const storage = {
+      ...base,
+      getItem: (key: string) => {
+        readKeys.push(key);
+        return base.getItem(key);
+      },
+    };
+    const scope = offlineCacheScope("https://media.example", "user-a")!;
+    const baseKey = offlineCacheKeyForScope(scope);
+    const bootKey = offlineCacheBootKey(baseKey);
+    const warmKey = offlineCacheWarmKey(baseKey);
+
+    const writer = makePersister(storage, { scoped: true });
+    writer.setActiveScope(scope);
+    const now = Date.now();
+    writer.persistClient(
+      snapshot([
+        {
+          key: ["home", "userViews", "user-a"],
+          data: ["movies"],
+          updatedAt: now - 5_000,
+        },
+        {
+          key: ["item", "m1"],
+          data: { Id: "m1", Name: "Stale" },
+          updatedAt: now - 5_000,
+        },
+        {
+          key: ["series", "s1"],
+          data: { Id: "s1", Name: "CachedShow" },
+          updatedAt: now - 5_000,
+        },
+      ]),
+    );
+    writer.flush();
+    expect(base.values.has(bootKey)).toBe(true);
+    expect(base.values.has(warmKey)).toBe(true);
+    expect(base.values.has(baseKey)).toBe(false);
+
+    // Cold boot: restore :boot synchronously — must never touch :warm
+    readKeys.length = 0;
+    const live = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    const reader = makePersister(storage, { scoped: true, queryClient: live });
+    const unsub = reader.subscribeQueryClient(live);
+    disposers.push(unsub);
+    reader.setActiveScope(scope);
+
+    const boot = reader.restoreBootClientForScope(scope);
+    expect(boot?.clientState.queries.map((q) => q.queryKey)).toEqual([
+      ["home", "userViews", "user-a"],
+    ]);
+    expect(readKeys).toEqual([bootKey]);
+
+    // User fetches fresher live data for m1 before :warm hydrates
+    live.setQueryData(
+      ["item", "m1"],
+      { Id: "m1", Name: "Fresh" },
+      { updatedAt: now },
+    );
+
+    // Refuses to hydrate for a different scope
+    expect(
+      reader.ensureWarmCacheHydrated(
+        live,
+        offlineCacheScope("https://media.example", "user-b")!,
+      ),
+    ).toBe(false);
+
+    // Hydrates :warm once for the active scope
+    const writesBeforeWarm = base.writes;
+    expect(reader.ensureWarmCacheHydrated(live, scope)).toBe(true);
+    expect(reader.ensureWarmCacheHydrated(live, scope)).toBe(false);
+    // Preserves fresher live data and adds cached series
+    expect(live.getQueryData(["item", "m1"])).toEqual({
+      Id: "m1",
+      Name: "Fresh",
+    });
+    expect(live.getQueryData(["series", "s1"])).toEqual({
+      Id: "s1",
+      Name: "CachedShow",
+    });
+
+    // Hydrating :warm alone should not have scheduled or caused extra writes
+    expect(base.writes).toBe(writesBeforeWarm);
+
+    // Merged restoreClientForScope still returns both tiers
+    const merged = reader.restoreClientForScope(scope);
+    expect(merged?.clientState.queries).toHaveLength(3);
+    live.clear();
+  });
+
+  test("early flush before :warm hydration preserves :warm on disk, and per-tier dirty tracking skips unchanged tier writes", () => {
+    const storage = fakeStorage();
+    const scope = offlineCacheScope("https://media.example", "user-a")!;
+    const baseKey = offlineCacheKeyForScope(scope);
+    const bootKey = offlineCacheBootKey(baseKey);
+    const warmKey = offlineCacheWarmKey(baseKey);
+
+    // Seed both tiers on disk from prior session
+    const writer = makePersister(storage, { scoped: true });
+    writer.setActiveScope(scope);
+    writer.persistClient(
+      snapshot([
+        { key: ["home", "userViews", "user-a"], data: ["old"] },
+        { key: ["item", "cached-movie"], data: { Id: "cached-movie" } },
+      ]),
+    );
+    writer.flush();
+    expect(storage.values.has(bootKey)).toBe(true);
+    expect(storage.values.has(warmKey)).toBe(true);
+
+    // New session: only :boot hydrated so far; a home query updates and flushes
+    const live = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    const session = makePersister(storage, { scoped: true, queryClient: live });
+    disposers.push(session.subscribeQueryClient(live));
+    session.setActiveScope(scope);
+    const writesStart = storage.writes;
+
+    live.setQueryData(["home", "userViews", "user-a"], ["fresh"]);
+    session.flush();
+    // Only :boot was written (1 write) and existing :warm on disk was preserved!
+    expect(storage.writes).toBe(writesStart + 1);
+    expect(storage.values.has(warmKey)).toBe(true);
+    expect(
+      session
+        .restoreWarmClientForScope(scope)
+        ?.clientState.queries.map((q) => q.queryKey),
+    ).toEqual([["item", "cached-movie"]]);
+
+    // Now hydrate :warm and update a :warm query — only :warm should write (1 write)
+    session.ensureWarmCacheHydrated(live, scope);
+    const writesBeforeItem = storage.writes;
+    live.setQueryData(["item", "new-movie"], { Id: "new-movie" });
+    session.flush();
+    expect(storage.writes).toBe(writesBeforeItem + 1);
+    live.clear();
+  });
+
+  test("migrates legacy single-key snapshots cleanly and removeScope/removeClient delete :boot, :warm, and legacy keys", () => {
+    const storage = fakeStorage();
+    const scopeA = offlineCacheScope("https://media.example", "user-a")!;
+    const scopeB = offlineCacheScope("https://media.example", "user-b")!;
+    const keyA = offlineCacheKeyForScope(scopeA);
+    const keyB = offlineCacheKeyForScope(scopeB);
+
+    // Write legacy single-key snapshot for scopeA
+    storage.values.set(
+      keyA,
+      JSON.stringify(
+        snapshot([
+          { key: ["home", "continueAndNextUp"], data: [1] },
+          { key: ["item", "legacy-item"], data: { Id: "legacy-item" } },
+        ]),
+      ),
+    );
+
+    const persister = makePersister(storage, { scoped: true });
+    // Boot restore reads legacy once and returns only boot queries
+    const bootA = persister.restoreBootClientForScope(scopeA);
+    expect(bootA?.clientState.queries.map((q) => q.queryKey)).toEqual([
+      ["home", "continueAndNextUp"],
+    ]);
+    // Warm restore gets the stashed warm half without losing it
+    const warmA = persister.restoreWarmClientForScope(scopeA);
+    expect(warmA?.clientState.queries.map((q) => q.queryKey)).toEqual([
+      ["item", "legacy-item"],
+    ]);
+
+    // Next save writes tiered keys and removes legacy key
+    persister.setActiveScope(scopeA);
+    persister.persistClient(
+      snapshot([
+        { key: ["home", "continueAndNextUp"], data: [2] },
+        { key: ["item", "migrated-item"], data: { Id: "migrated-item" } },
+      ]),
+    );
+    persister.flush();
+    expect(storage.values.has(keyA)).toBe(false);
+    expect(storage.values.has(offlineCacheBootKey(keyA))).toBe(true);
+    expect(storage.values.has(offlineCacheWarmKey(keyA))).toBe(true);
+
+    // Save scopeB too, plus seed a legacy key for scopeB
+    persister.setActiveScope(scopeB);
+    persister.persistClient(
+      snapshot([
+        { key: ["home", "userViews", "user-b"], data: ["b"] },
+        { key: ["item", "b1"], data: { Id: "b1" } },
+      ]),
+    );
+    persister.flush();
+    storage.values.set(keyB, "stale-legacy");
+
+    // removeScope(scopeB) wipes :boot, :warm, AND legacy for scopeB only
+    persister.removeScope(scopeB);
+    expect(storage.values.has(keyB)).toBe(false);
+    expect(storage.values.has(offlineCacheBootKey(keyB))).toBe(false);
+    expect(storage.values.has(offlineCacheWarmKey(keyB))).toBe(false);
+    // scopeA and unrelated storage keys remain untouched
+    expect(storage.values.has(offlineCacheBootKey(keyA))).toBe(true);
+    expect(storage.values.has(offlineCacheWarmKey(keyA))).toBe(true);
+    expect(storage.values.get("download-records")).toBe("authoritative");
+
+    // removeClient on active scopeA wipes all keys for scopeA
+    persister.setActiveScope(scopeA);
+    storage.values.set(keyA, "stale-legacy-a");
+    persister.removeClient();
+    expect(storage.values.has(keyA)).toBe(false);
+    expect(storage.values.has(offlineCacheBootKey(keyA))).toBe(false);
+    expect(storage.values.has(offlineCacheWarmKey(keyA))).toBe(false);
+    expect(storage.values.get("download-records")).toBe("authoritative");
+  });
+
+  test("early flush with a newly fetched warm query merges persisted :warm instead of wiping it, and legacy warm entries survive early flush", () => {
+    const storage = fakeStorage();
+    const scope = offlineCacheScope("https://media.example", "user-a")!;
+    const baseKey = offlineCacheKeyForScope(scope);
+    const warmKey = offlineCacheWarmKey(baseKey);
+
+    // 1) Seed persisted :boot + :warm on disk from a prior session
+    const writer = makePersister(storage, { scoped: true });
+    writer.setActiveScope(scope);
+    const t0 = Date.now() - 10_000;
+    writer.persistClient(
+      snapshot([
+        { key: ["home", "userViews", "user-a"], data: ["old"], updatedAt: t0 },
+        {
+          key: ["series", "existing-show"],
+          data: { Id: "existing-show" },
+          updatedAt: t0,
+        },
+        {
+          key: ["item", "m1"],
+          data: { Id: "m1", Name: "Old" },
+          updatedAt: t0,
+        },
+      ]),
+    );
+    writer.flush();
+
+    // New session: user immediately taps m1 & backgrounds before async :warm hydration runs
+    const live = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    const session = makePersister(storage, { scoped: true, queryClient: live });
+    disposers.push(session.subscribeQueryClient(live));
+    session.setActiveScope(scope);
+
+    live.setQueryData(
+      ["item", "m1"],
+      { Id: "m1", Name: "Fresh" },
+      { updatedAt: Date.now() },
+    );
+    session.flush();
+
+    // Persisted :warm must contain BOTH the prior cached series AND the fresher m1
+    const restoredWarm = session.restoreWarmClientForScope(scope);
+    const warmByKey = new Map(
+      (restoredWarm?.clientState.queries ?? []).map((q) => [
+        JSON.stringify(q.queryKey),
+        q.state.data,
+      ]),
+    );
+    expect(warmByKey.get(JSON.stringify(["series", "existing-show"]))).toEqual({
+      Id: "existing-show",
+    });
+    expect(warmByKey.get(JSON.stringify(["item", "m1"]))).toEqual({
+      Id: "m1",
+      Name: "Fresh",
+    });
+    live.clear();
+
+    // 2) Legacy single-key upgrade: early :boot-only flush before warm hydration must NOT drop legacy warm half
+    const legacyStorage = fakeStorage();
+    const legacyKey = offlineCacheKeyForScope(scope);
+    legacyStorage.values.set(
+      legacyKey,
+      JSON.stringify(
+        snapshot([
+          { key: ["home", "continueAndNextUp"], data: [1], updatedAt: t0 },
+          {
+            key: ["series", "legacy-show"],
+            data: { Id: "legacy-show" },
+            updatedAt: t0,
+          },
+        ]),
+      ),
+    );
+    const legacyLive = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    const legacySession = makePersister(legacyStorage, {
+      scoped: true,
+      queryClient: legacyLive,
+    });
+    disposers.push(legacySession.subscribeQueryClient(legacyLive));
+    legacySession.setActiveScope(scope);
+
+    // Boot restores only boot tier & stashes legacy warm half
+    const boot = legacySession.restoreBootClientForScope(scope);
+    expect(boot?.clientState.queries.map((q) => q.queryKey)).toEqual([
+      ["home", "continueAndNextUp"],
+    ]);
+    // Early boot-only flush happens before ensureWarmCacheHydrated
+    legacyLive.setQueryData(["home", "continueAndNextUp"], [2]);
+    legacySession.flush();
+
+    // Legacy warm entry must still hydrate cleanly afterwards!
+    expect(legacySession.ensureWarmCacheHydrated(legacyLive, scope)).toBe(true);
+    expect(legacyLive.getQueryData(["series", "legacy-show"])).toEqual({
+      Id: "legacy-show",
+    });
+    // Empty flush before warm hydration on a fresh session must not wipe :warm either
+    const emptyLive = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    const emptySession = makePersister(storage, {
+      scoped: true,
+      queryClient: emptyLive,
+    });
+    emptySession.setActiveScope(scope);
+    emptySession.markDirty();
+    emptySession.flush();
+    expect(storage.values.has(warmKey)).toBe(true);
+    legacyLive.clear();
+    emptyLive.clear();
   });
 });

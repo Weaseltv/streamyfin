@@ -1,6 +1,6 @@
 import { useIsFocused } from "expo-router";
 import { useAtomValue, useSetAtom } from "jotai";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppState } from "react-native";
 import { useNetworkStatus } from "@/providers/NetworkStatusProvider";
@@ -121,12 +121,15 @@ export function useTitleProgress(
     };
   }, [visible, client, selection, mode]);
 
-  return (item?: TitleItem) =>
-    progressForTitle(
-      item,
-      live,
-      answers?.client === client ? answers.values : undefined,
-    );
+  return useCallback(
+    (item?: TitleItem) =>
+      progressForTitle(
+        item,
+        live,
+        answers?.client === client ? answers.values : undefined,
+      ),
+    [live, answers, client],
+  );
 }
 
 let format: ReturnType<typeof createRowFormat> | undefined;

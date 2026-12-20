@@ -65,6 +65,7 @@ import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import {
   createOfflinePersister,
   offlineCacheScope,
+  registerOfflinePersister,
 } from "@/utils/query/offlinePersistence";
 import { playbackRefreshQueue } from "@/utils/query/playbackRefresh";
 import {
@@ -373,10 +374,15 @@ const mmkvPersister = createOfflinePersister(
   },
 );
 
-// Synchronously hydrate the authenticated user's scoped MMKV cache before
-// first render (eliminating PersistQueryClientProvider's `isRestoring` pause).
-// Multi-profile, kid, and PIN-protected phones start with null api/user atoms
-// so nothing is hydrated here until `publishPhoneProfile` finishes live checks.
+registerOfflinePersister(mmkvPersister);
+
+// Synchronously hydrate only the authenticated user's compact `:boot` tier
+// (Home rows, kidHome, userViews, library-count, recentlyAddedNewCount) before
+// Frame 1 so Home paints immediately without parsing ~1 MB of detail/library
+// snapshots. The `:warm` tier hydrates asynchronously after first paint inside
+// RootSessionEffects. Multi-profile, kid, and PIN-protected phones start with
+// null api/user atoms so nothing is hydrated here until `publishPhoneProfile`
+// finishes live checks.
 {
   const bootApi = store.get(apiAtom);
   const bootUser = store.get(userAtom);
@@ -384,7 +390,7 @@ const mmkvPersister = createOfflinePersister(
     const scope = offlineCacheScope(bootApi.basePath, bootUser.Id);
     if (scope) {
       mmkvPersister.setActiveScope(scope);
-      const restored = mmkvPersister.restoreClientForScope(scope);
+      const restored = mmkvPersister.restoreBootClientForScope(scope);
       if (restored?.clientState) {
         hydrate(queryClient, restored.clientState);
       }
@@ -458,6 +464,12 @@ const TV_MODAL_OPTIONS = {
   presentation: "transparentModal" as const,
   animation: "fade" as const,
 };
+
+const NOTIFICATION_CHANNELS_VERSION_KEY = "notificationChannelsVersion";
+const NOTIFICATION_CHANNELS_VERSION = "1";
+const NOTIFICATION_CHANNELS_FALLBACK_MS = 4_000;
+const WARM_CACHE_HYDRATE_DELAY_MS = 150;
+const WARM_CACHE_STARTUP_FALLBACK_MS = 1_500;
 
 function KeyedItemActionSheetHost() {
   const user = useAtomValue(userAtom);
@@ -534,34 +546,114 @@ function RootSessionEffects() {
     }
   }, [api, expoPushToken, sessionKey, user?.Id]);
 
+  // Hydrate the `:warm` offline cache tier asynchronously after Home paints so
+  // large visited detail/library snapshots never block Frame 1.
   useEffect(() => {
-    const createChannels = async () => {
-      if (Platform.OS === "android") {
-        await Notifications?.setNotificationChannelAsync("default", {
-          name: "default",
-        });
+    const scope = mmkvPersister.getActiveScope();
+    if (!scope) return;
 
+    let cancelled = false;
+    let delayTimer: ReturnType<typeof setTimeout> | undefined;
+    let interaction:
+      | ReturnType<typeof InteractionManager.runAfterInteractions>
+      | undefined;
+
+    const scheduleWarmHydration = () => {
+      if (cancelled) return;
+      interaction = InteractionManager.runAfterInteractions(() => {
+        if (cancelled) return;
+        delayTimer = setTimeout(() => {
+          if (!cancelled) {
+            mmkvPersister.ensureWarmCacheHydrated(queryClient, scope);
+          }
+        }, WARM_CACHE_HYDRATE_DELAY_MS);
+      });
+    };
+
+    if (Platform.isTV || (sessionKey && startupReady === sessionKey)) {
+      scheduleWarmHydration();
+      return () => {
+        cancelled = true;
+        interaction?.cancel();
+        if (delayTimer !== undefined) clearTimeout(delayTimer);
+      };
+    }
+
+    const fallbackTimer = setTimeout(
+      scheduleWarmHydration,
+      WARM_CACHE_STARTUP_FALLBACK_MS,
+    );
+    return () => {
+      cancelled = true;
+      clearTimeout(fallbackTimer);
+      interaction?.cancel();
+      if (delayTimer !== undefined) clearTimeout(delayTimer);
+    };
+  }, [
+    api?.basePath,
+    user?.Id,
+    user?.Policy?.MaxParentalRating,
+    sessionKey,
+    startupReady,
+  ]);
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || Platform.isTV) return;
+    if (
+      storage.getString(NOTIFICATION_CHANNELS_VERSION_KEY) ===
+      NOTIFICATION_CHANNELS_VERSION
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const createChannels = async () => {
+      if (cancelled) return;
+      await Promise.all([
+        Notifications?.setNotificationChannelAsync("default", {
+          name: "default",
+        }),
         // Request updates (ready, couldn't be added): high importance so they show a banner; the
         // website sends this channel id (plan 5.10 step 7).
-        await Notifications?.setNotificationChannelAsync("request-updates", {
+        Notifications?.setNotificationChannelAsync("request-updates", {
           name: "Request updates",
           importance: Notifications.AndroidImportance.HIGH,
-        });
-
+        }),
         // Create dedicated channel for download notifications
-        await Notifications?.setNotificationChannelAsync("downloads", {
+        Notifications?.setNotificationChannelAsync("downloads", {
           name: "Downloads",
           importance: Notifications.AndroidImportance.DEFAULT,
           vibrationPattern: [0, 250, 250, 250],
           lightColor: "#FF231F7C",
-        });
+        }),
+      ]);
+      if (!cancelled) {
+        storage.set(
+          NOTIFICATION_CHANNELS_VERSION_KEY,
+          NOTIFICATION_CHANNELS_VERSION,
+        );
       }
     };
-    if (!Platform.isTV)
+
+    const run = () => {
       void createChannels().catch(() =>
         writeErrorLog("Failed to create notification channels"),
       );
-  }, []);
+    };
+
+    if (sessionKey && startupReady === sessionKey) {
+      run();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = setTimeout(run, NOTIFICATION_CHANNELS_FALLBACK_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [sessionKey, startupReady]);
 
   const isAdministrator = !!user?.Policy?.IsAdministrator;
   const registerNotifications = useCallback(

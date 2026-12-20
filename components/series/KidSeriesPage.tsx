@@ -36,7 +36,7 @@ import { Freshness } from "@/constants/queryFreshness";
 import { POSTER_CAROUSEL_HEIGHT } from "@/constants/Values";
 import useRouter from "@/hooks/useAppRouter";
 import { useShuffleQueue } from "@/hooks/useShuffleQueue";
-import { useGlobalModal } from "@/providers/GlobalModalProvider";
+import { useGlobalModalActions } from "@/providers/GlobalModalProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { startupSessionKey } from "@/utils/atoms/startupReady";
@@ -366,7 +366,7 @@ function KidSeasonPicker({
   onSelect: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  const { showModal, hideModal } = useGlobalModal();
+  const { showModal, hideModal } = useGlobalModalActions();
   const name = (item: BaseItemDto) => item.Name || t("item_card.season");
   return (
     <View

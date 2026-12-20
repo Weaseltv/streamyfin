@@ -37,6 +37,7 @@
       "icon": "./assets/images/weaselplex-christmas-ios-1024.png"
     },
     "android": {
+      "backgroundColor": "#050608",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/weaselplex-adaptive-foreground.png",
         "monochromeImage": "./assets/images/weaselplex-adaptive-monochrome.png",
@@ -112,12 +113,47 @@
                     "weight": 400
                   }
                 ]
+              },
+              {
+                "fontFamily": "MaterialSymbols_400Regular",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/material-symbols/400Regular/MaterialSymbols_400Regular.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "ionicons",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Ionicons.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "feather",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Feather.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "material",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/MaterialIcons.ttf",
+                    "weight": 400
+                  }
+                ]
               }
             ]
           }
         }
       ],
-      "./plugins/withExcludeMedia3Dash.ts",
       "./plugins/withTVUserManagement.ts",
       [
         "expo-build-properties",
@@ -135,13 +171,6 @@
             "kotlinVersion": "2.1.20",
             "minSdkVersion": 26,
             "usesCleartextTraffic": true,
-            "packagingOptions": {
-              "jniLibs": {
-                "useLegacyPackaging": true
-              }
-            },
-            "useAndroidX": true,
-            "enableJetifier": true,
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
             "extraProguardRules": "# libmpv JNI and callback names are referenced by native code.\n-keep class dev.jdtech.mpv.** { *; }\n# RNDeviceInfo calls the install-referrer API through Class.forName/getMethod.\n-keep class com.android.installreferrer.api.** { *; }\n# plugins/withAndroidPhoneScale.ts recognises React Native's metrics reader by this name.\n-keepnames class com.facebook.react.uimanager.DisplayMetricsHolder\n"
@@ -156,7 +185,6 @@
       ],
       "expo-localization",
       "expo-asset",
-      "expo-audio",
       "expo-image",
       "expo-sharing",
       [

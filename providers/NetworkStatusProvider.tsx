@@ -13,6 +13,7 @@ import {
 } from "react";
 import {
   apiAtom,
+  getInflightServerValidation,
   wasServerRecentlyConfirmed,
 } from "@/providers/JellyfinProvider";
 import {
@@ -64,6 +65,38 @@ function checkApiReachable(basePath?: string): Promise<boolean> {
   return probe;
 }
 
+const INFLIGHT_VALIDATION_WAIT_MS = 5_000;
+
+function waitForInflightValidation(
+  inflight: Promise<boolean>,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(false);
+      }
+    }, INFLIGHT_VALIDATION_WAIT_MS);
+    inflight.then(
+      (ok) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(ok);
+        }
+      },
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(false);
+        }
+      },
+    );
+  });
+}
+
 export function NetworkStatusProvider({ children }: { children: ReactNode }) {
   const [isConnected, setIsConnected] = useState(true);
   const [serverConnected, setServerConnected] = useState<boolean | null>(true);
@@ -82,6 +115,20 @@ export function NetworkStatusProvider({ children }: { children: ReactNode }) {
       if (!force && wasServerRecentlyConfirmed(api.basePath, 10_000)) {
         setServerConnected(true);
         return true;
+      }
+      // If JellyfinProvider's startup getCurrentUser validation is already in
+      // flight for this server, await its outcome instead of firing a duplicate
+      // /System/Info/Public probe. If it fails or times out, fall through to
+      // checkApiReachable so offline detection is never weakened.
+      if (!force) {
+        const inflight = getInflightServerValidation(api.basePath);
+        if (inflight) {
+          const validated = await waitForInflightValidation(inflight);
+          if (validated) {
+            setServerConnected(true);
+            return true;
+          }
+        }
       }
       const reachable = await checkApiReachable(api.basePath);
       setServerConnected(reachable);

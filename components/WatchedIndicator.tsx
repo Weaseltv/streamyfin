@@ -106,7 +106,7 @@ export const WatchedIndicator: React.FC<{
    * where "N New" under the title takes its place). The played tick stays.
    */
   unplayedCount?: boolean;
-}> = ({ item, unplayedCount = true }) => {
+}> = React.memo(function WatchedIndicator({ item, unplayedCount = true }) {
   const isMovieOrEpisode = item.Type === "Movie" || item.Type === "Episode";
   const isAggregate = isAggregateType(item);
   const isPlayed = item.UserData?.Played === true;
@@ -143,4 +143,4 @@ export const WatchedIndicator: React.FC<{
   }
 
   return unplayedCount ? <UnplayedCountBadge item={item} /> : null;
-};
+});

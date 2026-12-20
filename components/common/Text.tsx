@@ -26,17 +26,40 @@ export interface TextProps extends RNTextProps {
   style?: StyleProp<TextStyle>;
 }
 
+const TV_WHITE_STYLE: TextStyle = { color: "white" };
+const colorStyleCache = new Map<string, TextStyle>();
+
+const getColorStyle = (color: string): TextStyle => {
+  let cached = colorStyleCache.get(color);
+  if (!cached) {
+    cached = { color };
+    colorStyleCache.set(color, cached);
+  }
+  return cached;
+};
+
+const hasInlineFontSizing = (style: unknown): boolean => {
+  if (!style) return false;
+  if (Array.isArray(style)) {
+    for (let i = 0; i < style.length; i++) {
+      if (hasInlineFontSizing(style[i])) return true;
+    }
+    return false;
+  }
+  if (typeof style === "object") {
+    const candidate = style as TextStyle;
+    return (
+      candidate.fontSize !== undefined || candidate.lineHeight !== undefined
+    );
+  }
+  // Numeric registered style ID: fall back to StyleSheet.flatten.
+  return true;
+};
+
 /** Draws a caller's one-off `fontSize` / `lineHeight` at the enlarged scale. */
 const scaleInline = (style: StyleProp<TextStyle>): StyleProp<TextStyle> => {
   if (!style) return undefined;
-  if (
-    typeof style === "object" &&
-    !Array.isArray(style) &&
-    style.fontSize === undefined &&
-    style.lineHeight === undefined
-  ) {
-    return style;
-  }
+  if (!hasInlineFontSizing(style)) return style;
   const flat = StyleSheet.flatten(style);
   if (!flat || (flat.fontSize === undefined && flat.lineHeight === undefined))
     return style;
@@ -68,7 +91,7 @@ export function Text({
     return (
       <RNText
         allowFontScaling={false}
-        style={[{ color: "white" }, style]}
+        style={style ? [TV_WHITE_STYLE, style] : TV_WHITE_STYLE}
         {...otherProps}
       />
     );
@@ -82,12 +105,19 @@ export function Text({
       : variant === "numeral"
         ? NeonBoard.low
         : NeonBoard.text);
+  const colorStyle = getColorStyle(color);
+  const scaledStyle = scaleInline(style);
+  const baseStyle: TextStyle = role?.fontFamily ? role : FontFace.body;
 
   return (
     <RNText
       allowFontScaling
       maxFontSizeMultiplier={MAX_FONT_SCALE}
-      style={[FontFace.body, { color }, role, scaleInline(style)]}
+      style={
+        scaledStyle
+          ? [baseStyle, colorStyle, scaledStyle]
+          : [baseStyle, colorStyle]
+      }
       {...otherProps}
     />
   );

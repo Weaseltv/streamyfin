@@ -40,6 +40,8 @@ interface Props extends ViewProps {
 }
 
 const AVATAR = 56;
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
 
 const AVATAR_TOUCH_STYLE = { width: 84, alignItems: "center" as const };
 const AVATAR_CIRCLE_STYLE = {
@@ -91,6 +93,7 @@ export const PersonAvatar: React.FC<{
       }),
     [api, person],
   );
+  const source = useMemo(() => (url ? { uri: url } : undefined), [url]);
   return (
     <TouchableOpacity
       accessibilityRole='button'
@@ -100,11 +103,12 @@ export const PersonAvatar: React.FC<{
       style={AVATAR_TOUCH_STYLE}
     >
       <View style={AVATAR_CIRCLE_STYLE}>
-        {url ? (
+        {source ? (
           <Image
             recyclingKey={person.Id}
             id={person.Id ?? undefined}
-            source={{ uri: url }}
+            source={source}
+            decodeFormat={ANDROID_DECODE_FORMAT}
             style={AVATAR_IMAGE_STYLE}
             contentFit='cover'
             transition={0}

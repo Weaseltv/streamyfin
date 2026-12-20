@@ -54,6 +54,13 @@ let dimensionsSubscription: { remove: () => void } | null = null;
 function subscribeWindowMetrics(listener: () => void): () => void {
   windowMetricsListeners.add(listener);
   if (!dimensionsSubscription) {
+    const { width, fontScale } = Dimensions.get("window");
+    if (
+      width !== cachedWindowMetrics.width ||
+      fontScale !== cachedWindowMetrics.fontScale
+    ) {
+      cachedWindowMetrics = { width, fontScale };
+    }
     dimensionsSubscription = Dimensions.addEventListener(
       "change",
       ({ window }) => {
@@ -80,13 +87,6 @@ function subscribeWindowMetrics(listener: () => void): () => void {
 }
 
 function getWindowMetrics(): WindowMetrics {
-  const { width, fontScale } = Dimensions.get("window");
-  if (
-    width !== cachedWindowMetrics.width ||
-    fontScale !== cachedWindowMetrics.fontScale
-  ) {
-    cachedWindowMetrics = { width, fontScale };
-  }
   return cachedWindowMetrics;
 }
 
@@ -125,11 +125,6 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     width: Sizes.tally,
-  },
-  innerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    width: "100%",
   },
   innerStacked: {
     flexDirection: "column",
@@ -423,6 +418,92 @@ const ListItemContent = ({
     : subtitleColor === "red"
       ? styles.subtitleRed
       : styles.subtitleDefault;
+  const innerContent = (
+    <>
+      {icon && settingsLook && (
+        <SettingsIconTile
+          icon={icon}
+          color={glyphColor}
+          style={styles.settingsIconWrap}
+        />
+      )}
+      {icon && !settingsLook && (
+        <View style={styles.defaultIconWrap}>
+          <Ionicons name={icon} size={24} color={glyphColor} />
+        </View>
+      )}
+      {/* The label sizes to its content and only shrinks if it alone
+          overflows; the value column takes whatever is left. */}
+      <View
+        style={
+          stackControl || value ? styles.labelWrapAuto : styles.labelWrapFlex
+        }
+      >
+        <Text
+          variant={settingsLook ? "settingsLabel" : "rowTitle"}
+          style={titleStyle}
+        >
+          {title}
+        </Text>
+        {subtitle && (
+          <Text variant='meta' style={subtitleStyle}>
+            {subtitle}
+          </Text>
+        )}
+      </View>
+      {value && (
+        // Values here are diagnostics — build string, token, server URL —
+        // that are only useful in full, so wrap rather than truncate. The row
+        // has a min height, not a fixed one, so it grows to fit.
+        <View style={styles.valueWrap}>
+          {/* Not selectable on Android: a selectable TextView lays its text
+              out again when drawn, so a value that just fits the measured
+              width wraps and its second line is clipped ("1.39 · ba302af"
+              showed as "1.39 ·", parity round 2). */}
+          <Text
+            selectable={Platform.OS !== "android"}
+            variant={settingsLook ? "settingsDetail" : "meta"}
+            style={[
+              settingsLook ? styles.valueSettings : styles.valueDefault,
+              ink ? styles.inkText : null,
+            ]}
+          >
+            {value}
+          </Text>
+        </View>
+      )}
+      {children && (
+        <View
+          style={
+            stackControl
+              ? styles.childrenStacked
+              : settingsLook
+                ? styles.childrenRowSettings
+                : styles.childrenRow
+          }
+        >
+          {children}
+        </View>
+      )}
+      {showArrow && (
+        <View style={children ? styles.arrowAfterChildren : styles.arrowAuto}>
+          <Ionicons
+            name='chevron-forward'
+            size={settingsLook ? 20 : 22}
+            color={
+              ink ??
+              (textColor === "red"
+                ? NeonBoard.red
+                : settingsLook
+                  ? accent
+                  : NeonBoard.low)
+            }
+          />
+        </View>
+      )}
+    </>
+  );
+
   return (
     <>
       {tally ? (
@@ -430,87 +511,11 @@ const ListItemContent = ({
           style={[styles.tally, { backgroundColor: tally }, glowRule(tally)]}
         />
       ) : null}
-      <View style={stackControl ? styles.innerStacked : styles.innerRow}>
-        {icon && settingsLook && (
-          <View style={styles.settingsIconWrap}>
-            <SettingsIconTile icon={icon} color={glyphColor} />
-          </View>
-        )}
-        {icon && !settingsLook && (
-          <View style={styles.defaultIconWrap}>
-            <Ionicons name={icon} size={24} color={glyphColor} />
-          </View>
-        )}
-        {/* The label sizes to its content and only shrinks if it alone
-            overflows; the value column takes whatever is left. */}
-        <View
-          style={
-            stackControl || value ? styles.labelWrapAuto : styles.labelWrapFlex
-          }
-        >
-          <Text
-            variant={settingsLook ? "settingsLabel" : "rowTitle"}
-            style={titleStyle}
-          >
-            {title}
-          </Text>
-          {subtitle && (
-            <Text variant='meta' style={subtitleStyle}>
-              {subtitle}
-            </Text>
-          )}
-        </View>
-        {value && (
-          // Values here are diagnostics — build string, token, server URL —
-          // that are only useful in full, so wrap rather than truncate. The row
-          // has a min height, not a fixed one, so it grows to fit.
-          <View style={styles.valueWrap}>
-            {/* Not selectable on Android: a selectable TextView lays its text
-                out again when drawn, so a value that just fits the measured
-                width wraps and its second line is clipped ("1.39 · ba302af"
-                showed as "1.39 ·", parity round 2). */}
-            <Text
-              selectable={Platform.OS !== "android"}
-              variant={settingsLook ? "settingsDetail" : "meta"}
-              style={[
-                settingsLook ? styles.valueSettings : styles.valueDefault,
-                ink ? styles.inkText : null,
-              ]}
-            >
-              {value}
-            </Text>
-          </View>
-        )}
-        {children && (
-          <View
-            style={
-              stackControl
-                ? styles.childrenStacked
-                : settingsLook
-                  ? styles.childrenRowSettings
-                  : styles.childrenRow
-            }
-          >
-            {children}
-          </View>
-        )}
-        {showArrow && (
-          <View style={children ? styles.arrowAfterChildren : styles.arrowAuto}>
-            <Ionicons
-              name='chevron-forward'
-              size={settingsLook ? 20 : 22}
-              color={
-                ink ??
-                (textColor === "red"
-                  ? NeonBoard.red
-                  : settingsLook
-                    ? accent
-                    : NeonBoard.low)
-              }
-            />
-          </View>
-        )}
-      </View>
+      {stackControl ? (
+        <View style={styles.innerStacked}>{innerContent}</View>
+      ) : (
+        innerContent
+      )}
       {iconAfter}
     </>
   );

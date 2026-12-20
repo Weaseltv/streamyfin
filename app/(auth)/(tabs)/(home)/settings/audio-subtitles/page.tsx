@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Platform } from "react-native";
+import { InteractionManager, Platform } from "react-native";
 import { AudioToggles } from "@/components/settings/AudioToggles";
 import { MediaProvider, useMedia } from "@/components/settings/MediaContext";
 import { MpvSubtitleSettings } from "@/components/settings/MpvSubtitleSettings";
@@ -21,6 +21,16 @@ export default function AudioSubtitlesPage() {
 
   useEffect(() => {
     if (showBelowFold) return;
+    if (Platform.OS === "android") {
+      let cancelled = false;
+      const task = InteractionManager.runAfterInteractions(() => {
+        if (!cancelled) setShowBelowFold(true);
+      });
+      return () => {
+        cancelled = true;
+        task.cancel();
+      };
+    }
     const raf = requestAnimationFrame(() => setShowBelowFold(true));
     return () => cancelAnimationFrame(raf);
   }, [showBelowFold]);

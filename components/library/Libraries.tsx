@@ -17,6 +17,7 @@ import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { useSetting } from "@/utils/atoms/settings";
 import { useFocusNavTimingStage } from "@/utils/navTiming";
+import { libraryCountQueryKey } from "@/utils/query/libraryCount";
 import { userViewsQuery } from "@/utils/query/userViews";
 
 const ACCENT = sectionAccent("library");
@@ -61,37 +62,83 @@ export const Libraries: React.FC = () => {
 
   const insets = useSafeAreaInsets();
   const showStats = libraryOptions?.showStats !== false;
-  const [loadedCountIds, setLoadedCountIds] = useState<Set<string>>(
-    () => new Set(),
+  const expectedCounts = Math.min(libraries.length, 6);
+  const loadedCountIdsRef = useRef(new Set<string>());
+
+  const countLoadedVisible = useCallback(
+    (libs: readonly BaseItemDto[]) => {
+      let count = 0;
+      for (const lib of libs) {
+        if (!lib.Id) continue;
+        if (loadedCountIdsRef.current.has(lib.Id)) {
+          count++;
+        } else if (
+          queryClient.getQueryData(
+            libraryCountQueryKey(api?.basePath, user?.Id, lib.Id),
+          ) !== undefined
+        ) {
+          loadedCountIdsRef.current.add(lib.Id);
+          count++;
+        }
+      }
+      return count;
+    },
+    [queryClient, api?.basePath, user?.Id],
   );
-  const prevUserIdRef = useRef(user?.Id);
+
+  // Initialize synchronously when queryClient already holds cached library counts
+  // so warm visits and post-Home-idle opens reach `full` on Render 1 with 0 re-renders.
+  const [allCountsLoaded, setAllCountsLoaded] = useState<boolean>(() => {
+    if (libraries.length === 0) return false;
+    return countLoadedVisible(libraries) >= Math.min(libraries.length, 6);
+  });
+
+  const sessionKey = `${api?.basePath ?? ""}|${user?.Id ?? ""}`;
+  const prevSessionKeyRef = useRef(sessionKey);
   useEffect(() => {
-    if (prevUserIdRef.current === user?.Id) return;
-    prevUserIdRef.current = user?.Id;
-    setLoadedCountIds(new Set());
-  }, [user?.Id]);
+    if (prevSessionKeyRef.current === sessionKey) return;
+    prevSessionKeyRef.current = sessionKey;
+    loadedCountIdsRef.current.clear();
+    const ready =
+      libraries.length > 0 && countLoadedVisible(libraries) >= expectedCounts;
+    setAllCountsLoaded(ready);
+  }, [sessionKey, libraries, expectedCounts, countLoadedVisible]);
+
+  useEffect(() => {
+    if (libraries.length === 0) {
+      setAllCountsLoaded(false);
+      return;
+    }
+    if (!allCountsLoaded && countLoadedVisible(libraries) >= expectedCounts) {
+      setAllCountsLoaded(true);
+    }
+  }, [libraries, expectedCounts, allCountsLoaded, countLoadedVisible]);
+
+  const librariesRef = useRef(libraries);
+  librariesRef.current = libraries;
+  const expectedCountsRef = useRef(expectedCounts);
+  expectedCountsRef.current = expectedCounts;
+  const allCountsLoadedRef = useRef(allCountsLoaded);
+  allCountsLoadedRef.current = allCountsLoaded;
 
   const handleCountLoaded = useCallback((id: string) => {
-    setLoadedCountIds((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
+    if (loadedCountIdsRef.current.has(id)) return;
+    loadedCountIdsRef.current.add(id);
+    if (allCountsLoadedRef.current) return;
+    const libs = librariesRef.current;
+    const expected = expectedCountsRef.current;
+    if (libs.length === 0) return;
+    let count = 0;
+    for (const lib of libs) {
+      if (lib.Id && loadedCountIdsRef.current.has(lib.Id)) count++;
+    }
+    if (count >= expected) {
+      allCountsLoadedRef.current = true;
+      setAllCountsLoaded(true);
+    }
   }, []);
 
-  const visibleLoadedCount = useMemo(() => {
-    let count = 0;
-    for (const lib of libraries) {
-      if (lib.Id && loadedCountIds.has(lib.Id)) count++;
-    }
-    return count;
-  }, [libraries, loadedCountIds]);
-
-  const expectedCounts = Math.min(libraries.length, 6);
-  const librariesFull =
-    libraries.length > 0 &&
-    (!showStats || visibleLoadedCount >= expectedCounts);
+  const librariesFull = libraries.length > 0 && (!showStats || allCountsLoaded);
   useFocusNavTimingStage("libraries", "tab", "content", libraries.length > 0);
   useFocusNavTimingStage("libraries", "tab", "full", librariesFull);
   useLibrariesIdlePrefetch({ libraries, librariesFull });

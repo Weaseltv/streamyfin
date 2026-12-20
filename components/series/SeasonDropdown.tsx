@@ -1,7 +1,7 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { t } from "i18next";
-import { useEffect, useMemo, useState } from "react";
-import { Platform, TouchableOpacity, View } from "react-native";
+import { useCallback, useEffect, useMemo } from "react";
+import { Platform, View } from "react-native";
 import { NeonBoard } from "@/constants/Colors";
 import { glowChip } from "@/constants/neon";
 import { Text } from "../common/Text";
@@ -25,6 +25,26 @@ export type SeasonIndexState = {
   [seriesId: string]: number | string | null | undefined;
 };
 
+// Always use IndexNumber for Season objects (not keys.index which is for the item)
+const sortByIndex = (a: BaseItemDto, b: BaseItemDto) =>
+  Number(a.IndexNumber) - Number(b.IndexNumber);
+
+const TRIGGER_STYLE = [
+  {
+    height: 30,
+    paddingHorizontal: 16,
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    justifyContent: "space-between" as const,
+    backgroundColor: NeonBoard.show,
+    borderWidth: 1,
+    borderColor: NeonBoard.show,
+  },
+  glowChip(NeonBoard.show),
+];
+
+const TRIGGER_TEXT_STYLE = { color: NeonBoard.onAccent } as const;
+
 export const SeasonDropdown: React.FC<Props> = ({
   item,
   seasons,
@@ -33,7 +53,6 @@ export const SeasonDropdown: React.FC<Props> = ({
   onSelect,
 }) => {
   const isTv = Platform.isTV;
-  const [open, setOpen] = useState(false);
 
   const keys = useMemo<SeasonKeys>(
     () =>
@@ -56,25 +75,24 @@ export const SeasonDropdown: React.FC<Props> = ({
     [state, item, keys],
   );
 
-  // Always use IndexNumber for Season objects (not keys.index which is for the item)
-  const sortByIndex = (a: BaseItemDto, b: BaseItemDto) =>
-    Number(a.IndexNumber) - Number(b.IndexNumber);
-
-  const optionGroups = useMemo(
+  const getOptionGroups = useCallback(
     () => [
       {
         options:
-          seasons?.sort(sortByIndex).map((season: any) => {
-            const title = season.Name || `Season ${season.IndexNumber}`;
-            return {
-              type: "radio" as const,
-              label: title,
-              value: season.Id || season.IndexNumber,
-              // Compare season's IndexNumber with the selected seasonIndex
-              selected: Number(season.IndexNumber) === Number(seasonIndex),
-              onPress: () => onSelect(season),
-            };
-          }) || [],
+          seasons
+            ?.slice()
+            .sort(sortByIndex)
+            .map((season: any) => {
+              const title = season.Name || `Season ${season.IndexNumber}`;
+              return {
+                type: "radio" as const,
+                label: title,
+                value: season.Id || season.IndexNumber,
+                // Compare season's IndexNumber with the selected seasonIndex
+                selected: Number(season.IndexNumber) === Number(seasonIndex),
+                onPress: () => onSelect(season),
+              };
+            }) || [],
       },
     ],
     [seasons, seasonIndex, onSelect],
@@ -121,33 +139,23 @@ export const SeasonDropdown: React.FC<Props> = ({
     keys,
   ]);
 
+  const trigger = useMemo(
+    () => (
+      <View style={TRIGGER_STYLE}>
+        <Text variant='chip' style={TRIGGER_TEXT_STYLE}>
+          {t("item_card.season")} {seasonIndex}
+        </Text>
+      </View>
+    ),
+    [seasonIndex],
+  );
+
   if (isTv) return null;
 
   return (
     <PlatformDropdown
-      groups={optionGroups}
-      open={open}
-      onOpenChange={setOpen}
-      trigger={
-        <TouchableOpacity onPress={() => setOpen(true)}>
-          <View
-            className='px-4 flex flex-row items-center justify-between'
-            style={[
-              {
-                height: 30,
-                backgroundColor: NeonBoard.show,
-                borderWidth: 1,
-                borderColor: NeonBoard.show,
-              },
-              glowChip(NeonBoard.show),
-            ]}
-          >
-            <Text variant='chip' style={{ color: NeonBoard.onAccent }}>
-              {t("item_card.season")} {seasonIndex}
-            </Text>
-          </View>
-        </TouchableOpacity>
-      }
+      getGroups={getOptionGroups}
+      trigger={trigger}
       title={t("item_card.seasons")}
     />
   );

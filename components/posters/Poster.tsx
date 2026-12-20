@@ -28,6 +28,8 @@ const IMAGE_STYLE = {
 } as const;
 
 const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
 
 const Poster = memo<PosterProps>(function Poster({ id, url, blurhash }) {
   const placeholder = useMemo(
@@ -46,6 +48,7 @@ const Poster = memo<PosterProps>(function Poster({ id, url, blurhash }) {
         id={id!}
         source={source}
         cachePolicy='memory-disk'
+        decodeFormat={ANDROID_DECODE_FORMAT}
         transition={DEFAULT_TRANSITION}
         contentFit='cover'
         style={IMAGE_STYLE}

@@ -30,6 +30,7 @@ import {
 } from "@/utils/atoms/startupReady";
 import {
   cachedJustWatchLists,
+  cachedServiceCodes,
   JUSTWATCH_STREAMING_PREFS,
 } from "@/utils/justWatchLists";
 import { storage } from "@/utils/mmkv";
@@ -46,12 +47,15 @@ import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
 const TIER_1_DELAY_MS = 300;
 const TIER_2_DELAY_MS = 700;
 const TIER_3_DELAY_MS = 1800;
+const ANDROID_TAB_PRELOAD_STAGGER_MS = 350;
 
 const ADULT_CONTINUE_BATCH_SIZE = 4;
 const KID_CONTINUE_BATCH_SIZE = 2;
 const TOP_ARTWORK_COUNT = 2;
 const TOP_STREAMING_SERVICES_COUNT = 3;
 const LIBRARY_COUNT_CONCURRENCY = 2;
+const IDLE_ARTWORK_CACHE_POLICY =
+  Platform.OS === "android" ? ("disk" as const) : ("memory-disk" as const);
 
 const _KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
 
@@ -129,6 +133,9 @@ export function useHomeIdlePrefetch({
     const controller = new AbortController();
     const { signal } = controller;
     const timers: ReturnType<typeof setTimeout>[] = [];
+    const interactionHandles: ReturnType<
+      typeof InteractionManager.runAfterInteractions
+    >[] = [];
     const kidMode =
       isKid || isPhoneKid(user) || user.Policy?.MaxParentalRating != null;
 
@@ -169,7 +176,11 @@ export function useHomeIdlePrefetch({
 
       for (const item of top.slice(0, TOP_ARTWORK_COUNT)) {
         for (const uri of titlePageArtworkUris(api, item)) {
-          void prefetchServerImage(uri, basePath).catch(() => undefined);
+          void prefetchServerImage(
+            uri,
+            basePath,
+            IDLE_ARTWORK_CACHE_POLICY,
+          ).catch(() => undefined);
         }
       }
       // Kid titles use `gcTime: 0` (evicted immediately when unmounted), so
@@ -202,7 +213,11 @@ export function useHomeIdlePrefetch({
 
       for (const item of top.slice(0, TOP_ARTWORK_COUNT)) {
         for (const uri of titlePageArtworkUris(api, item)) {
-          void prefetchServerImage(uri, basePath).catch(() => undefined);
+          void prefetchServerImage(
+            uri,
+            basePath,
+            IDLE_ARTWORK_CACHE_POLICY,
+          ).catch(() => undefined);
         }
       }
 
@@ -248,10 +263,17 @@ export function useHomeIdlePrefetch({
       if (!isStillValid()) return;
       const settings = store.get(effectiveSettingsAtom);
 
-      // 1) Pre-warm JustWatch streaming rankings (1 tiny prefs call shared by every service page).
+      // 1) Pre-warm JustWatch streaming rankings & server service codes (shared by every service page).
       void cachedJustWatchLists(api, userId, JUSTWATCH_STREAMING_PREFS).catch(
         () => undefined,
       );
+      void queryClient
+        .prefetchQuery({
+          queryKey: ["streaming-service-codes", basePath, userId],
+          queryFn: () => cachedServiceCodes(api, userId),
+          staleTime: Freshness.catalog,
+        })
+        .catch(() => undefined);
 
       // 2) Pre-warm Watchlist page 0.
       void queryClient
@@ -344,19 +366,38 @@ export function useHomeIdlePrefetch({
       if (!isStillValid()) return;
 
       // 3) Preload persistent adult tabs (`(requests)` ONLY when visible for this adult).
+      // On Android, stagger each tab preload by 350ms inside runAfterInteractions
+      // to avoid a 200-350ms post-load JS freeze when mounting all tabs at once.
       const parent = navigation.getParent?.() as
         | { preload?: (name: string) => void }
         | undefined;
       if (typeof parent?.preload === "function") {
-        try {
-          parent.preload("(libraries)");
-          parent.preload("(favorites)");
-          parent.preload("(search)");
-          if (store.get(requestsTabVisibleAtom)) {
-            parent.preload("(requests)");
+        const tabsToPreload = ["(libraries)", "(favorites)", "(search)"];
+        if (store.get(requestsTabVisibleAtom)) {
+          tabsToPreload.push("(requests)");
+        }
+        if (Platform.OS === "android") {
+          tabsToPreload.forEach((tab, index) => {
+            scheduleTimer(index * ANDROID_TAB_PRELOAD_STAGGER_MS, () => {
+              const handle = InteractionManager.runAfterInteractions(() => {
+                if (!isStillValid()) return;
+                try {
+                  parent.preload?.(tab);
+                } catch {
+                  // Navigator may not support preload in current state.
+                }
+              });
+              interactionHandles.push(handle);
+            });
+          });
+        } else {
+          try {
+            for (const tab of tabsToPreload) {
+              parent.preload(tab);
+            }
+          } catch {
+            // Navigator may not support preload in current state.
           }
-        } catch {
-          // Navigator may not support preload in current state.
         }
       }
 
@@ -429,6 +470,9 @@ export function useHomeIdlePrefetch({
     return () => {
       controller.abort();
       interactionHandle.cancel();
+      for (const handle of interactionHandles) {
+        handle.cancel();
+      }
       for (const id of timers) {
         clearTimeout(id);
       }

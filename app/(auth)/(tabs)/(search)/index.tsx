@@ -16,6 +16,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Dimensions,
+  InteractionManager,
   Platform,
   ScrollView,
   type TextInput,
@@ -39,7 +40,6 @@ import SeriesPoster from "@/components/posters/SeriesPoster";
 import { LoadingSkeleton } from "@/components/search/LoadingSkeleton";
 import { SearchField } from "@/components/search/SearchField";
 import { SearchItemWrapper } from "@/components/search/SearchItemWrapper";
-import { TVSearchPage } from "@/components/search/TVSearchPage";
 import { PersonAvatar } from "@/components/series/CastAndCrew";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
@@ -54,7 +54,6 @@ import {
   useIndexedTitles,
   useTitleIndex,
 } from "@/hooks/useTitleSearch";
-import { useTVItemActionModal } from "@/hooks/useTVItemActionModal";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { usePageAccent, useSetPageAccent } from "@/utils/atoms/pageAccent";
@@ -82,6 +81,17 @@ import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import { createStreamystatsApi } from "@/utils/streamystats";
 import { holdTappedPerson } from "@/utils/tappedCard";
 import { matchTitles, mergeSearchResults } from "@/utils/titleSearch";
+
+const tvSearchModules = Platform.isTV
+  ? {
+      TVSearchPage: (
+        require("@/components/search/TVSearchPage") as typeof import("@/components/search/TVSearchPage")
+      ).TVSearchPage,
+      useTVItemActionModal: (
+        require("@/hooks/useTVItemActionModal") as typeof import("@/hooks/useTVItemActionModal")
+      ).useTVItemActionModal,
+    }
+  : null;
 
 type SearchType = "Library" | "Discover";
 
@@ -283,17 +293,21 @@ export default function SearchPage() {
   return <MobileSearchPage />;
 }
 
-function SearchTabTimingProbe() {
+const SearchTabTimingProbe = memo(function SearchTabTimingProbe() {
   useFocusNavTimingStage("search", "tab", "content", true);
   useFocusNavTimingStage("search", "tab", "full", true);
   return null;
-}
+});
 
 /**
  * Hydrates the title index off-render and refreshes it in the background when
  * missing or >6h stale without mounting a `useQuery` observer on empty Search.
  */
-function TitleIndexHydrator({ enabled }: { enabled: boolean }) {
+const TitleIndexHydrator = memo(function TitleIndexHydrator({
+  enabled,
+}: {
+  enabled: boolean;
+}) {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
   const queryClient = useQueryClient();
@@ -301,22 +315,46 @@ function TitleIndexHydrator({ enabled }: { enabled: boolean }) {
   useEffect(() => {
     if (!enabled || !api || !user?.Id) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void prefetchTitleIndexIfStale(
-        queryClient,
-        api,
-        user,
-        controller.signal,
-      ).catch(() => undefined);
-    }, 0);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const interaction = InteractionManager.runAfterInteractions(() => {
+      timer = setTimeout(() => {
+        void prefetchTitleIndexIfStale(
+          queryClient,
+          api,
+          user,
+          controller.signal,
+        ).catch(() => undefined);
+      }, 0);
+    });
     return () => {
-      clearTimeout(timer);
+      interaction.cancel();
+      if (timer !== null) clearTimeout(timer);
       controller.abort();
     };
   }, [enabled, api, user, queryClient]);
 
   return null;
-}
+});
+
+const SearchActorCard = memo(function SearchActorCard({
+  item,
+  onPressIn,
+  onPress,
+}: {
+  item: BaseItemDto;
+  onPressIn: (item: BaseItemDto) => void;
+  onPress: (item: BaseItemDto) => void;
+}) {
+  const handlePressIn = useCallback(() => onPressIn(item), [onPressIn, item]);
+  const handlePress = useCallback(() => onPress(item), [onPress, item]);
+  return (
+    <PersonAvatar
+      person={item as BaseItemPerson}
+      onPressIn={handlePressIn}
+      onPress={handlePress}
+    />
+  );
+});
 
 const ExampleSearchChips = memo(function ExampleSearchChips({
   accent,
@@ -341,16 +379,16 @@ const ExampleSearchChips = memo(function ExampleSearchChips({
 
 interface ActiveSearchResultsProps {
   debouncedSearch: string;
-  search: string;
+  searchQueryMatches: boolean;
   searchEngine: "Jellyfin" | "Marlin" | "Streamystats";
   kid: boolean;
   accent: string;
   onStatusChange: (query: string, loading: boolean, count: number) => void;
 }
 
-function ActiveSearchResults({
+const ActiveSearchResults = memo(function ActiveSearchResults({
   debouncedSearch,
-  search,
+  searchQueryMatches,
   searchEngine,
   kid,
   accent,
@@ -693,10 +731,10 @@ function ActiveSearchResults({
 
   const renderActorResult = useCallback(
     (item: BaseItemDto) => (
-      <PersonAvatar
-        person={item as BaseItemPerson}
-        onPressIn={() => handleActorPressIn(item)}
-        onPress={() => handleActorPress(item)}
+      <SearchActorCard
+        item={item}
+        onPressIn={handleActorPressIn}
+        onPress={handleActorPress}
       />
     ),
     [handleActorPress, handleActorPressIn],
@@ -709,8 +747,6 @@ function ActiveSearchResults({
     (collections?.length ?? 0) +
     (actors?.length ?? 0);
 
-  const searchQueryMatches =
-    debouncedSearch.length > 0 && debouncedSearch === search.trim();
   useNavTimingStage(
     "search-query",
     debouncedSearch || undefined,
@@ -730,6 +766,7 @@ function ActiveSearchResults({
     movies,
     series,
     episodes,
+    collections,
     actors,
   });
 
@@ -797,7 +834,7 @@ function ActiveSearchResults({
       ) : null}
     </>
   );
-}
+});
 
 function MobileSearchPage() {
   const params = useLocalSearchParams();
@@ -893,6 +930,7 @@ function MobileSearchPage() {
   );
 
   const isSearching = debouncedSearch.length > 0;
+  const searchQueryMatches = isSearching && debouncedSearch === search.trim();
   const activeStatus =
     isSearching && searchStatus.query === debouncedSearch ? searchStatus : null;
   const showLoadingLine = isSearching && (activeStatus?.loading ?? false);
@@ -942,7 +980,7 @@ function MobileSearchPage() {
         {isSearching ? (
           <ActiveSearchResults
             debouncedSearch={debouncedSearch}
-            search={search}
+            searchQueryMatches={searchQueryMatches}
             searchEngine={searchEngine}
             kid={kid}
             accent={accent}
@@ -957,6 +995,7 @@ function MobileSearchPage() {
 }
 
 function TVSearchPageContainer() {
+  const { TVSearchPage, useTVItemActionModal } = tvSearchModules!;
   const params = useLocalSearchParams();
   const router = useRouter();
   const { showItemActions } = useTVItemActionModal();

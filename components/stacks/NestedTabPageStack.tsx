@@ -1,13 +1,89 @@
-import { Stack } from "expo-router";
-import type { ComponentProps } from "react";
+import type { Stack } from "expo-router";
+import { type ComponentProps, memo, useEffect } from "react";
 import { Platform } from "react-native";
+import { useChristmas } from "@/components/common/Christmas";
 import { NeonHeader } from "@/components/common/NeonHeader";
 import { SettingsHeading } from "@/components/settings/SettingsLook";
-import { PhoneStackHeader } from "@/components/stacks/PhoneStackHeader";
+import {
+  PhoneStackHeader,
+  type PhoneStackHeaderProps,
+} from "@/components/stacks/PhoneStackHeader";
 import { NeonBoard } from "@/constants/Colors";
 import { FontFace } from "@/constants/neon";
+import {
+  pauseSnowfallForTransition,
+  resumeSnowfallAfterTransition,
+} from "@/utils/snowfallTransition";
 
 type ICommonScreenOptions = ComponentProps<typeof Stack.Screen>["options"];
+
+function renderPhoneStackHeader(props: PhoneStackHeaderProps) {
+  return <PhoneStackHeader {...props} />;
+}
+
+const SettingsStackHeader = memo(function SettingsStackHeader({
+  navigation,
+  options,
+  route,
+  back,
+  root,
+}: PhoneStackHeaderProps & { root: boolean }) {
+  const christmas = useChristmas();
+  useEffect(() => {
+    if (!christmas) return;
+    const unsubStart = navigation.addListener("transitionStart", () => {
+      pauseSnowfallForTransition();
+    });
+    const unsubEnd = navigation.addListener("transitionEnd", () => {
+      resumeSnowfallAfterTransition();
+    });
+    return () => {
+      unsubStart();
+      unsubEnd();
+    };
+  }, [christmas, navigation]);
+
+  const canGoBack = Boolean(back || navigation.canGoBack());
+
+  return (
+    <SettingsHeading
+      title={typeof options.title === "string" ? options.title : route.name}
+      backLabel={back?.title}
+      onBack={canGoBack ? navigation.goBack : undefined}
+      subpage={!root}
+      routeKey={route.key}
+      headerRight={options.headerRight}
+      canGoBack={canGoBack}
+    />
+  );
+});
+
+function renderSettingsRootHeader(props: PhoneStackHeaderProps) {
+  return <SettingsStackHeader {...props} root />;
+}
+
+function renderSettingsSubpageHeader(props: PhoneStackHeaderProps) {
+  return <SettingsStackHeader {...props} root={false} />;
+}
+
+function renderNeonHeader() {
+  return <NeonHeader />;
+}
+
+/**
+ * Lightweight stack screen listeners so push/pop (including Back) transitions
+ * pause December snowfall cleanly without JS frame contention.
+ */
+export const stackScreenListeners: ComponentProps<
+  typeof Stack
+>["screenListeners"] = {
+  transitionStart: () => {
+    pauseSnowfallForTransition();
+  },
+  transitionEnd: () => {
+    resumeSnowfallAfterTransition();
+  },
+};
 
 const headerTitleStyle = {
   ...FontFace.display,
@@ -37,7 +113,7 @@ export const stackScreenOptions: ICommonScreenOptions = {
   ...(Platform.OS === "android" && !Platform.isTV
     ? {
         animation: "fade" as const,
-        header: (props) => <PhoneStackHeader {...props} />,
+        header: renderPhoneStackHeader,
       }
     : {}),
   headerTintColor: NeonBoard.text,
@@ -59,34 +135,33 @@ export const settingsPageScreenOptions: ICommonScreenOptions = {
   headerTitleStyle: { ...headerTitleStyle, color: NeonBoard.settings },
 };
 
+const SETTINGS_ROOT_SCREEN_OPTIONS: ICommonScreenOptions = {
+  headerShown: !Platform.isTV,
+  headerTransparent: false,
+  contentStyle: { backgroundColor: NeonBoard.settingsStage },
+  header: renderSettingsRootHeader,
+};
+
+const SETTINGS_SUBPAGE_SCREEN_OPTIONS: ICommonScreenOptions = {
+  headerShown: !Platform.isTV,
+  headerTransparent: false,
+  contentStyle: { backgroundColor: NeonBoard.settingsStage },
+  header: renderSettingsSubpageHeader,
+};
+
 /**
  * Every phone Settings screen, as in the WeaselTV app (owner, 2026-12-03):
  * the SettingsHeading as the header, with a yellow back link that names the
  * page Back returns to ("< Home" on Settings, "< Settings" on its pages), and
  * the dark Settings stage under the page. `root` is the Settings page itself.
  */
-export const settingsScreenOptions = (root = false): ICommonScreenOptions => ({
-  headerShown: !Platform.isTV,
-  headerTransparent: false,
-  contentStyle: { backgroundColor: NeonBoard.settingsStage },
-  header: ({ navigation, options, route, back }) => (
-    <SettingsHeading
-      title={typeof options.title === "string" ? options.title : route.name}
-      backLabel={back?.title}
-      onBack={back || navigation.canGoBack() ? navigation.goBack : undefined}
-      subpage={!root}
-      actions={options.headerRight?.({
-        tintColor: NeonBoard.settings,
-        canGoBack: navigation.canGoBack(),
-      })}
-    />
-  ),
-});
+export const settingsScreenOptions = (root = false): ICommonScreenOptions =>
+  root ? SETTINGS_ROOT_SCREEN_OPTIONS : SETTINGS_SUBPAGE_SCREEN_OPTIONS;
 
 /** Tab roots: the brand row instead of a native title. */
 export const neonRootScreenOptions: ICommonScreenOptions = {
   headerShown: !Platform.isTV,
-  header: () => <NeonHeader />,
+  header: renderNeonHeader,
 };
 
 export const commonScreenOptions: ICommonScreenOptions = {

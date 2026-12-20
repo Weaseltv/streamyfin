@@ -2,6 +2,7 @@ import { Stack, Tabs, useSegments } from "expo-router";
 import { useAtomValue } from "jotai";
 import {
   type ComponentProps,
+  type ComponentType,
   type ReactNode,
   useCallback,
   useEffect,
@@ -12,8 +13,7 @@ import { Platform, View } from "react-native";
 import { SystemBars } from "react-native-edge-to-edge";
 import { NeonTabBar } from "@/components/common/NeonTabBar";
 import { RequestUpdateBanner } from "@/components/jellyseerr/RequestUpdateBanner";
-import type { TVNavBarTab } from "@/components/tv/TVNavBar";
-import { TVNavBar } from "@/components/tv/TVNavBar";
+import type { TVNavBarProps, TVNavBarTab } from "@/components/tv/TVNavBar";
 import { NeonBoard } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
 import {
@@ -37,6 +37,14 @@ import {
 } from "@/utils/profiles/phoneProfiles";
 
 const IS_ANDROID_TV = Platform.isTV && Platform.OS === "android";
+
+const TVNavBar: ComponentType<TVNavBarProps> | null = Platform.isTV
+  ? (
+      require("@/components/tv/TVNavBar") as {
+        TVNavBar: ComponentType<TVNavBarProps>;
+      }
+    ).TVNavBar
+  : null;
 
 const renderTabBar: ComponentProps<typeof Tabs>["tabBar"] = (props) => (
   <NeonTabBar {...props} />
@@ -72,6 +80,15 @@ const REQUESTS_TAB_LISTENERS: ComponentProps<typeof Tabs.Screen>["listeners"] =
       eventBus.emit("requestsTabPressed");
     },
   });
+
+/**
+ * Isolated TV-only leaf so phones never subscribe to `useSegments()` in
+ * `TabLayout` on every push, pop, and tab switch.
+ */
+function TVHomeBackHandler() {
+  useTVHomeBackHandler();
+  return null;
+}
 
 /**
  * Isolated leaf for WeaselPlex Seerr auto-connect so `TabLayout` never
@@ -188,18 +205,20 @@ function TVTabLayout() {
       >
         <Stack.Screen name='index' redirect />
       </Stack>
-      <TVNavBar
-        tabs={tabs}
-        activeTabKey={activeTabKey}
-        onTabChange={handleTabChange}
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          zIndex: 1000,
-        }}
-      />
+      {TVNavBar ? (
+        <TVNavBar
+          tabs={tabs}
+          activeTabKey={activeTabKey}
+          onTabChange={handleTabChange}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: 1000,
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -213,9 +232,6 @@ function TVTabLayout() {
 export default function TabLayout() {
   const { t } = useTranslation();
   const user = useAtomValue(userAtom);
-
-  // Must be called before any conditional return (rules of hooks)
-  useTVHomeBackHandler();
 
   const homeOptions = useMemo(() => ({ title: t("tabs.home") }), [t]);
   const searchOptions = useMemo(() => ({ title: t("tabs.search") }), [t]);
@@ -236,12 +252,18 @@ export default function TabLayout() {
   );
 
   if (phoneProfilesEnabled && !user) {
-    return <WeaselSeerrAutoConnectController />;
+    return (
+      <>
+        {Platform.isTV && <TVHomeBackHandler />}
+        <WeaselSeerrAutoConnectController />
+      </>
+    );
   }
 
   if (IS_ANDROID_TV) {
     return (
       <>
+        {Platform.isTV && <TVHomeBackHandler />}
         <WeaselSeerrAutoConnectController />
         <TVTabLayout />
       </>
@@ -290,6 +312,7 @@ export default function TabLayout() {
   // Synchronous kid guard: never renders an adult-only route frame for kids.
   return (
     <>
+      {Platform.isTV && <TVHomeBackHandler />}
       <WeaselSeerrAutoConnectController />
       {phoneProfilesEnabled && isPhoneKid(user) ? (
         <KidRouteBlocker>{tabsTree}</KidRouteBlocker>

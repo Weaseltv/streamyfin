@@ -1,7 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSegments } from "expo-router";
 import { useAtomValue, useStore } from "jotai";
 import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,6 +26,7 @@ import {
   useHomeRowPosition,
 } from "@/hooks/useHomeRowPosition";
 import { usePlayMedia } from "@/hooks/usePlayMedia";
+import { useItemNavigationOrigin } from "@/providers/ItemNavigationProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { formatEpisodeNumber } from "@/utils/episodes";
@@ -38,7 +38,10 @@ import { markNavTap } from "@/utils/navTiming";
 import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
 import { holdTappedCard } from "@/utils/tappedCard";
 import { runtimeTicksToMinutes } from "@/utils/time";
-import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
+import {
+  TITLE_BACKDROP_WIDTH,
+  titlePageArtworkUris,
+} from "@/utils/titlePageArtwork";
 
 export const HERO_HEIGHT = 176;
 const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
@@ -101,6 +104,10 @@ export const HeroBand = memo<Props>(function HeroBand({ items, eyebrow }) {
         }
         renderItem={renderSlide}
         getItemLayout={getItemLayout}
+        initialNumToRender={1}
+        maxToRenderPerBatch={2}
+        windowSize={3}
+        removeClippedSubviews={Platform.OS === "android"}
       />
       {items.length > 1 ? (
         <Text
@@ -133,8 +140,7 @@ const HeroSlide = memo<{
   const { t } = useTranslation();
   const haptic = useHaptic("light");
   const playMedia = usePlayMedia();
-  const segments = useSegments();
-  const from = (segments as string[])[2] || "(home)";
+  const from = useItemNavigationOrigin() ?? "(home)";
   const accent = typeAccent(item);
 
   // Canonical backdrop URL shared with Movie/Series detail pages (0ms RAM hit).
@@ -144,7 +150,7 @@ const HeroSlide = memo<{
         api,
         item,
         quality: BACKDROP_QUALITY,
-        width: 1000,
+        width: TITLE_BACKDROP_WIDTH,
       }),
     [api, item],
   );
@@ -217,6 +223,7 @@ const HeroSlide = memo<{
           style={slideSizeStyle}
           contentFit='cover'
           cachePolicy='memory-disk'
+          priority='high'
           transition={DEFAULT_TRANSITION}
         />
       ) : (

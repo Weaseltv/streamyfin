@@ -1,9 +1,14 @@
-import { BlurView } from "expo-blur";
+import type React from "react";
+import { memo } from "react";
 import { Platform, View, type ViewProps } from "react-native";
 import { NeonBoard } from "@/constants/Colors";
 import { glowChip, Sizes } from "@/constants/neon";
 import { useScaledTVTypography } from "@/constants/TVTypography";
 import { Text } from "./common/Text";
+
+const TVBlurView: typeof import("expo-blur").BlurView | null = Platform.isTV
+  ? require("expo-blur").BlurView
+  : null;
 
 interface Props extends ViewProps {
   text?: string | number | null;
@@ -21,14 +26,14 @@ interface Props extends ViewProps {
 }
 
 /** 18 high, 9/700 upper, 1pt accent border on `stage`; filled variant for Available / Approved. */
-export const Badge: React.FC<Props> = ({
+export const Badge: React.FC<Props> = memo(function Badge({
   iconLeft,
   text,
   variant = "outline",
   tint,
   glow = false,
   ...props
-}) => {
+}) {
   if (Platform.isTV)
     return <TVBadge iconLeft={iconLeft} text={text} {...props} />;
 
@@ -66,10 +71,38 @@ export const Badge: React.FC<Props> = ({
       </Text>
     </View>
   );
-};
+});
 
 const TVBadge: React.FC<Props> = ({ iconLeft, text, ...props }) => {
   const typography = useScaledTVTypography();
+  const BlurView = TVBlurView;
+
+  const content = (
+    <View
+      style={[
+        {
+          paddingVertical: 10,
+          paddingHorizontal: 16,
+          flexDirection: "row",
+          alignItems: "center",
+          backgroundColor: "rgba(0,0,0,0.3)",
+        },
+        props.style,
+      ]}
+    >
+      {iconLeft && <View style={{ marginRight: 8 }}>{iconLeft}</View>}
+      <Text
+        style={{
+          fontSize: typography.callout,
+          color: "#E5E7EB",
+        }}
+      >
+        {text}
+      </Text>
+    </View>
+  );
+
+  if (!BlurView) return content;
 
   return (
     <BlurView
@@ -83,28 +116,7 @@ const TVBadge: React.FC<Props> = ({ iconLeft, text, ...props }) => {
         flexGrow: 0,
       }}
     >
-      <View
-        style={[
-          {
-            paddingVertical: 10,
-            paddingHorizontal: 16,
-            flexDirection: "row",
-            alignItems: "center",
-            backgroundColor: "rgba(0,0,0,0.3)",
-          },
-          props.style,
-        ]}
-      >
-        {iconLeft && <View style={{ marginRight: 8 }}>{iconLeft}</View>}
-        <Text
-          style={{
-            fontSize: typography.callout,
-            color: "#E5E7EB",
-          }}
-        >
-          {text}
-        </Text>
-      </View>
+      {content}
     </BlurView>
   );
 };

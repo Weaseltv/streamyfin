@@ -36,11 +36,13 @@ import java.util.concurrent.TimeUnit
 class OkHttpDownloadManager {
   private val TAG = "OkHttpDownloadManager"
 
-  private val client = OkHttpClient.Builder()
-    .connectTimeout(30, TimeUnit.SECONDS)
-    .readTimeout(60, TimeUnit.SECONDS)
-    .callTimeout(0, TimeUnit.SECONDS) // No timeout for long transcodes
-    .build()
+  private val client by lazy {
+    OkHttpClient.Builder()
+      .connectTimeout(30, TimeUnit.SECONDS)
+      .readTimeout(60, TimeUnit.SECONDS)
+      .callTimeout(0, TimeUnit.SECONDS) // No timeout for long transcodes
+      .build()
+  }
 
   private companion object {
     /** Waits between attempts after a failure; the last one repeats. */

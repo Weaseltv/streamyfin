@@ -25,6 +25,8 @@ type SeriesPosterProps = {
 
 const IMAGE_STYLE = { height: "100%", width: "100%" } as const;
 const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
 
 /** 110×160 series poster in yellow: badge, unplayed count or played square. */
 const SeriesPoster = memo<SeriesPosterProps>(function SeriesPoster({
@@ -87,6 +89,7 @@ const SeriesPoster = memo<SeriesPosterProps>(function SeriesPoster({
         id={item.Id}
         source={source}
         cachePolicy='memory-disk'
+        decodeFormat={ANDROID_DECODE_FORMAT}
         transition={DEFAULT_TRANSITION}
         contentFit='cover'
         style={IMAGE_STYLE}

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -17,6 +17,8 @@ interface Props {
   /** Renders nothing when false, so callers can mount it unconditionally. */
   active?: boolean;
 }
+
+const IS_ANDROID = Platform.OS === "android";
 
 const styles = StyleSheet.create({
   track: {
@@ -54,7 +56,7 @@ const ActiveLoadingLine: React.FC<{ accent?: string }> = ({
         style={[
           styles.bar,
           { backgroundColor: accent },
-          glowOverline(accent),
+          IS_ANDROID ? null : glowOverline(accent),
           style,
         ]}
       />

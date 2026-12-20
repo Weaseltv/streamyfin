@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { Badge } from "@/components/Badge";
 import { TouchableJellyseerrRouter } from "@/components/common/JellyseerrItemRouter";
 import { NeonProgress } from "@/components/common/NeonProgress";
@@ -46,6 +46,8 @@ interface Props {
 }
 
 const IMAGE_STYLE = { width: "100%", height: "100%" } as const;
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
 
 /**
  * A Seerr result card: the 96×140 poster (or 150×84 backdrop) in a 1pt
@@ -180,6 +182,7 @@ const JellyseerrPoster: React.FC<Props> = memo(function JellyseerrPoster({
           transition={0}
           source={imageUri ? { uri: imageUri } : undefined}
           cachePolicy={"memory-disk"}
+          decodeFormat={ANDROID_DECODE_FORMAT}
           contentFit='cover'
           style={IMAGE_STYLE}
         />

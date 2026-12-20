@@ -17,7 +17,7 @@ import { useHaptic } from "@/hooks/useHaptic";
 import type { ThemeColors } from "@/hooks/useImageColorsReturn";
 import { usePlayMedia } from "@/hooks/usePlayMedia";
 import { getDownloadedItemById } from "@/providers/Downloads/database";
-import { useGlobalModal } from "@/providers/GlobalModalProvider";
+import { useGlobalModalActions } from "@/providers/GlobalModalProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { useSetting } from "@/utils/atoms/settings";
 import type { PlayRequest } from "@/utils/nativePlayer/playRequest";
@@ -95,7 +95,7 @@ export const PlayButton: React.FC<Props> = ({
 }: Props) => {
   const isOffline = useOfflineMode();
   const { t } = useTranslation();
-  const { showModal, hideModal } = useGlobalModal();
+  const { showModal, hideModal } = useGlobalModalActions();
   const showResumeDialog = useSetting("showResumeDialog");
   const lightHapticFeedback = useHaptic("light");
   const playMedia = usePlayMedia();

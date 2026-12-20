@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { View, type ViewProps } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
 import { Button } from "@/components/Button";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { Text } from "@/components/common/Text";
@@ -70,6 +70,9 @@ interface Props extends ViewProps {
 
 const CONTENT_CONTAINER_STYLE = { paddingHorizontal: Sizes.gutter } as const;
 const HOME_MVCP = { disabled: true } as const;
+const RAIL_DRAW_DISTANCE = Platform.OS === "android" ? 120 : 250;
+const RAIL_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 
 export const InfiniteScrollingCollectionList = memo<Props>(
   function InfiniteScrollingCollectionList({
@@ -296,6 +299,8 @@ export const InfiniteScrollingCollectionList = memo<Props>(
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={CONTENT_CONTAINER_STYLE}
             ItemSeparatorComponent={RailGap}
+            drawDistance={RAIL_DRAW_DISTANCE}
+            overrideProps={RAIL_OVERRIDE_PROPS}
             onEndReached={shouldPaginate ? loadMore : undefined}
             onEndReachedThreshold={0.5}
             snapToOffsets={snapOffsets}

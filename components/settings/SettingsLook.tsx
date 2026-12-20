@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
+import { useRoute } from "expo-router";
 import i18next from "i18next";
 import {
   createContext,
@@ -12,6 +13,7 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   type ScrollViewProps,
@@ -27,6 +29,11 @@ import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
 import { FontFace, glow, rgba, textGlow } from "@/constants/neon";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import {
+  CustomHeaderRightSlot,
+  type HeaderRightRenderer,
+  useCustomHeaderRight,
+} from "@/utils/customHeaderSlot";
 
 /*
  * The WeaselTV app's Settings look on WeaselPlex phones (owner, 2026-12-03:
@@ -228,7 +235,33 @@ interface HeadingProps {
   subpage?: boolean;
   /** Header actions (a screen's `headerRight`), at the right of the back link's row. */
   actions?: ReactNode;
+  /** Optional route key override for isolated `CustomHeaderRightSlot` subscriptions. */
+  routeKey?: string;
+  /** Optional `headerRight` renderer passed as fallback to `CustomHeaderRightSlot`. */
+  headerRight?: HeaderRightRenderer;
+  canGoBack?: boolean;
 }
+
+const SettingsHeadingRightOnlyRow = memo(function SettingsHeadingRightOnlyRow({
+  routeKey,
+  canGoBack,
+  fallback,
+}: {
+  routeKey: string;
+  canGoBack: boolean;
+  fallback?: HeaderRightRenderer;
+}) {
+  const renderer = useCustomHeaderRight(routeKey) ?? fallback;
+  if (!renderer) return null;
+  return (
+    <View style={styles.headingNavRow}>
+      <View />
+      <View style={styles.actionsRow}>
+        {renderer({ tintColor: INK, canGoBack })}
+      </View>
+    </View>
+  );
+});
 
 /**
  * The heading of every Settings page, as in the WeaselTV app: a yellow back
@@ -245,8 +278,18 @@ export const SettingsHeading: React.FC<HeadingProps> = memo(
     onBack,
     subpage = false,
     actions,
+    routeKey,
+    headerRight,
+    canGoBack,
   }) {
     const insets = useSafeAreaInsets();
+    const route = useRoute();
+    const resolvedRouteKey = routeKey ?? route.key;
+    const resolvedCanGoBack = canGoBack ?? Boolean(onBack);
+    const fallbackRenderer = useMemo<HeaderRightRenderer | undefined>(
+      () => headerRight ?? (actions ? () => actions : undefined),
+      [headerRight, actions],
+    );
     const backText = backLabel || i18next.t("common.back");
     return (
       <View style={styles.headingRoot}>
@@ -256,35 +299,43 @@ export const SettingsHeading: React.FC<HeadingProps> = memo(
           style={styles.headingWash}
         />
         <View style={[styles.headingBody, { paddingTop: insets.top + 6 }]}>
-          {onBack || actions ? (
+          {onBack ? (
             <View style={styles.headingNavRow}>
-              {onBack ? (
-                <Pressable
-                  onPress={onBack}
-                  accessibilityRole='button'
-                  accessibilityLabel={backText}
-                  hitSlop={8}
-                  style={styles.backButton}
-                >
-                  <Ionicons name='chevron-back' size={24} color={INK} />
-                  <Text variant='settingsBack' accent={INK} numberOfLines={1}>
-                    {backText}
-                  </Text>
-                </Pressable>
-              ) : (
-                <View />
-              )}
-              {actions ? (
-                <View style={styles.actionsRow}>{actions}</View>
-              ) : null}
+              <Pressable
+                onPress={onBack}
+                accessibilityRole='button'
+                accessibilityLabel={backText}
+                hitSlop={8}
+                style={styles.backButton}
+              >
+                <Ionicons name='chevron-back' size={24} color={INK} />
+                <Text variant='settingsBack' accent={INK} numberOfLines={1}>
+                  {backText}
+                </Text>
+              </Pressable>
+              <View style={styles.actionsRow}>
+                <CustomHeaderRightSlot
+                  routeKey={resolvedRouteKey}
+                  tintColor={INK}
+                  canGoBack={resolvedCanGoBack}
+                  fallback={fallbackRenderer}
+                />
+              </View>
             </View>
-          ) : null}
+          ) : (
+            <SettingsHeadingRightOnlyRow
+              routeKey={resolvedRouteKey}
+              canGoBack={resolvedCanGoBack}
+              fallback={fallbackRenderer}
+            />
+          )}
           <View style={styles.titleRow}>
             <Text
               variant='pageTitle'
               accessibilityRole='header'
               numberOfLines={1}
-              adjustsFontSizeToFit
+              ellipsizeMode='tail'
+              adjustsFontSizeToFit={Platform.OS === "ios"}
               minimumFontScale={0.6}
               style={[
                 styles.titleText,
@@ -363,7 +414,8 @@ export const SettingsDivider: React.FC<{ inset?: number }> = ({
 export const SettingsIconTile: React.FC<{
   icon: keyof typeof Ionicons.glyphMap;
   color?: string;
-}> = ({ icon, color = INK }) => (
+  style?: StyleProp<ViewStyle>;
+}> = ({ icon, color = INK, style }) => (
   <View
     style={[
       styles.iconTileBase,
@@ -373,6 +425,7 @@ export const SettingsIconTile: React.FC<{
             borderColor: rgba(color, 0.45),
             backgroundColor: rgba(color, 0.12),
           },
+      style,
     ]}
   >
     <Ionicons name={icon} size={19} color={color} />

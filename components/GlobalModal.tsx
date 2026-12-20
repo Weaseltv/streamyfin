@@ -31,6 +31,25 @@ import { useGlobalModal } from "@/providers/GlobalModalProvider";
  * after BottomSheetModalProvider.
  */
 export const GlobalModal = () => {
+  const { modalState, isVisible } = useGlobalModal();
+  const [hasEverOpened, setHasEverOpened] = useState(
+    () => isVisible && Boolean(modalState.content),
+  );
+
+  if (isVisible && modalState.content && !hasEverOpened) {
+    setHasEverOpened(true);
+  }
+
+  // Lazy-mount <BottomSheetModal> only after the first showModal() call so
+  // cold boot avoids mounting an unused sheet host (matches IntroSheetProvider).
+  if (!hasEverOpened && !(isVisible && modalState.content)) {
+    return null;
+  }
+
+  return <GlobalModalInner />;
+};
+
+const GlobalModalInner = () => {
   const { hideModal, modalState, modalRef, isVisible } = useGlobalModal();
   // Derived here rather than passed in by callers: this component re-renders on
   // rotation, so a sheet that is already open follows the new window height.

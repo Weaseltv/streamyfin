@@ -1,8 +1,5 @@
-import {
-  type EventSubscription,
-  Platform,
-  requireNativeModule,
-} from "expo-modules-core";
+import { type EventSubscription, requireNativeModule } from "expo-modules-core";
+import { Platform } from "react-native";
 
 export type UpdateCheckResult =
   | {
@@ -48,16 +45,53 @@ interface AppUpdaterNativeModule {
   ): EventSubscription;
 }
 
-// Android only: iOS updates through TestFlight, and WeaselPlex TV is the separate
-// Wholphin app with its own updater. Null when the module isn't linked.
-const AppUpdater: AppUpdaterNativeModule | null = (() => {
-  if (Platform.OS !== "android") return null;
+// Android phone only: iOS updates through TestFlight, and WeaselPlex TV is the
+// separate Wholphin app with its own updater. Null elsewhere. On Android phone,
+// resolve the native module lazily on first method call so cold boot skips JSI
+// decoration until update checks actually run.
+let cachedModule: AppUpdaterNativeModule | null | undefined;
+function getNativeModule(): AppUpdaterNativeModule | null {
+  if (cachedModule !== undefined) return cachedModule;
   try {
-    return requireNativeModule<AppUpdaterNativeModule>("AppUpdater");
+    cachedModule = requireNativeModule<AppUpdaterNativeModule>("AppUpdater");
   } catch {
-    return null;
+    cachedModule = null;
   }
-})();
+  return cachedModule;
+}
+
+const AppUpdater: AppUpdaterNativeModule | null =
+  Platform.OS === "android" && !Platform.isTV
+    ? {
+        checkForUpdate: async () => {
+          const mod = getNativeModule();
+          return mod
+            ? mod.checkForUpdate()
+            : { status: "unsupported", reason: "package" };
+        },
+        downloadUpdate: async () => {
+          const mod = getNativeModule();
+          if (!mod) throw new Error("AppUpdater native module is unavailable");
+          return mod.downloadUpdate();
+        },
+        cancelDownload: () => {
+          getNativeModule()?.cancelDownload();
+        },
+        canInstallPackages: () =>
+          getNativeModule()?.canInstallPackages() ?? false,
+        openInstallPermissionSettings: () =>
+          getNativeModule()?.openInstallPermissionSettings() ?? false,
+        installUpdate: async () => {
+          const mod = getNativeModule();
+          if (!mod) throw new Error("AppUpdater native module is unavailable");
+          return mod.installUpdate();
+        },
+        addListener: (eventName, listener) =>
+          getNativeModule()?.addListener(eventName, listener) ?? {
+            remove: () => {},
+          },
+      }
+    : null;
 
 export default AppUpdater;
 

@@ -1,5 +1,6 @@
 import {
   dehydrate,
+  hydrate,
   type QueryCacheNotifyEvent,
   type QueryClient,
   type QueryKey,
@@ -94,6 +95,30 @@ export function offlineCacheKeyForScope(
 ): string {
   if (!scope) return OFFLINE_CACHE_KEY;
   return `${OFFLINE_CACHE_KEY}:${hashScope(scope)}`;
+}
+
+export function offlineCacheBootKey(baseKey: string): string {
+  return `${baseKey}:boot`;
+}
+
+export function offlineCacheWarmKey(baseKey: string): string {
+  return `${baseKey}:warm`;
+}
+
+export type OfflineCacheTier = "boot" | "warm" | "all";
+
+/**
+ * Boot-tier queries (Priority 0 + 1 in `homeFirst`): everything Home needs to
+ * paint Frame 1 synchronously without parsing detail/library/collection blobs.
+ */
+export function isBootTierQuery(query: { queryKey: QueryKey }): boolean {
+  const root = query.queryKey[0];
+  return (
+    root === "home" ||
+    root === "kidHome" ||
+    root === "library-count" ||
+    root === NEW_EPISODE_COUNT_ROOT
+  );
 }
 
 type Query = PersistedClient["clientState"]["queries"][number] & {
@@ -330,6 +355,62 @@ export function serializeOfflineCache(
   return prefix + chunks.join(",") + suffix;
 }
 
+/**
+ * Serialize selected queries into two tiers (`:boot` for Home/Frame-1 queries
+ * + paused mutations, `:warm` for visited detail/library/collection queries)
+ * sharing the single total character & query budget.
+ */
+export function serializeOfflineCacheTiers(
+  client: PersistedClient,
+  now = Date.now(),
+  order: OfflineCacheOrder = "homeFirst",
+): { boot: string | undefined; warm: string | undefined } {
+  const bootPrefix = `{"timestamp":${JSON.stringify(client.timestamp)},"buster":${JSON.stringify(client.buster)},"clientState":{"mutations":${JSON.stringify(client.clientState.mutations)},"queries":[`;
+  const warmPrefix = `{"timestamp":${JSON.stringify(client.timestamp)},"buster":${JSON.stringify(client.buster)},"clientState":{"mutations":[],"queries":[`;
+  const suffix = "]}}";
+
+  const bootOverhead = bootPrefix.length + suffix.length;
+  const warmOverhead = warmPrefix.length + suffix.length;
+  if (bootOverhead > OFFLINE_CACHE_LIMITS.characters) {
+    return { boot: undefined, warm: undefined };
+  }
+
+  let totalLength = bootOverhead;
+  let totalQueries = 0;
+  const bootChunks: string[] = [];
+  const warmChunks: string[] = [];
+
+  for (const query of candidates(client, now, order)) {
+    if (totalQueries >= OFFLINE_CACHE_LIMITS.queries) break;
+    const chunk = JSON.stringify(boundedQuery(query as Query));
+    if (isBootTierQuery(query)) {
+      const cost = chunk.length + (bootChunks.length ? 1 : 0);
+      if (totalLength + cost > OFFLINE_CACHE_LIMITS.characters) continue;
+      bootChunks.push(chunk);
+      totalLength += cost;
+      totalQueries++;
+    } else {
+      const overhead = warmChunks.length === 0 ? warmOverhead : 1;
+      const cost = chunk.length + overhead;
+      if (totalLength + cost > OFFLINE_CACHE_LIMITS.characters) continue;
+      warmChunks.push(chunk);
+      totalLength += cost;
+      totalQueries++;
+    }
+  }
+
+  const boot =
+    bootChunks.length > 0 || client.clientState.mutations.length > 0
+      ? bootPrefix + bootChunks.join(",") + suffix
+      : undefined;
+  const warm =
+    warmChunks.length > 0
+      ? warmPrefix + warmChunks.join(",") + suffix
+      : undefined;
+
+  return { boot, warm };
+}
+
 interface Storage {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
@@ -363,11 +444,43 @@ export type OfflinePersister = Persister & {
   dispose: () => void;
   setActiveScope: (scope: string | null) => void;
   getActiveScope: () => string | null;
-  restoreClientForScope: (scope: string) => PersistedClient | undefined;
+  restoreClientForScope: (
+    scope: string,
+    options?: { tier?: OfflineCacheTier },
+  ) => PersistedClient | undefined;
+  restoreBootClientForScope: (scope: string) => PersistedClient | undefined;
+  restoreWarmClientForScope: (scope: string) => PersistedClient | undefined;
+  ensureWarmCacheHydrated: (client: QueryClient, scope: string) => boolean;
   removeScope: (scope: string | null) => void;
   markDirty: () => void;
   subscribeQueryClient: (client: QueryClient) => () => void;
 };
+
+let registeredPersister: OfflinePersister | null = null;
+
+export function registerOfflinePersister(
+  persister: OfflinePersister | null,
+): void {
+  registeredPersister = persister;
+}
+
+/**
+ * Hydrate the `:warm` offline cache tier for `scope` at most once per active
+ * scope session. No-ops if `scope` is no longer active or already hydrated.
+ */
+export function ensureWarmCacheHydrated(
+  queryClient: QueryClient,
+  scope: string,
+  persister: OfflinePersister | null = registeredPersister,
+): boolean {
+  return persister?.ensureWarmCacheHydrated(queryClient, scope) ?? false;
+}
+
+interface TierFingerprints {
+  boot: string;
+  warm: string;
+  combined: string;
+}
 
 export function createOfflinePersister(
   storage: Storage,
@@ -379,13 +492,19 @@ export function createOfflinePersister(
   let boundClient: QueryClient | undefined = options.queryClient;
   let dirty = false;
   let pending: PersistedClient | undefined;
-  let pendingFingerprint: string | undefined;
+  let pendingFingerprints: TierFingerprints | undefined;
   let writtenFingerprint: string | undefined;
+  let writtenBootFingerprint: string | undefined;
+  let writtenWarmFingerprint: string | undefined;
   let quietTimer: ReturnType<typeof setTimeout> | undefined;
   let maxTimer: ReturnType<typeof setTimeout> | undefined;
   let cancelIdle: (() => void) | undefined;
   const identities = new WeakMap<object, number>();
   let nextIdentity = 0;
+  const hydratedWarmScopes = new Set<string>();
+  const pendingLegacyWarm = new Map<string, PersistedClient>();
+  const cleanedLegacyKeys = new Set<string>();
+  let isHydratingWarm = false;
 
   const activeKey = (): string | null => {
     if (scopeMode === "unscoped") return OFFLINE_CACHE_KEY;
@@ -393,19 +512,28 @@ export function createOfflinePersister(
     return offlineCacheKeyForScope(activeScope);
   };
 
-  const fingerprint = (client: PersistedClient) => {
-    const queries = candidates(client, Date.now(), order).map((query) => {
+  const tierFingerprints = (client: PersistedClient): TierFingerprints => {
+    const bootQueries: string[] = [];
+    const warmQueries: string[] = [];
+    for (const query of candidates(client, Date.now(), order)) {
       const data = query.state.data;
       let identity: string | number;
       if (data !== null && typeof data === "object") {
         if (!identities.has(data)) identities.set(data, ++nextIdentity);
         identity = identities.get(data)!;
       } else identity = JSON.stringify(data) ?? "undefined";
-      return `${query.queryHash}:${query.state.dataUpdatedAt}:${identity}`;
-    });
-    return (
-      client.buster + JSON.stringify([queries, client.clientState.mutations])
-    );
+      const entry = `${query.queryHash}:${query.state.dataUpdatedAt}:${identity}`;
+      if (isBootTierQuery(query)) bootQueries.push(entry);
+      else warmQueries.push(entry);
+    }
+    const boot =
+      bootQueries.length > 0 || client.clientState.mutations.length > 0
+        ? client.buster +
+          JSON.stringify([bootQueries, client.clientState.mutations])
+        : "";
+    const warm =
+      warmQueries.length > 0 ? client.buster + JSON.stringify(warmQueries) : "";
+    return { boot, warm, combined: `${boot}|${warm}` };
   };
   const cancel = () => {
     clearTimeout(quietTimer);
@@ -414,6 +542,13 @@ export function createOfflinePersister(
     quietTimer = undefined;
     maxTimer = undefined;
     cancelIdle = undefined;
+  };
+  const removeAllKeysForBase = (key: string) => {
+    storage.removeItem(offlineCacheBootKey(key));
+    storage.removeItem(offlineCacheWarmKey(key));
+    storage.removeItem(key);
+    pendingLegacyWarm.delete(key);
+    cleanedLegacyKeys.delete(key);
   };
   const produceDirtyClient = (): PersistedClient | undefined => {
     if (options.getClient) return options.getClient();
@@ -429,15 +564,57 @@ export function createOfflinePersister(
   const writeSnapshot = (
     key: string,
     client: PersistedClient,
-    fp: string | undefined,
+    fps: TierFingerprints | undefined,
+    preserveUnhydratedWarm: boolean,
   ) => {
-    const value = serializeOfflineCache(client, Date.now(), order);
-    if (value === undefined) return;
+    const { boot, warm } = serializeOfflineCacheTiers(
+      client,
+      Date.now(),
+      order,
+    );
+    const bootKey = offlineCacheBootKey(key);
+    const warmKey = offlineCacheWarmKey(key);
     try {
-      storage.setItem(key, value);
-      writtenFingerprint = fp;
+      if (!fps || fps.boot !== writtenBootFingerprint) {
+        if (boot !== undefined) {
+          storage.setItem(bootKey, boot);
+          writtenBootFingerprint = fps?.boot ?? "";
+        } else if (writtenBootFingerprint) {
+          storage.removeItem(bootKey);
+          writtenBootFingerprint = "";
+        } else {
+          writtenBootFingerprint = "";
+        }
+      }
+
+      const warmUnhydrated =
+        preserveUnhydratedWarm &&
+        Boolean(activeScope) &&
+        !hydratedWarmScopes.has(activeScope!);
+
+      if (!fps || fps.warm !== writtenWarmFingerprint) {
+        if (warm !== undefined) {
+          if (!warmUnhydrated) {
+            storage.setItem(warmKey, warm);
+            writtenWarmFingerprint = fps?.warm ?? "";
+          }
+        } else if (writtenWarmFingerprint && !warmUnhydrated) {
+          storage.removeItem(warmKey);
+          writtenWarmFingerprint = "";
+        } else if (!preserveUnhydratedWarm) {
+          writtenWarmFingerprint = "";
+        }
+      }
+
+      if (!cleanedLegacyKeys.has(key) && !warmUnhydrated) {
+        storage.removeItem(key);
+        pendingLegacyWarm.delete(key);
+        cleanedLegacyKeys.add(key);
+      }
+
+      writtenFingerprint = fps?.combined;
       pending = undefined;
-      pendingFingerprint = undefined;
+      pendingFingerprints = undefined;
       dirty = false;
     } catch (error) {
       // Keep the prior valid snapshot if disk/storage is temporarily unavailable.
@@ -450,36 +627,58 @@ export function createOfflinePersister(
     if (!key) {
       dirty = false;
       pending = undefined;
-      pendingFingerprint = undefined;
+      pendingFingerprints = undefined;
       return;
     }
     if (dirty) {
-      const client = produceDirtyClient();
+      let client = produceDirtyClient();
       if (!client) {
         dirty = false;
         return;
       }
+      const warmUnhydrated =
+        scopeMode === "scoped" &&
+        Boolean(activeScope) &&
+        !hydratedWarmScopes.has(activeScope!);
       if (
         !client.clientState.queries.length &&
         !client.clientState.mutations.length
       ) {
         dirty = false;
         pending = undefined;
-        pendingFingerprint = undefined;
+        pendingFingerprints = undefined;
         writtenFingerprint = undefined;
-        storage.removeItem(key);
+        writtenBootFingerprint = undefined;
+        if (warmUnhydrated) {
+          storage.removeItem(offlineCacheBootKey(key));
+        } else {
+          writtenWarmFingerprint = undefined;
+          removeAllKeysForBase(key);
+        }
         return;
       }
-      const next = fingerprint(client);
-      if (next === writtenFingerprint) {
+      let next = tierFingerprints(client);
+      // If a warm-tier query settled before async :warm hydration ran, hydrate
+      // the persisted :warm tier first (preserving fresher live queries) so the
+      // flush merges instead of overwriting persisted libraries/series/items.
+      if (warmUnhydrated && next.warm !== "" && boundClient && activeScope) {
+        if (ensureWarmHydrated(boundClient, activeScope)) {
+          const merged = produceDirtyClient();
+          if (merged) {
+            client = merged;
+            next = tierFingerprints(client);
+          }
+        }
+      }
+      if (next.combined === writtenFingerprint) {
         dirty = false;
         return;
       }
-      writeSnapshot(key, client, next);
+      writeSnapshot(key, client, next, scopeMode === "scoped");
       return;
     }
     if (!pending) return;
-    writeSnapshot(key, pending, pendingFingerprint);
+    writeSnapshot(key, pending, pendingFingerprints, false);
   };
   const idleFlush = () => {
     if (options.gate?.isHeld) {
@@ -506,13 +705,15 @@ export function createOfflinePersister(
     if (held) cancel();
     else schedule();
   });
-  const restoreFromKey = (key: string): PersistedClient | undefined => {
-    const value = storage.getItem(key);
+  const restoreSingleKey = (
+    storageKey: string,
+  ): PersistedClient | undefined => {
+    const value = storage.getItem(storageKey);
     if (!value) return undefined;
     try {
       // Legacy caches migrate once; future writes/reads are capped at 1M.
       if (value.length > 8 * OFFLINE_CACHE_LIMITS.characters) {
-        storage.removeItem(key);
+        storage.removeItem(storageKey);
         return undefined;
       }
       const client = JSON.parse(value) as PersistedClient;
@@ -523,45 +724,145 @@ export function createOfflinePersister(
         !Array.isArray(client.clientState?.mutations)
       )
         throw new Error("Invalid catalog snapshot");
+      const now = Date.now();
       if (value.length > OFFLINE_CACHE_LIMITS.characters) {
-        const bounded = serializeOfflineCache(client, Date.now(), order);
+        const bounded = serializeOfflineCache(client, now, order);
         return bounded ? (JSON.parse(bounded) as PersistedClient) : undefined;
       }
+      if (client.clientState.queries.length > OFFLINE_CACHE_LIMITS.queries) {
+        return {
+          ...client,
+          clientState: {
+            ...client.clientState,
+            queries: candidates(client, now, order)
+              .slice(0, OFFLINE_CACHE_LIMITS.queries)
+              .map((query) => boundedQuery(query as Query)),
+          },
+        };
+      }
+      // Fast path: snapshots within limits were already sorted and bounded when
+      // written; only filter expired/disallowed entries without re-sorting or
+      // deep-cloning every query object.
+      const queries = client.clientState.queries.filter((query) =>
+        eligible(query as Query, now),
+      );
       return {
         ...client,
         clientState: {
           ...client.clientState,
-          queries: candidates(client, Date.now(), order)
-            .slice(0, OFFLINE_CACHE_LIMITS.queries)
-            .map((query) => boundedQuery(query as Query)),
+          queries,
         },
       };
     } catch {
-      storage.removeItem(key);
+      storage.removeItem(storageKey);
       return undefined;
     }
+  };
+  const splitLegacyClient = (client: PersistedClient) => {
+    const bootQueries: PersistedClient["clientState"]["queries"] = [];
+    const warmQueries: PersistedClient["clientState"]["queries"] = [];
+    for (const query of client.clientState.queries) {
+      if (isBootTierQuery(query)) bootQueries.push(query);
+      else warmQueries.push(query);
+    }
+    const bootClient: PersistedClient | undefined =
+      bootQueries.length > 0 || client.clientState.mutations.length > 0
+        ? {
+            ...client,
+            clientState: {
+              mutations: client.clientState.mutations,
+              queries: bootQueries,
+            },
+          }
+        : undefined;
+    const warmClient: PersistedClient | undefined =
+      warmQueries.length > 0
+        ? {
+            ...client,
+            clientState: {
+              mutations: [],
+              queries: warmQueries,
+            },
+          }
+        : undefined;
+    return { bootClient, warmClient };
+  };
+  const restoreBootFromKey = (key: string): PersistedClient | undefined => {
+    const boot = restoreSingleKey(offlineCacheBootKey(key));
+    if (boot) return boot;
+    // Only check warm/legacy if :boot is missing (keeps normal cold boot from
+    // ever allocating or reading the larger :warm string).
+    if (storage.getItem(offlineCacheWarmKey(key)) !== null) return undefined;
+    const legacy = restoreSingleKey(key);
+    if (!legacy) return undefined;
+    const { bootClient, warmClient } = splitLegacyClient(legacy);
+    if (warmClient) pendingLegacyWarm.set(key, warmClient);
+    else pendingLegacyWarm.delete(key);
+    return bootClient;
+  };
+  const restoreWarmFromKey = (key: string): PersistedClient | undefined => {
+    const stashed = pendingLegacyWarm.get(key);
+    if (stashed) {
+      pendingLegacyWarm.delete(key);
+      return stashed;
+    }
+    const warm = restoreSingleKey(offlineCacheWarmKey(key));
+    if (warm) return warm;
+    if (storage.getItem(offlineCacheBootKey(key)) !== null) return undefined;
+    const legacy = restoreSingleKey(key);
+    if (!legacy) return undefined;
+    return splitLegacyClient(legacy).warmClient;
+  };
+  const restoreFromKey = (
+    key: string,
+    tier: OfflineCacheTier = "all",
+  ): PersistedClient | undefined => {
+    if (tier === "boot") return restoreBootFromKey(key);
+    if (tier === "warm") return restoreWarmFromKey(key);
+    const boot = restoreSingleKey(offlineCacheBootKey(key));
+    const warm = restoreSingleKey(offlineCacheWarmKey(key));
+    if (boot && warm) {
+      return {
+        timestamp: Math.max(boot.timestamp, warm.timestamp),
+        buster: boot.buster,
+        clientState: {
+          mutations: boot.clientState.mutations,
+          queries: [...boot.clientState.queries, ...warm.clientState.queries],
+        },
+      };
+    }
+    if (boot) return boot;
+    if (warm) return warm;
+    return restoreSingleKey(key);
   };
   const removeClient = () => {
     cancel();
     dirty = false;
     pending = undefined;
-    pendingFingerprint = undefined;
+    pendingFingerprints = undefined;
     writtenFingerprint = undefined;
+    writtenBootFingerprint = undefined;
+    writtenWarmFingerprint = undefined;
+    if (activeScope) hydratedWarmScopes.delete(activeScope);
     const key = activeKey();
-    if (key) storage.removeItem(key);
+    if (key) removeAllKeysForBase(key);
   };
   const setActiveScope = (scope: string | null) => {
     scopeMode = "scoped";
     if (activeScope === scope) return;
+    if (activeScope) hydratedWarmScopes.delete(activeScope);
     cancel();
     activeScope = scope;
     dirty = false;
     pending = undefined;
-    pendingFingerprint = undefined;
+    pendingFingerprints = undefined;
     writtenFingerprint = undefined;
+    writtenBootFingerprint = undefined;
+    writtenWarmFingerprint = undefined;
   };
   const removeScope = (scope: string | null) => {
     const key = offlineCacheKeyForScope(scope);
+    if (scope !== null) hydratedWarmScopes.delete(scope);
     if (
       (scope === null && scopeMode === "unscoped") ||
       (scope !== null && scope === activeScope)
@@ -569,10 +870,27 @@ export function createOfflinePersister(
       cancel();
       dirty = false;
       pending = undefined;
-      pendingFingerprint = undefined;
+      pendingFingerprints = undefined;
       writtenFingerprint = undefined;
+      writtenBootFingerprint = undefined;
+      writtenWarmFingerprint = undefined;
     }
-    storage.removeItem(key);
+    removeAllKeysForBase(key);
+  };
+  const ensureWarmHydrated = (client: QueryClient, scope: string): boolean => {
+    if (!scope) return false;
+    if (scopeMode === "scoped" && activeScope !== scope) return false;
+    if (hydratedWarmScopes.has(scope)) return false;
+    hydratedWarmScopes.add(scope);
+    const warm = restoreWarmFromKey(offlineCacheKeyForScope(scope));
+    if (!warm?.clientState?.queries.length) return false;
+    isHydratingWarm = true;
+    try {
+      hydrate(client, warm.clientState);
+    } finally {
+      isHydratingWarm = false;
+    }
+    return true;
   };
   const markDirty = () => {
     if (!activeKey()) return;
@@ -589,34 +907,49 @@ export function createOfflinePersister(
         removeClient();
         return;
       }
-      const next = fingerprint(client);
-      if (next === writtenFingerprint) {
+      const next = tierFingerprints(client);
+      if (next.combined === writtenFingerprint) {
         cancel();
         pending = undefined;
-        pendingFingerprint = undefined;
+        pendingFingerprints = undefined;
         return;
       }
       pending = client;
-      if (next === pendingFingerprint) return; // Fetch-state events do not reset quiet time.
-      pendingFingerprint = next;
+      if (next.combined === pendingFingerprints?.combined) return; // Fetch-state events do not reset quiet time.
+      pendingFingerprints = next;
       schedule();
     },
     restoreClient() {
       const key = activeKey();
       if (!key) return undefined;
-      const restored = restoreFromKey(key);
+      const restored = restoreFromKey(key, "all");
       if (!restored) {
         cancel();
         dirty = false;
         pending = undefined;
-        pendingFingerprint = undefined;
+        pendingFingerprints = undefined;
         writtenFingerprint = undefined;
+        writtenBootFingerprint = undefined;
+        writtenWarmFingerprint = undefined;
       }
       return restored;
     },
-    restoreClientForScope(scope: string) {
-      return restoreFromKey(offlineCacheKeyForScope(scope));
+    restoreClientForScope(
+      scope: string,
+      restoreOptions?: { tier?: OfflineCacheTier },
+    ) {
+      return restoreFromKey(
+        offlineCacheKeyForScope(scope),
+        restoreOptions?.tier ?? "all",
+      );
     },
+    restoreBootClientForScope(scope: string) {
+      return restoreFromKey(offlineCacheKeyForScope(scope), "boot");
+    },
+    restoreWarmClientForScope(scope: string) {
+      return restoreFromKey(offlineCacheKeyForScope(scope), "warm");
+    },
+    ensureWarmCacheHydrated: ensureWarmHydrated,
     removeClient,
     setActiveScope,
     getActiveScope: () => activeScope,
@@ -625,6 +958,7 @@ export function createOfflinePersister(
     subscribeQueryClient(client: QueryClient) {
       boundClient = client;
       return client.getQueryCache().subscribe((event) => {
+        if (isHydratingWarm) return;
         if (shouldMarkOfflineCacheDirty(event)) markDirty();
       });
     },

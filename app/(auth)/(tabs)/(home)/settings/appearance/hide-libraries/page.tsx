@@ -12,7 +12,11 @@ import {
   SettingsScrollPage,
 } from "@/components/settings/SettingsLook";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  pluginSettingsAtom,
+  useSetting,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { useNavTimingStage } from "@/utils/navTiming";
 import { userViewsQuery } from "@/utils/query/userViews";
 import { sortWeaselLibraries } from "@/utils/weaselLibraryOrder";
@@ -26,7 +30,9 @@ const selectSortedLibraries = (items: BaseItemDto[] | null) =>
  * and the explanation in grey under it.
  */
 export default function AppearanceHideLibrariesPage() {
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const hiddenLibraries = useSetting("hiddenLibraries");
+  const updateSettings = useUpdateSettings();
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
   const user = useAtomValue(userAtom);
   const api = useAtomValue(apiAtom);
 
@@ -45,8 +51,6 @@ export default function AppearanceHideLibrariesPage() {
     data !== undefined && !isLoading,
   );
 
-  if (!settings) return null;
-
   if (!data && isLoading) return <LoadingLine active />;
 
   return (
@@ -58,14 +62,12 @@ export default function AppearanceHideLibrariesPage() {
           {data?.map((view) => (
             <ListItem key={view.Id} title={view.Name}>
               <SettingSwitch
-                value={settings.hiddenLibraries?.includes(view.Id!) || false}
+                value={hiddenLibraries?.includes(view.Id!) || false}
                 onValueChange={(value) => {
                   updateSettings({
                     hiddenLibraries: value
-                      ? [...(settings.hiddenLibraries || []), view.Id!]
-                      : settings.hiddenLibraries?.filter(
-                          (id) => id !== view.Id,
-                        ),
+                      ? [...(hiddenLibraries || []), view.Id!]
+                      : hiddenLibraries?.filter((id) => id !== view.Id),
                   });
                 }}
               />

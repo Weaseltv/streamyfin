@@ -1,6 +1,6 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client";
 import type { FC } from "react";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import { View, type ViewProps } from "react-native";
 import { HeaderIcon } from "@/components/common/HeaderIcon";
 import { SquareButton } from "@/components/SquareButton";
@@ -20,12 +20,19 @@ interface Props extends ViewProps {
 export const AddToWatchlist: FC<Props> = ({ item, ...props }) => {
   const streamystatsEnabled = useStreamystatsEnabled();
   const sheetRef = useRef<WatchlistSheetRef>(null);
+  const [initialSheetItem, setInitialSheetItem] = useState<BaseItemDto | null>(
+    null,
+  );
 
   const { data: watchlistsContainingItem } = useItemInWatchlists(item.Id);
   const isInAnyWatchlist = (watchlistsContainingItem?.length ?? 0) > 0;
 
   const handlePress = useCallback(() => {
-    sheetRef.current?.open(item);
+    if (sheetRef.current) {
+      sheetRef.current.open(item);
+      return;
+    }
+    setInitialSheetItem(item);
   }, [item]);
 
   // Don't render if Streamystats is not enabled
@@ -36,7 +43,9 @@ export const AddToWatchlist: FC<Props> = ({ item, ...props }) => {
       <SquareButton size='large' onPress={handlePress}>
         <HeaderIcon name={isInAnyWatchlist ? "watchlisted" : "watchlist"} />
       </SquareButton>
-      <WatchlistSheet ref={sheetRef} />
+      {initialSheetItem !== null && (
+        <WatchlistSheet ref={sheetRef} initialItem={initialSheetItem} />
+      )}
     </View>
   );
 };

@@ -5,7 +5,7 @@ import { t } from "i18next";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, ScrollView, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
@@ -26,8 +26,17 @@ import {
 } from "@/utils/weaselPlexConnect";
 
 // Phone only: the auth session opens the website's approve page and comes
-// back through the return link. TV builds use TVLogin.
-const WebBrowser = !Platform.isTV ? require("expo-web-browser") : null;
+// back through the return link. TV builds use TVLogin. Loaded lazily so
+// importing Login (e.g. from ProfileChooser) does not evaluate expo-web-browser.
+type ExpoWebBrowserModule = typeof import("expo-web-browser");
+let cachedWebBrowser: ExpoWebBrowserModule | null | undefined;
+function getWebBrowser(): ExpoWebBrowserModule | null {
+  if (Platform.isTV) return null;
+  if (cachedWebBrowser === undefined) {
+    cachedWebBrowser = require("expo-web-browser") as ExpoWebBrowserModule;
+  }
+  return cachedWebBrowser;
+}
 
 const ACCENT = NeonBoard.volt;
 const MASCOT = 96;
@@ -65,6 +74,7 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const {
     setServer,
     initiateQuickConnect,
@@ -85,9 +95,24 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
     weaselPlexHost !== "" && serverHost(api?.basePath) === weaselPlexHost;
 
   // No "Change server" in the header: the app only signs in to WeaselPlex.
+  // Phone login hides the native stack header via LOGIN_SCREEN_OPTIONS, so
+  // calling setOptions on phones only causes a redundant stack re-render.
   useEffect(() => {
+    if (!Platform.isTV) return;
     navigation.setOptions({ headerTitle: "", headerLeft: () => null });
   }, [navigation]);
+
+  // Warm up Android Custom Tabs after mount so tapping Connect opens the
+  // approve page without waiting for Chrome Custom Tabs service binding.
+  useEffect(() => {
+    if (Platform.OS !== "android" || Platform.isTV) return;
+    const browser = getWebBrowser();
+    if (!browser) return;
+    void browser.warmUpAsync().catch(() => undefined);
+    return () => {
+      void browser.coolDownAsync().catch(() => undefined);
+    };
+  }, []);
 
   // Pre-connect the pinned WeaselPlex server quietly on mount so tapping
   // "Connect to your account" skips the /System/Info/Public RTT and the
@@ -127,7 +152,8 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   }, [user]);
 
   const openApprovePage = useCallback(async () => {
-    if (!WebBrowser) return;
+    const browser = getWebBrowser();
+    if (!browser) return;
     try {
       const code = await initiateQuickConnect();
       if (!code) {
@@ -140,7 +166,7 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
         (Platform as { isPad?: boolean }).isPad === true,
       );
       markNavStage("login-connect", "connect", "full");
-      const result = await WebBrowser.openAuthSessionAsync(
+      const result = await browser.openAuthSessionAsync(
         weaselPlexConnectUrl(code, device),
         WEASELPLEX_CONNECT_RETURN_URL,
       );
@@ -210,8 +236,15 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   };
 
   return (
-    <SafeAreaView
-      style={{ flex: 1, paddingBottom: 16, backgroundColor: NeonBoard.stage }}
+    <View
+      style={{
+        flex: 1,
+        paddingTop: insets.top,
+        paddingBottom: insets.bottom + 16,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+        backgroundColor: NeonBoard.stage,
+      }}
     >
       <ScrollView
         contentContainerStyle={{
@@ -297,6 +330,6 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
           ) : null}
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 };

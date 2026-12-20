@@ -10,7 +10,11 @@ import { useIntegrationHeaders } from "@/hooks/useIntegrationHeaders";
 import { JellyseerrApi, useJellyseerr } from "@/hooks/useJellyseerr";
 import { userAtom } from "@/providers/JellyfinProvider";
 import { requestAccessAtom } from "@/utils/atoms/requestStatus";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  pluginSettingsAtom,
+  useSetting,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import {
   currentViewer,
   passwordSignIn,
@@ -38,7 +42,9 @@ export const JellyseerrSettings = () => {
   const { t } = useTranslation();
 
   const [user] = useAtom(userAtom);
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const savedJellyseerrServerUrl = useSetting("jellyseerrServerUrl");
+  const updateSettings = useUpdateSettings();
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
   // Phones: no request sign-in for a kid profile or before this session's
   // policy is confirmed (plan 5.3 rule 8). Always true on the TV builds.
   const requestAccess = useAtomValue(requestAccessAtom);
@@ -51,10 +57,10 @@ export const JellyseerrSettings = () => {
   >(undefined);
 
   const [jellyseerrServerUrl, setjellyseerrServerUrl] = useState<string>(
-    settings?.jellyseerrServerUrl ?? "",
+    savedJellyseerrServerUrl ?? "",
   );
   const [resolvedUrl, setResolvedUrl] = useState<string | undefined>(
-    settings?.jellyseerrServerUrl ?? undefined,
+    savedJellyseerrServerUrl ?? undefined,
   );
 
   const { headers: customHeaders, resolveOptions } =
@@ -73,7 +79,7 @@ export const JellyseerrSettings = () => {
       // silently target the previous server.
       let finalUrl = "";
       if (urlLocked) {
-        finalUrl = settings?.jellyseerrServerUrl ?? "";
+        finalUrl = savedJellyseerrServerUrl ?? "";
       } else if (resolvedUrl && resolvedUrl === jellyseerrServerUrl) {
         finalUrl = resolvedUrl;
       } else if (jellyseerrServerUrl) {
@@ -145,13 +151,13 @@ export const JellyseerrSettings = () => {
         />
         <SettingsCard style={{ paddingHorizontal: 18, paddingVertical: 18 }}>
           <StatusPill label={t("home.settings.plugins.status_connected")} />
-          {settings?.jellyseerrServerUrl ? (
+          {savedJellyseerrServerUrl ? (
             <>
               <Text variant='meta' muted style={{ marginTop: 16 }}>
                 {t("home.settings.plugins.jellyseerr.server")}
               </Text>
               <Text variant='settingsLabel' style={{ marginTop: 2 }}>
-                {settings.jellyseerrServerUrl}
+                {savedJellyseerrServerUrl}
               </Text>
             </>
           ) : null}
@@ -206,9 +212,7 @@ export const JellyseerrSettings = () => {
           </Text>
           <ServerUrlField
             value={
-              urlLocked
-                ? (settings?.jellyseerrServerUrl ?? "")
-                : jellyseerrServerUrl
+              urlLocked ? (savedJellyseerrServerUrl ?? "") : jellyseerrServerUrl
             }
             onChangeText={(url) => {
               setjellyseerrServerUrl(url);

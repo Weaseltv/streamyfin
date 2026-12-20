@@ -27,6 +27,10 @@ const TVLiveTVPage = Platform.isTV
   : null;
 
 const NEAR_PLACEHOLDER_STYLE = { minHeight: 1 } as const;
+const RAILS_CONTAINER_STYLE = {
+  flexDirection: "column" as const,
+  gap: 8,
+};
 
 function NearScreenRail(
   props: React.ComponentProps<typeof ScrollingCollectionList>,
@@ -256,7 +260,7 @@ function MobileLiveTVPrograms() {
     >
       <NearScreenAnchor anchor={nearScreen.anchor} />
       <NearScreenProvider value={nearScreen.value}>
-        <View className='flex flex-col space-y-2'>
+        <View style={RAILS_CONTAINER_STYLE}>
           <ScrollingCollectionList
             queryKey={recommendedKey}
             title={t("live_tv.on_now")}

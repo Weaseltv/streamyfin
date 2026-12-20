@@ -1,9 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import { BottomSheetModal, BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import type { BottomSheetModalMethods } from "@gorhom/bottom-sheet/lib/typescript/types";
-import { onlineManager, useQuery } from "@tanstack/react-query";
-import { useLocalSearchParams, useNavigation } from "expo-router";
-import { useAtomValue } from "jotai";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams } from "expo-router";
+import { useAtomValue, useStore } from "jotai";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,12 +18,8 @@ import { GenreTags } from "@/components/GenreTags";
 import Cast from "@/components/jellyseerr/Cast";
 import DetailFacts from "@/components/jellyseerr/DetailFacts";
 import { jellyseerrTypeAccent } from "@/components/jellyseerr/JellyseerrMediaIcon";
-import RequestModal from "@/components/jellyseerr/RequestModal";
-import RequestSeasonsSheet, {
-  type RequestSeasonsSheetHandle,
-} from "@/components/jellyseerr/RequestSeasonsSheet";
+import type { RequestSeasonsSheetHandle } from "@/components/jellyseerr/RequestSeasonsSheet";
 import { TitleNotice } from "@/components/jellyseerr/TitleProgress";
-import { TVJellyseerrPage } from "@/components/jellyseerr/tv";
 import { OverviewText } from "@/components/OverviewText";
 import { ParallaxScrollView } from "@/components/ParallaxPage";
 import { PlatformDropdown } from "@/components/PlatformDropdown";
@@ -48,7 +44,11 @@ import {
 } from "@/hooks/useSubmitOwnRequest";
 import { useTitleProgress, useTitleStatus } from "@/hooks/useTitleProgress";
 import { useItemNavigationOrigin } from "@/providers/ItemNavigationProvider";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { useJellyseerrCanRequest } from "@/utils/_jellyseerr/useJellyseerrCanRequest";
+import { seasonIndexAtom } from "@/utils/atoms/seasonIndex";
+import { useStackHeaderRight } from "@/utils/customHeaderSlot";
 import { ANIME_KEYWORD_ID } from "@/utils/jellyseerr/server/api/themoviedb/constants";
 import {
   type IssueType,
@@ -71,6 +71,7 @@ import type {
 } from "@/utils/jellyseerr/server/models/Search";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
 import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
 import { phoneSignal } from "@/utils/query/phoneSignal";
 import {
   initialSeasonSelection,
@@ -83,6 +84,42 @@ import {
   titleStageAction,
 } from "@/utils/requestStatus/titlePage";
 import { useTappedSeerrCard } from "@/utils/tappedSeerrCard";
+
+const TVJellyseerrPage = Platform.isTV
+  ? (require("@/components/jellyseerr/tv")
+      .TVJellyseerrPage as typeof import("@/components/jellyseerr/tv").TVJellyseerrPage)
+  : null;
+
+type RequestModalComponent =
+  typeof import("@/components/jellyseerr/RequestModal").default;
+let cachedRequestModal: RequestModalComponent | null = null;
+function getRequestModal(): RequestModalComponent {
+  if (!cachedRequestModal) {
+    cachedRequestModal =
+      require("@/components/jellyseerr/RequestModal").default;
+  }
+  return cachedRequestModal!;
+}
+
+type RequestSeasonsSheetComponent =
+  typeof import("@/components/jellyseerr/RequestSeasonsSheet").default;
+let cachedRequestSeasonsSheet: RequestSeasonsSheetComponent | null = null;
+function getRequestSeasonsSheet(): RequestSeasonsSheetComponent {
+  if (!cachedRequestSeasonsSheet) {
+    cachedRequestSeasonsSheet =
+      require("@/components/jellyseerr/RequestSeasonsSheet").default;
+  }
+  return cachedRequestSeasonsSheet!;
+}
+
+const EMPTY_SEASONS: RequestSeason[] = [];
+const EMPTY_GENRES: string[] = [];
+const DETAIL_FACTS_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  borderTopWidth: 1,
+  borderBottomWidth: 1,
+  borderColor: NeonBoard.line,
+} as const;
 
 const ReportIssueSheet: React.FC<{
   sheetRef: React.RefObject<BottomSheetModal | null>;
@@ -259,7 +296,9 @@ const MobilePage: React.FC = () => {
     card?: string | string[];
   } & Partial<MovieResult | TvResult | MovieDetails | TvDetails>;
 
-  const navigation = useNavigation();
+  const queryClient = useQueryClient();
+  const store = useStore();
+  const isOffline = useOfflineMode();
   const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
   const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
 
@@ -569,15 +608,68 @@ const MobilePage: React.FC = () => {
     [details, mediaType],
   );
 
-  useEffect(() => {
-    if (details) {
-      navigation.setOptions({
-        headerRight: () => <ItemActions item={details} />,
-      });
-    }
-  }, [details, navigation]);
+  const genreNames = useMemo(
+    () => details?.genres?.map((g) => g.name) ?? EMPTY_GENRES,
+    [details?.genres],
+  );
+
+  const hasTrailer = useMemo(
+    () =>
+      Boolean(
+        details?.relatedVideos?.some((v) => v.type === "Trailer" && v.url),
+      ),
+    [details],
+  );
+
+  useStackHeaderRight(
+    hasTrailer && details ? () => <ItemActions item={details} /> : undefined,
+    [hasTrailer, details],
+  );
+
+  const prefetchLibraryTarget = useCallback(
+    (itemId: string, isTv: boolean) => {
+      if (isOffline || Platform.isTV || !onlineManager.isOnline()) return;
+      const api = store.get(apiAtom);
+      const user = store.get(userAtom);
+      if (!api || !user?.Id) return;
+      let rememberedSeasonIndex: number | undefined;
+      if (isTv) {
+        const raw = store.get(seasonIndexAtom)?.[itemId];
+        if (raw !== null && raw !== undefined && raw !== "") {
+          const parsed = Number(raw);
+          if (!Number.isNaN(parsed)) rememberedSeasonIndex = parsed;
+        }
+      }
+      void prefetchItemRoute(
+        queryClient,
+        api,
+        user,
+        {
+          Id: itemId,
+          Type: isTv ? "Series" : "Movie",
+          Name: displayTitle || undefined,
+        },
+        {
+          isOffline: false,
+          isTV: false,
+          rememberedSeasonIndex,
+        },
+      );
+    },
+    [displayTitle, isOffline, queryClient, store],
+  );
 
   const blockingInitialLoad = !details && isLoading;
+  const LazyRequestModal =
+    hasAdvancedRequestPermission &&
+    advancedModalMounted &&
+    numericId !== undefined
+      ? getRequestModal()
+      : null;
+  const LazyRequestSeasonsSheet =
+    mediaType === MediaType.TV && numericId !== undefined && seasonSheetMounted
+      ? getRequestSeasonsSheet()
+      : null;
 
   return (
     <View
@@ -682,10 +774,7 @@ const MobilePage: React.FC = () => {
                 </View>
               </View>
               <View>
-                <GenreTags
-                  accent={accent}
-                  genres={details?.genres?.map((g) => g.name) || []}
-                />
+                <GenreTags accent={accent} genres={genreNames} />
               </View>
               {status && (!blockingInitialLoad || !!ownRequest) && (
                 <TitleNotice
@@ -704,12 +793,11 @@ const MobilePage: React.FC = () => {
                       return;
                     }
                     const inRequests = itemOrigin === "(requests)";
-                    markNavStart(
-                      ownRequest.request.type === "tv" ? "series" : "item",
-                      action.itemId,
-                    );
+                    const isTv = ownRequest.request.type === "tv";
+                    markNavStart(isTv ? "series" : "item", action.itemId);
+                    prefetchLibraryTarget(action.itemId, isTv);
                     router.push(
-                      ownRequest.request.type === "tv"
+                      isTv
                         ? {
                             pathname: inRequests
                               ? "/(auth)/(tabs)/(requests)/series/[id]"
@@ -802,10 +890,9 @@ const MobilePage: React.FC = () => {
                         const inRequests = itemOrigin === "(requests)";
                         const mediaId = details?.mediaInfo.jellyfinMediaId;
                         if (mediaId) {
-                          markNavStart(
-                            mediaType === MediaType.MOVIE ? "item" : "series",
-                            mediaId,
-                          );
+                          const isTv = mediaType !== MediaType.MOVIE;
+                          markNavStart(isTv ? "series" : "item", mediaId);
+                          prefetchLibraryTarget(mediaId, isTv);
                         }
                         router.push({
                           pathname:
@@ -871,61 +958,49 @@ const MobilePage: React.FC = () => {
               <JellyseerrSeasons
                 isLoading={blockingInitialLoad}
                 details={details as TvDetails}
-                seasons={requestSeasons ?? []}
+                seasons={requestSeasons ?? EMPTY_SEASONS}
                 onRequestSeasons={openSeasonPicker}
               />
             )}
-            <DetailFacts
-              style={{
-                paddingHorizontal: Sizes.gutter,
-                borderTopWidth: 1,
-                borderBottomWidth: 1,
-                borderColor: NeonBoard.line,
-              }}
-              details={details}
-            />
+            <DetailFacts style={DETAIL_FACTS_STYLE} details={details} />
             <Cast details={details} />
           </View>
         </View>
       </ParallaxScrollView>
-      {hasAdvancedRequestPermission &&
-        advancedModalMounted &&
-        numericId !== undefined && (
-          <RequestModal
-            ref={advancedReqModalRef}
-            isOpen={advancedModalOpen}
-            requestBody={requestBody}
-            title={displayTitle}
-            id={numericId}
-            type={mediaType}
-            seasons={requestSeasons}
-            isAnime={isAnime}
-            onRequested={() => {
-              _setRequestBody(undefined);
-              setAdvancedModalOpen(false);
-              advancedReqModalRef?.current?.close();
-              refetch();
-            }}
-            onDismiss={() => {
-              _setRequestBody(undefined);
-              setAdvancedModalOpen(false);
-            }}
-          />
-        )}
-      {mediaType === MediaType.TV &&
-        numericId !== undefined &&
-        seasonSheetMounted && (
-          <RequestSeasonsSheet
-            ref={seasonSheetRef}
-            mediaId={numericId}
-            tvdbId={details?.externalIds?.tvdbId}
-            title={displayTitle}
-            posterUrl={posterUri}
-            year={displayYear}
-            seasons={requestSeasons ?? []}
-            onRequested={() => refetch()}
-          />
-        )}
+      {LazyRequestModal && numericId !== undefined && (
+        <LazyRequestModal
+          ref={advancedReqModalRef}
+          isOpen={advancedModalOpen}
+          requestBody={requestBody}
+          title={displayTitle}
+          id={numericId}
+          type={mediaType}
+          seasons={requestSeasons}
+          isAnime={isAnime}
+          onRequested={() => {
+            _setRequestBody(undefined);
+            setAdvancedModalOpen(false);
+            advancedReqModalRef?.current?.close();
+            refetch();
+          }}
+          onDismiss={() => {
+            _setRequestBody(undefined);
+            setAdvancedModalOpen(false);
+          }}
+        />
+      )}
+      {LazyRequestSeasonsSheet && numericId !== undefined && (
+        <LazyRequestSeasonsSheet
+          ref={seasonSheetRef}
+          mediaId={numericId}
+          tvdbId={details?.externalIds?.tvdbId}
+          title={displayTitle}
+          posterUrl={posterUri}
+          year={displayYear}
+          seasons={requestSeasons ?? EMPTY_SEASONS}
+          onRequested={() => refetch()}
+        />
+      )}
       {!Platform.isTV && issueModalOpenNonce > 0 && (
         // Lazily mounted on first Report Issue press (also keeps TV untouched).
         <ReportIssueSheet
@@ -941,7 +1016,7 @@ const MobilePage: React.FC = () => {
 
 // Platform-conditional page component
 const Page: React.FC = () => {
-  if (Platform.isTV) {
+  if (Platform.isTV && TVJellyseerrPage) {
     return <TVJellyseerrPage />;
   }
   return <MobilePage />;

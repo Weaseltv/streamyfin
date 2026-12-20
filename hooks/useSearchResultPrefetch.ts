@@ -29,6 +29,7 @@ export interface UseSearchResultPrefetchOptions {
   movies?: readonly BaseItemDto[];
   series?: readonly BaseItemDto[];
   episodes?: readonly BaseItemDto[];
+  collections?: readonly BaseItemDto[];
   actors?: readonly BaseItemDto[];
 }
 
@@ -69,6 +70,7 @@ export function useSearchResultPrefetch({
   movies,
   series,
   episodes,
+  collections,
   actors,
 }: UseSearchResultPrefetchOptions): void {
   const api = useAtomValue(apiAtom);
@@ -85,6 +87,7 @@ export function useSearchResultPrefetch({
   const topMovie1 = topMovies?.[1];
   const topEpisode0 = topEpisodes?.[0];
   const topSeries0 = series?.[0];
+  const topCollection0 = collections?.[0];
   const topActor0 = actors?.[0];
 
   const targetsRef = useRef({
@@ -92,6 +95,7 @@ export function useSearchResultPrefetch({
     topMovie1,
     topEpisode0,
     topSeries0,
+    topCollection0,
     topActor0,
   });
   targetsRef.current = {
@@ -99,6 +103,7 @@ export function useSearchResultPrefetch({
     topMovie1,
     topEpisode0,
     topSeries0,
+    topCollection0,
     topActor0,
   };
 
@@ -116,6 +121,7 @@ export function useSearchResultPrefetch({
   const topMovie1Id = topMovie1?.Id;
   const topEpisode0Id = topEpisode0?.Id;
   const topSeries0Id = topSeries0?.Id;
+  const topCollection0Id = topCollection0?.Id;
   const topActor0Id = topActor0?.Id;
 
   useEffect(() => {
@@ -125,7 +131,13 @@ export function useSearchResultPrefetch({
     const detailIds = [topMovie0Id, topMovie1Id, topEpisode0Id].filter(
       (id): id is string => Boolean(id),
     );
-    if (detailIds.length === 0 && !topSeries0Id && !topActor0Id) return;
+    if (
+      detailIds.length === 0 &&
+      !topSeries0Id &&
+      !topCollection0Id &&
+      !topActor0Id
+    )
+      return;
 
     let cancelled = false;
 
@@ -137,6 +149,7 @@ export function useSearchResultPrefetch({
       const {
         topMovie0: movie0,
         topSeries0: series0,
+        topCollection0: collection0,
         topActor0: actor0,
       } = targetsRef.current;
 
@@ -160,6 +173,15 @@ export function useSearchResultPrefetch({
             isOffline: false,
             isTV: false,
             rememberedSeasonIndex,
+          }),
+        );
+      }
+
+      if (collection0?.Id) {
+        jsonTasks.push(
+          prefetchItemRoute(queryClient, api, user, collection0, {
+            isOffline: false,
+            isTV: false,
           }),
         );
       }
@@ -211,6 +233,7 @@ export function useSearchResultPrefetch({
     topMovie1Id,
     topEpisode0Id,
     topSeries0Id,
+    topCollection0Id,
     topActor0Id,
   ]);
 }

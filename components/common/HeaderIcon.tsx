@@ -16,9 +16,24 @@
  */
 
 import { Feather } from "@expo/vector-icons";
-import { SymbolView } from "expo-symbols";
-import type { ColorValue } from "react-native";
+import type { SymbolView as SymbolViewComponent } from "expo-symbols";
+import { memo } from "react";
+import { type ColorValue, Platform, Text as RNText } from "react-native";
 import { HEADER_ICON_SIZE } from "./HeaderButton";
+
+const IS_ANDROID = Platform.OS === "android";
+
+/**
+ * Embedded natively via `app.json` (`expo-font` `android.fonts`) so Android
+ * renders Material Symbols synchronously on Frame 1 without loading `expo-symbols`,
+ * parsing its 109 KB `symbols.json`, or running `useEffect(Font.loadAsync)` on
+ * every mount.
+ */
+const ANDROID_FONT_FAMILY = "MaterialSymbols_400Regular";
+
+const SymbolView: typeof SymbolViewComponent | null = IS_ANDROID
+  ? null
+  : (require("expo-symbols") as typeof import("expo-symbols")).SymbolView;
 
 /**
  * Names are semantic rather than visual, so swapping a glyph is a one-line
@@ -60,6 +75,28 @@ const HEADER_ICONS = {
 
 export type HeaderIconName = keyof typeof HEADER_ICONS;
 
+/** Verified Unicode codepoints from `expo-symbols/build/android/symbols.json`. */
+const ANDROID_GLYPHS: Record<HeaderIconName, string> = {
+  sessions: "\ue307",
+  settings: "\ue8b8",
+  downloads: "\uf090",
+  downloaded: "\uf000",
+  queued: "\uebff",
+  remoteSession: "\ue307",
+  played: "\ue86c",
+  unplayed: "\ue86c",
+  favorited: "\ue87d",
+  favorite: "\ue87e",
+  watchlisted: "\ue866",
+  watchlist: "\ue867",
+  more: "\ue5d3",
+  add: "\ue145",
+  edit: "\ue3c9",
+  delete: "\ue872",
+  trailer: "\ue02c",
+  back: "\uf46b",
+};
+
 /**
  * Glyphs for entries above that omit a platform, drawn from Feather instead.
  *
@@ -83,12 +120,35 @@ interface Props {
   size?: number;
 }
 
-export const HeaderIcon: React.FC<Props> = ({
+export const HeaderIcon: React.FC<Props> = memo(function HeaderIcon({
   name,
   tintColor = "white",
   size = HEADER_ICON_SIZE,
-}) => {
+}) {
+  if (IS_ANDROID) {
+    return (
+      <RNText
+        allowFontScaling={false}
+        style={{
+          fontFamily: ANDROID_FONT_FAMILY,
+          fontSize: size,
+          lineHeight: size,
+          color: tintColor,
+          includeFontPadding: false,
+          textAlign: "center",
+        }}
+      >
+        {ANDROID_GLYPHS[name]}
+      </RNText>
+    );
+  }
+
   const fallbackGlyph = FALLBACK_GLYPHS[name];
+  if (!SymbolView) {
+    return fallbackGlyph ? (
+      <Feather name={fallbackGlyph} size={size} color={tintColor} />
+    ) : null;
+  }
 
   return (
     <SymbolView
@@ -103,4 +163,4 @@ export const HeaderIcon: React.FC<Props> = ({
       }
     />
   );
-};
+});

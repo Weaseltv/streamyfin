@@ -129,6 +129,15 @@
     "typescript": "6.0.3"
   },
   "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": [
+          "@expo/ui",
+          "react-native-image-colors",
+          "@expo/dom-webview"
+        ]
+      }
+    },
     "doctor": {
       "reactNativeDirectoryCheck": {
         "exclude": [

@@ -99,12 +99,18 @@ export const ItemImage = memo<Props>(function ItemImage({
       </View>
     );
 
+  const defaultDecodeFormat =
+    Platform.OS === "android" && variant !== "Logo" && variant !== "ParentLogo"
+      ? ("rgb" as const)
+      : undefined;
+
   return (
     <Image
       cachePolicy='memory-disk'
       recyclingKey={`${item.Id ?? ""}:${variant}:${sourceUri}`}
       transition={transition}
       placeholder={placeholder}
+      decodeFormat={defaultDecodeFormat}
       style={style ?? FULL_STYLE}
       // The whole source, not just its uri: getItemImage already resolved the
       // custom proxy auth headers for it.

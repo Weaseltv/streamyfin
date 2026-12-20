@@ -4,6 +4,32 @@ import { getAllDownloadedItems, getDownloadedItemById } from "./database";
 import type { DownloadedItem } from "./types";
 import { filePathToUri } from "./utils";
 
+const thumbnailUriCache = new Map<string, string | undefined>();
+let thumbnailCacheListenerAttached = false;
+
+function ensureThumbnailCacheListener(): boolean {
+  if (thumbnailCacheListenerAttached) return true;
+  if (typeof storage.addOnValueChangedListener === "function") {
+    storage.addOnValueChangedListener((key) => {
+      thumbnailUriCache.delete(key);
+    });
+    thumbnailCacheListenerAttached = true;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Invalidate one or all cached downloaded thumbnail URIs.
+ */
+export function invalidateDownloadedThumbnailCache(itemId?: string): void {
+  if (itemId) {
+    thumbnailUriCache.delete(itemId);
+  } else {
+    thumbnailUriCache.clear();
+  }
+}
+
 /**
  * Resolve a downloaded item's thumbnail URI for `<Image source={{ uri }}>`.
  * Supports new `file://` thumbnails saved in `Paths.document/thumbnails/` while
@@ -13,13 +39,21 @@ export function resolveDownloadedThumbnailUri(
   itemId: string | null | undefined,
 ): string | undefined {
   if (!itemId) return undefined;
+  const canCache = ensureThumbnailCacheListener();
+  if (canCache && thumbnailUriCache.has(itemId)) {
+    return thumbnailUriCache.get(itemId);
+  }
   try {
     const stored = storage.getString(itemId);
-    if (!stored) return undefined;
-    if (stored.startsWith("file://") || stored.startsWith("data:")) {
-      return stored;
+    const resolved = !stored
+      ? undefined
+      : stored.startsWith("file://") || stored.startsWith("data:")
+        ? stored
+        : `data:image/jpeg;base64,${stored}`;
+    if (canCache) {
+      thumbnailUriCache.set(itemId, resolved);
     }
-    return `data:image/jpeg;base64,${stored}`;
+    return resolved;
   } catch {
     return undefined;
   }
@@ -108,6 +142,7 @@ export function deleteAllAssociatedFiles(item: DownloadedItem): void {
         if (storage.getString(itemId)?.startsWith("file://")) {
           storage.remove(itemId);
         }
+        thumbnailUriCache.delete(itemId);
       } catch (error) {
         console.warn("[DELETE] Failed to delete thumbnail file:", error);
       }

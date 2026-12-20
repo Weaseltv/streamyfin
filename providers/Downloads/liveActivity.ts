@@ -3,8 +3,9 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { Directory, File } from "expo-file-system";
 import type { TFunction } from "i18next";
 import { Platform } from "react-native";
-import { BackgroundDownloader } from "@/modules";
-import type { DownloadActivityMetadata } from "@/modules/background-downloader";
+import BackgroundDownloader, {
+  type DownloadActivityMetadata,
+} from "@/modules/background-downloader";
 import { optionsWithOptionalHeaders } from "@/utils/customHeaders";
 import { formatEpisodeNumber } from "@/utils/episodes";
 import { getItemImage } from "@/utils/getItemImage";

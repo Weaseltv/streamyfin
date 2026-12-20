@@ -140,14 +140,15 @@ export const TouchableJellyseerrRouter: React.FC<PropsWithChildren<Props>> =
         params: {
           id: String(result.id),
           mediaType,
-          ...(card ? { card } : {}),
-          mediaTitle,
+          // Omit posterSrc (always contains %3A%2F%2F) and mediaTitle when the
+          // in-memory tappedCard holds them, so useAppRouter's resolveLocalStackPush
+          // takes the synchronous StackActions.push fast path.
+          ...(card ? { card } : { mediaTitle, posterSrc }),
           // Left out when unknown, so the title page shows no year at all.
           ...(releaseYear === undefined
             ? {}
             : { releaseYear: String(releaseYear) }),
           canRequest: canRequest.toString(),
-          posterSrc,
         } as never,
       });
 

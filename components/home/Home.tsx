@@ -10,15 +10,22 @@ import {
 } from "@jellyfin/sdk/lib/utils/api";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import {
+  onlineManager,
   type QueryFunction,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useIsFocused, useNavigation, useSegments } from "expo-router";
+import { useIsFocused, useNavigation } from "expo-router";
 import { useAtomValue, useSetAtom } from "jotai";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, RefreshControl, ScrollView, View } from "react-native";
+import {
+  Dimensions,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import { LoadingLine } from "@/components/common/LoadingLine";
@@ -62,7 +69,10 @@ import {
   pendingAccountSaveAtom,
   userAtom,
 } from "@/providers/JellyfinProvider";
-import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
+import {
+  OfflineModeProvider,
+  useOfflineMode,
+} from "@/providers/OfflineModeProvider";
 import {
   useDismissedNextUp,
   useRefreshDismissedNextUp,
@@ -87,6 +97,13 @@ import {
   useFocusNavTimingStage,
   useNavTimingStage,
 } from "@/utils/navTiming";
+import {
+  isRecommendedLibrary,
+  libraryGridPageSize,
+  libraryGridQueryOptions,
+  prefetchLibraryLanding,
+  resolveInitialMobileFilters,
+} from "@/utils/query/libraryQueries";
 import { userViewsQuery } from "@/utils/query/userViews";
 import { serverHost } from "@/utils/serverHost";
 
@@ -99,12 +116,15 @@ import { serverHost } from "@/utils/serverHost";
 const PRIORITY_GATE_DEADLINE_MS = 8000;
 
 /**
- * Android phones share OkHttp's 5-connection-per-host pool, so Wave-2 rows stay
- * staggered behind Wave-1 Continue Watching / Next Up. iOS URLSession
- * multiplexes HTTP/2 without a 5-request cap, so Wave-1 and Wave-2 run in
- * parallel.
+ * TV platforms keep Wave-2 rows staggered behind Wave-1 Continue Watching /
+ * Next Up. Mobile phones (both iOS and Android) run Wave-1 and Recently Added
+ * Movies/TV concurrently to eliminate the extra RTT gap before Home settles.
  */
-const staggerLowPriority = Platform.OS !== "ios";
+const staggerLowPriority = Platform.isTV;
+
+const OUTER_DRAW_DISTANCE = Platform.OS === "android" ? 120 : 250;
+const OUTER_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 
 const HomeTV = Platform.isTV ? require("./Home.tv").Home : null;
 
@@ -377,6 +397,7 @@ const HomeMobile = () => {
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
+  const isOffline = useOfflineMode();
   const { excludeItem: excludeDismissedSeries } = useDismissedNextUp();
   const insets = useSafeAreaInsets();
   const { refreshStreamyfinPluginSettings } = useSettingsActions();
@@ -492,10 +513,9 @@ const HomeMobile = () => {
     );
   }, [cleanCacheDirectory]);
 
-  const segments = useSegments();
   useEffect(() => {
     const unsubscribe = eventBus.on("scrollToTop", () => {
-      if ((segments as string[])[2] === "(home)") {
+      if (navigation.isFocused()) {
         resetHomeRows();
         scrollRef.current?.scrollToOffset({
           offset: Platform.isTV ? -152 : -100,
@@ -507,7 +527,7 @@ const HomeMobile = () => {
     return () => {
       unsubscribe();
     };
-  }, [segments, resetHomeRows]);
+  }, [navigation, resetHomeRows]);
 
   const {
     data,
@@ -1010,9 +1030,58 @@ const HomeMobile = () => {
         },
       };
       markNavTap(nav);
+      if (
+        !isOffline &&
+        !Platform.isTV &&
+        onlineManager.isOnline() &&
+        api &&
+        user?.Id
+      ) {
+        const library = userViews?.find((view) => view.Id === parentId);
+        const screenWidth = Dimensions.get("window").width;
+        if (library && isRecommendedLibrary(library)) {
+          void prefetchLibraryLanding(
+            queryClient,
+            api,
+            user.Id,
+            library,
+            screenWidth,
+            { storage },
+          ).catch(() => undefined);
+        } else {
+          const filters = resolveInitialMobileFilters(
+            {
+              libraryId: parentId,
+              sortBy: SortByOption.DateCreated,
+              sortOrder: SortOrderOption.Descending,
+            },
+            storage,
+          );
+          void queryClient
+            .prefetchInfiniteQuery(
+              libraryGridQueryOptions({
+                api,
+                userId: user.Id,
+                libraryId: parentId,
+                collectionType: library?.CollectionType,
+                selectedGenres: filters.selectedGenres,
+                selectedYears: filters.selectedYears,
+                selectedTags: filters.selectedTags,
+                sortBy: [SortByOption.DateCreated],
+                sortOrder: [SortOrderOption.Descending],
+                filterBy: filters.filterBy,
+                searchTerm: "",
+                jumpStart: 0,
+                pageSize: libraryGridPageSize(screenWidth),
+                group: null,
+              }),
+            )
+            .catch(() => undefined);
+        }
+      }
       router.push(nav as any);
     },
-    [router],
+    [router, isOffline, api, user?.Id, userViews, queryClient],
   );
 
   const homeHasContent = showSections && !l1 && sections.length > 0;
@@ -1256,6 +1325,8 @@ const HomeMobile = () => {
         ItemSeparatorComponent={SectionGap}
         ListHeaderComponent={listHeader}
         renderItem={renderSection}
+        drawDistance={OUTER_DRAW_DISTANCE}
+        overrideProps={OUTER_OVERRIDE_PROPS}
       />
     </View>
   );

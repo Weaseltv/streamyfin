@@ -115,6 +115,16 @@ function SettingsMobile() {
 
   useEffect(() => {
     if (showBelowFold) return;
+    if (Platform.OS === "android") {
+      let cancelled = false;
+      const task = InteractionManager.runAfterInteractions(() => {
+        if (!cancelled) setShowBelowFold(true);
+      });
+      return () => {
+        cancelled = true;
+        task.cancel();
+      };
+    }
     const raf = requestAnimationFrame(() => setShowBelowFold(true));
     return () => cancelAnimationFrame(raf);
   }, [showBelowFold]);

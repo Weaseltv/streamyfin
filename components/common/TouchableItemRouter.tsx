@@ -4,14 +4,26 @@ import type {
   ItemFields,
   UserDto,
 } from "@jellyfin/sdk/lib/generated-client/models";
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import {
+  onlineManager,
+  type QueryClient,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useStore } from "jotai";
-import { memo, type PropsWithChildren, useCallback } from "react";
+import {
+  memo,
+  type PropsWithChildren,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import {
   Dimensions,
   type GestureResponderEvent,
   Platform,
-  TouchableOpacity,
+  Pressable,
+  type PressableProps,
   type TouchableOpacityProps,
 } from "react-native";
 import useRouter from "@/hooks/useAppRouter";
@@ -35,6 +47,9 @@ import { prefetchServerImage } from "./ServerImage";
 
 const KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
 const COLD_ARTWORK_DEFER_MS = 60;
+const PREFETCH_TOUCH_DELAY_MS = 50;
+const PREFETCH_TOUCH_SLOP_SQ = 8 * 8;
+const DEFAULT_PRESSED_STYLE = { opacity: 0.2 } as const;
 
 function isPrimaryQueryCached(
   queryClient: QueryClient,
@@ -171,7 +186,18 @@ export const getItemNavigation = (item: BaseItemDto, _from: string) => {
 };
 
 export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = memo(
-  function TouchableItemRouter({ item, children, onLongPress, ...props }) {
+  function TouchableItemRouter({
+    item,
+    children,
+    activeOpacity,
+    delayPressIn = 150,
+    delayPressOut: _delayPressOut,
+    touchSoundDisabled,
+    onLongPress,
+    onPress: _onPress,
+    style,
+    ...props
+  }) {
     const router = useRouter();
     const isOffline = useOfflineMode();
     const requestActions = useRequestItemActions();
@@ -180,12 +206,93 @@ export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = memo(
     // Read when pressed: a card must not re-render for the session's sake
     const store = useStore();
 
+    const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
+    const prefetchedOnTouchRef = useRef(false);
+
+    const clearTouchTimer = useCallback(() => {
+      if (touchTimerRef.current !== null) {
+        clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = null;
+      }
+      touchOriginRef.current = null;
+    }, []);
+
+    useEffect(() => {
+      prefetchedOnTouchRef.current = false;
+      return clearTouchTimer;
+    }, [clearTouchTimer, item.Id]);
+
+    const runPrefetch = useCallback(() => {
+      if (isOffline || Platform.isTV || !onlineManager.isOnline()) return;
+      const api = store.get(apiAtom);
+      const user = store.get(userAtom);
+      if (!api || !user?.Id) return;
+      let rememberedSeasonIndex: number | undefined;
+      if (item.Type === "Series" && item.Id) {
+        const raw = store.get(seasonIndexAtom)?.[item.Id];
+        if (raw !== null && raw !== undefined && raw !== "") {
+          const parsed = Number(raw);
+          if (!Number.isNaN(parsed)) rememberedSeasonIndex = parsed;
+        }
+      }
+      void prefetchItemRoute(queryClient, api, user, item, {
+        isOffline: false,
+        isTV: false,
+        rememberedSeasonIndex,
+        screenWidth: Dimensions.get("window").width,
+        storage,
+      });
+    }, [isOffline, item, queryClient, store]);
+
+    const handleTouchStart = useCallback(
+      (event: GestureResponderEvent) => {
+        clearTouchTimer();
+        prefetchedOnTouchRef.current = false;
+        if (isOffline || Platform.isTV || !onlineManager.isOnline()) return;
+        const { pageX, pageY } = event.nativeEvent;
+        touchOriginRef.current = { x: pageX, y: pageY };
+        // Movement-safe 50ms touch prefetch: fires ~70–120ms before onPress
+        // while keeping visual dimming at delayPressIn=150 so scrolls never flash.
+        touchTimerRef.current = setTimeout(() => {
+          touchTimerRef.current = null;
+          prefetchedOnTouchRef.current = true;
+          runPrefetch();
+        }, PREFETCH_TOUCH_DELAY_MS);
+      },
+      [clearTouchTimer, isOffline, runPrefetch],
+    );
+
+    const handleTouchMove = useCallback(
+      (event: GestureResponderEvent) => {
+        if (touchTimerRef.current === null || !touchOriginRef.current) return;
+        const dx = event.nativeEvent.pageX - touchOriginRef.current.x;
+        const dy = event.nativeEvent.pageY - touchOriginRef.current.y;
+        if (dx * dx + dy * dy > PREFETCH_TOUCH_SLOP_SQ) {
+          clearTouchTimer();
+        }
+      },
+      [clearTouchTimer],
+    );
+
+    const handleTouchEnd = useCallback(() => {
+      clearTouchTimer();
+    }, [clearTouchTimer]);
+
+    const handleTouchCancel = useCallback(() => {
+      clearTouchTimer();
+    }, [clearTouchTimer]);
+
     const handlePress = useCallback(() => {
+      clearTouchTimer();
+      const didTouchPrefetch = prefetchedOnTouchRef.current;
+      prefetchedOnTouchRef.current = false;
+
       const navigation = getItemNavigation(item, from);
       markNavTap(navigation);
       // Phones, online: the opened page may draw from this card until its own
       // details arrive, and tap-time query prefetch overlaps the HTTP RTT with
-      // iOS's native slide transition (before router.push mounts the screen).
+      // the native transition (before router.push mounts the screen).
       const canOptimize = !isOffline && !Platform.isTV;
       const card = canOptimize ? holdTappedCard(item) : undefined;
       const api = canOptimize ? store.get(apiAtom) : null;
@@ -196,22 +303,9 @@ export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = memo(
           ? isPrimaryQueryCached(queryClient, api, user, item)
           : false;
 
-      if (canOptimize && api && user?.Id) {
-        let rememberedSeasonIndex: number | undefined;
-        if (item.Type === "Series" && item.Id) {
-          const raw = store.get(seasonIndexAtom)?.[item.Id];
-          if (raw !== null && raw !== undefined && raw !== "") {
-            const parsed = Number(raw);
-            if (!Number.isNaN(parsed)) rememberedSeasonIndex = parsed;
-          }
-        }
-        void prefetchItemRoute(queryClient, api, user, item, {
-          isOffline,
-          isTV: Platform.isTV,
-          rememberedSeasonIndex,
-          screenWidth: Dimensions.get("window").width,
-          storage,
-        });
+      // Instant fallback when the tap lasted <50ms or came via accessibility.
+      if (canOptimize && !didTouchPrefetch) {
+        runPrefetch();
       }
 
       router.push(
@@ -236,7 +330,16 @@ export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = memo(
       } else {
         setTimeout(warmArtwork, COLD_ARTWORK_DEFER_MS);
       }
-    }, [from, item, router, isOffline, store, queryClient]);
+    }, [
+      clearTouchTimer,
+      from,
+      item,
+      router,
+      isOffline,
+      store,
+      queryClient,
+      runPrefetch,
+    ]);
 
     const showActionSheet = useCallback(() => {
       if (["Movie", "Episode", "Series", "Season"].includes(item.Type ?? "")) {
@@ -253,6 +356,20 @@ export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = memo(
       [onLongPress, showActionSheet, store],
     );
 
+    const pressedOpacityStyle = useMemo(
+      () =>
+        activeOpacity === undefined || activeOpacity === 0.2
+          ? DEFAULT_PRESSED_STYLE
+          : { opacity: activeOpacity },
+      [activeOpacity],
+    );
+
+    const resolvedStyle = useCallback(
+      ({ pressed }: { pressed: boolean }) =>
+        pressed ? [style, pressedOpacityStyle] : style,
+      [style, pressedOpacityStyle],
+    );
+
     if (
       from === "(home)" ||
       from === "(search)" ||
@@ -262,19 +379,25 @@ export const TouchableItemRouter: React.FC<PropsWithChildren<Props>> = memo(
       from === "(requests)"
     )
       return (
-        <TouchableOpacity
+        <Pressable
           // A card dims only once a finger has rested on it for 150 ms, the
           // wait iOS itself uses inside scrolling lists. A swipe that starts on
           // a card moves sooner than that, so scrolling no longer flashes the
           // card under the finger. A tap still dims it and opens at once, and
           // the long-press menu still appears after the usual half second.
-          delayPressIn={150}
+          unstable_pressDelay={delayPressIn}
+          android_disableSound={touchSoundDisabled}
+          {...(props as PressableProps)}
+          style={resolvedStyle}
           onPress={handlePress}
-          {...props}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchCancel}
           onLongPress={handleLongPress}
         >
           {children}
-        </TouchableOpacity>
+        </Pressable>
       );
 
     return null;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Platform } from "react-native";
+import { InteractionManager, Platform } from "react-native";
 import { GestureControls } from "@/components/settings/GestureControls";
 import { MediaToggles } from "@/components/settings/MediaToggles";
 import { MpvBufferSettings } from "@/components/settings/MpvBufferSettings";
@@ -21,6 +21,16 @@ export default function PlaybackControlsPage() {
 
   useEffect(() => {
     if (showBelowFold) return;
+    if (Platform.OS === "android") {
+      let cancelled = false;
+      const task = InteractionManager.runAfterInteractions(() => {
+        if (!cancelled) setShowBelowFold(true);
+      });
+      return () => {
+        cancelled = true;
+        task.cancel();
+      };
+    }
     const raf = requestAnimationFrame(() => setShowBelowFold(true));
     return () => cancelAnimationFrame(raf);
   }, [showBelowFold]);

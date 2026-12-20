@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useIsFocused } from "expo-router";
 import { useAtomValue } from "jotai";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, View } from "react-native";
+import { InteractionManager, Platform, View } from "react-native";
 import { toast } from "sonner-native";
 import { useConfirmDialog } from "@/components/common/ConfirmDialog";
 import { Text } from "@/components/common/Text";
@@ -38,6 +39,22 @@ export const StorageSettings: React.FC = () => {
   const successHapticFeedback = useHaptic("success");
   const errorHapticFeedback = useHaptic("error");
 
+  const [sizeQueryReady, setSizeQueryReady] = useState(
+    () => Platform.OS !== "android",
+  );
+
+  useEffect(() => {
+    if (sizeQueryReady) return;
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (!cancelled) setSizeQueryReady(true);
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
+  }, [sizeQueryReady]);
+
   const { data: size } = useQuery({
     queryKey: ["appSize"],
     queryFn: async () => {
@@ -50,6 +67,7 @@ export const StorageSettings: React.FC = () => {
         used: (app.total - app.remaining) / app.total,
       };
     },
+    enabled: sizeQueryReady,
     staleTime: 30 * 1000,
     // Poll only while Settings is visible and a download is actively writing.
     refetchInterval: isFocused && isDownloading ? 10 * 1000 : false,

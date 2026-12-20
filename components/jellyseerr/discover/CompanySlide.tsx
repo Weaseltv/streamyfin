@@ -1,4 +1,3 @@
-import { useSegments } from "expo-router";
 import type React from "react";
 import { useCallback } from "react";
 import { TouchableOpacity, type ViewProps } from "react-native";
@@ -6,6 +5,7 @@ import GenericSlideCard from "@/components/jellyseerr/discover/GenericSlideCard"
 import Slide, { type SlideProps } from "@/components/jellyseerr/discover/Slide";
 import useRouter from "@/hooks/useAppRouter";
 import { useJellyseerr } from "@/hooks/useJellyseerr";
+import { useItemNavigationOrigin } from "@/providers/ItemNavigationProvider";
 import {
   COMPANY_LOGO_IMAGE_FILTER,
   type Network,
@@ -17,18 +17,24 @@ const COMPANY_CARD_WIDTH = 128;
 const CompanySlide: React.FC<
   { data: Network[] | Studio[] } & SlideProps & ViewProps
 > = ({ slide, data, ...props }) => {
-  const segments = useSegments();
   const { jellyseerrApi } = useJellyseerr();
   const router = useRouter();
-  const from = (segments as string[])[2] || "(home)";
+  const from = useItemNavigationOrigin();
 
   const navigate = useCallback(
     ({ id, image, name }: Network | Studio) =>
       router.push({
-        pathname: `/(auth)/(tabs)/${from}/jellyseerr/company/${id}` as any,
-        params: { id, image, name, type: slide.type },
+        pathname:
+          `/(auth)/(tabs)/${from}/jellyseerr/company/[companyId]` as any,
+        params: {
+          companyId: String(id),
+          id: String(id),
+          image,
+          name,
+          type: String(slide.type),
+        },
       }),
-    [slide],
+    [from, router, slide.type],
   );
 
   return (

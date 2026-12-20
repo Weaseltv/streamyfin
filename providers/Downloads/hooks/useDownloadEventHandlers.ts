@@ -1,13 +1,12 @@
 import { File, Paths } from "expo-file-system";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import type {
-  DownloadCompleteEvent,
-  DownloadErrorEvent,
-  DownloadProgressEvent,
-  DownloadStartedEvent,
-} from "@/modules";
-import { BackgroundDownloader } from "@/modules";
+import BackgroundDownloader, {
+  type DownloadCompleteEvent,
+  type DownloadErrorEvent,
+  type DownloadProgressEvent,
+  type DownloadStartedEvent,
+} from "@/modules/background-downloader";
 import { preparationEventIdentity } from "@/utils/downloadEventIdentity";
 import { getDownloadedItemById } from "../database";
 import {

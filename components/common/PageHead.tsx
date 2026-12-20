@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { type StyleProp, View, type ViewStyle } from "react-native";
 import { ChristmasSpacer } from "@/components/common/Christmas";
 import { glowOf, isSettingsLook } from "@/constants/Colors";
@@ -21,13 +21,16 @@ interface Props {
   bleedRule?: boolean;
 }
 
+const GUTTER_STYLE = { paddingHorizontal: Sizes.gutter } as const;
+const ROOT_PADDING_STYLE = { paddingTop: 12 } as const;
+
 /**
  * Page head as on WeaselPlex TV: eyebrow (Exo 2 700 upper in the glow
  * colour), Audiowide uppercase title, optional trailing count, and the 3pt
  * section rule with its glow. 16 gutter. In Settings (`isSettingsLook`) the
  * title is in the accent with a soft glow, as on the TV.
  */
-export const PageHead: React.FC<Props> = ({
+export const PageHead: React.FC<Props> = memo(function PageHead({
   eyebrow,
   title,
   trailing,
@@ -35,15 +38,14 @@ export const PageHead: React.FC<Props> = ({
   accent: accentProp,
   style,
   bleedRule = false,
-}) => {
+}) {
   const accent = useAccent(accentProp);
   const settingsLook = isSettingsLook(accent);
-  const gutter = { paddingHorizontal: Sizes.gutter };
   return (
-    <View style={[!bleedRule && gutter, { paddingTop: 12 }, style]}>
+    <View style={[!bleedRule && GUTTER_STYLE, ROOT_PADDING_STYLE, style]}>
       <View
         className='flex flex-row items-end justify-between'
-        style={bleedRule ? gutter : undefined}
+        style={bleedRule ? GUTTER_STYLE : undefined}
       >
         <View className='shrink'>
           {eyebrow ? (
@@ -71,4 +73,4 @@ export const PageHead: React.FC<Props> = ({
       <SectionRule accent={accent} />
     </View>
   );
-};
+});

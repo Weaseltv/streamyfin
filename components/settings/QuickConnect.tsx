@@ -37,7 +37,7 @@ import {
   neonMenuSheetModalProps,
 } from "../common/NeonSheet";
 import { Text } from "../common/Text";
-import { prewarmIosCameraPermission } from "./QuickConnectScanScreen";
+import { prewarmCameraPermission } from "./QuickConnectScanScreen";
 import {
   SettingsCard,
   SettingsPrimaryButton,
@@ -372,7 +372,7 @@ export const QuickConnect: React.FC<Props> = ({
 
   const openScanSheet = useCallback(() => {
     // Reset to the scan step with an empty code when opening the sheet
-    prewarmIosCameraPermission();
+    prewarmCameraPermission();
     setMounted(true);
     setOpenRequest((prev) => ({ id: (prev?.id ?? 0) + 1, mode: "scan" }));
   }, []);

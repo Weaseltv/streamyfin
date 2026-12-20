@@ -1,16 +1,17 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList } from "@shopify/flash-list";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { Dimensions, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Chip } from "@/components/common/Chip";
 import { PageHead } from "@/components/common/PageHead";
 import { ScrollingCollectionList } from "@/components/home/ScrollingCollectionList";
 import { Freshness } from "@/constants/queryFreshness";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import {
   cachedJustWatchLists,
   cachedServiceCodes,
@@ -23,6 +24,13 @@ import {
   loadSuggestions,
   uniqueRowIds,
 } from "@/utils/libraryRecommended";
+import { storage } from "@/utils/mmkv";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
+import {
+  libraryGridPageSize,
+  libraryGridQueryOptions,
+  resolveInitialMobileFilters,
+} from "@/utils/query/libraryQueries";
 import {
   loadStreamingCollections,
   streamingServiceCode,
@@ -43,28 +51,51 @@ export const LibraryViewToggle: React.FC<{
   value: LibraryView;
   accent: string;
   onChange: (view: LibraryView) => void;
-}> = memo(function LibraryViewToggle({ value, accent, onChange }) {
+  onLibraryPressIn?: () => void;
+}> = memo(function LibraryViewToggle({
+  value,
+  accent,
+  onChange,
+  onLibraryPressIn,
+}) {
   const { t } = useTranslation();
+  const handleRecommendedPress = useCallback(
+    () => onChange("recommended"),
+    [onChange],
+  );
+  const handleLibraryPress = useCallback(() => onChange("library"), [onChange]);
+  const handleLibraryResponderCapture = useCallback(() => {
+    onLibraryPressIn?.();
+    return false;
+  }, [onLibraryPressIn]);
+
   return (
     <View style={TOGGLE_ROW_STYLE}>
-      {(["recommended", "library"] as const).map((view) => (
+      <Chip
+        label={t("library.tab_recommended")}
+        selected={value === "recommended"}
+        accent={accent}
+        onPress={handleRecommendedPress}
+      />
+      <View
+        onStartShouldSetResponderCapture={
+          onLibraryPressIn && value !== "library"
+            ? handleLibraryResponderCapture
+            : undefined
+        }
+      >
         <Chip
-          key={view}
-          label={t(
-            view === "recommended"
-              ? "library.tab_recommended"
-              : "library.tab_library",
-          )}
-          selected={value === view}
+          label={t("library.tab_library")}
+          selected={value === "library"}
           accent={accent}
-          onPress={() => onChange(view)}
+          onPress={handleLibraryPress}
         />
-      ))}
+      </View>
     </View>
   );
 });
 
-/** One Recommended row: its place in the list and how to load its cards. */
+/** One Recommended row: its place in the list and stable query key/fn for memo(ScrollingCollectionList). */
 type RecommendedRow = {
   /** The row's identity in the list; never shared by two rows. */
   id: string;
@@ -72,7 +103,8 @@ type RecommendedRow = {
   key: string;
   kicker: string;
   title: string;
-  load: (signal?: AbortSignal) => Promise<BaseItemDto[]>;
+  queryKey: readonly [string, string, string | undefined, string];
+  queryFn: (ctx: { signal: AbortSignal }) => Promise<BaseItemDto[]>;
 };
 
 const rowId = (row: RecommendedRow) => row.id;
@@ -98,11 +130,57 @@ export const LibraryRecommended: React.FC<{
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
+  const queryClient = useQueryClient();
+  const isOffline = useOfflineMode();
   const insets = useSafeAreaInsets();
   const userId = user?.Id;
   const libraryId = library.Id ?? "";
   const libraryName = library.Name ?? "";
   const movies = library.CollectionType === "movies";
+
+  const handlePrefetchLibraryGrid = useCallback(() => {
+    if (
+      Platform.isTV ||
+      isOffline ||
+      !api ||
+      !userId ||
+      !libraryId ||
+      !onlineManager.isOnline() ||
+      isPhoneKid(user) ||
+      user?.Policy?.MaxParentalRating != null
+    ) {
+      return;
+    }
+    const filters = resolveInitialMobileFilters({ libraryId }, storage);
+    const pageSize = libraryGridPageSize(Dimensions.get("window").width);
+    const opts = libraryGridQueryOptions({
+      api,
+      userId,
+      libraryId,
+      collectionType: library.CollectionType,
+      selectedGenres: filters.selectedGenres,
+      selectedYears: filters.selectedYears,
+      selectedTags: filters.selectedTags,
+      sortBy: filters.sortBy,
+      sortOrder: filters.sortOrder,
+      filterBy: filters.filterBy,
+      searchTerm: "",
+      jumpStart: 0,
+      pageSize,
+      group: null,
+    });
+    const state = queryClient.getQueryState(opts.queryKey);
+    if (state?.fetchStatus === "fetching") return;
+    void queryClient.prefetchInfiniteQuery(opts);
+  }, [
+    api,
+    isOffline,
+    library.CollectionType,
+    libraryId,
+    queryClient,
+    user,
+    userId,
+  ]);
 
   const [initialRowsSettled, setInitialRowsSettled] = useState(false);
 
@@ -145,56 +223,86 @@ export const LibraryRecommended: React.FC<{
     });
   }, [streamingCollections, serverCodes]);
 
-  // Every row, in order. Top 10 rows (index >= 3) wait until the above-the-fold
-  // `released` and `added` rails settle so they don't compete for HTTP/2 or JS.
-  const rows = useMemo((): RecommendedRow[] => {
+  // Stable top-3 rows built once per library/user so `initialRowsSettled` and
+  // streaming `services` updates never recreate `queryKey`/`queryFn` references
+  // and break `memo(ScrollingCollectionList)` on warm opens.
+  const baseRows = useMemo((): RecommendedRow[] => {
     if (!api || !userId) return [];
     const target = { id: libraryId, movies };
-    const list: Omit<RecommendedRow, "id">[] = [
+    return [
       {
+        id: "released",
         key: "released",
         kicker: t("library.kicker_just"),
         title: t("library.released"),
-        load: (signal) => loadJustReleased(api, userId, target, signal),
+        queryKey: ["library-recommended", libraryId, userId, "released"],
+        queryFn: ({ signal }) => loadJustReleased(api, userId, target, signal),
       },
       {
+        id: "added",
         key: "added",
         kicker: t("library.kicker_just"),
         title: t("library.added"),
-        load: (signal) => loadJustAdded(api, userId, target, signal),
+        queryKey: ["library-recommended", libraryId, userId, "added"],
+        queryFn: ({ signal }) => loadJustAdded(api, userId, target, signal),
       },
       {
+        id: "suggestions",
         key: "suggestions",
         kicker: t("library.kicker_your"),
         title: t("library.suggestions"),
-        load: (signal) => loadSuggestions(api, userId, target, signal),
+        queryKey: ["library-recommended", libraryId, userId, "suggestions"],
+        queryFn: ({ signal }) => loadSuggestions(api, userId, target, signal),
       },
-      // A service without a weekly chart (Showtime, whose would repeat
-      // Paramount+'s) has an empty list, so its row stays hidden
-      ...(initialRowsSettled
-        ? services.map((service) => ({
-            key: `top10-${service.code}`,
-            kicker: t("library.kicker_top_10"),
-            title: t("library.on_service", { service: service.name }),
-            load: (signal?: AbortSignal) =>
-              cachedJustWatchLists(api, userId, JUSTWATCH_HOME_PREFS).then(
-                (lists) =>
-                  loadRankedItems(
-                    api,
-                    userId,
-                    lists[
-                      `top_10_${movies ? "movies" : "shows"}_${service.code}`
-                    ] ?? [],
-                    10,
-                    signal,
-                  ),
-              ),
-          }))
-        : []),
     ];
-    const ids = uniqueRowIds(list.map((row) => row.key));
-    return list.map((row, index) => ({ ...row, id: ids[index] }));
-  }, [api, userId, libraryId, movies, initialRowsSettled, services, t]);
+  }, [api, userId, libraryId, movies, t]);
+
+  // Every row, in order. Top 10 rows (index >= 3) wait until the above-the-fold
+  // `released` and `added` rails settle so they don't compete for HTTP/2 or JS.
+  const rows = useMemo((): RecommendedRow[] => {
+    if (baseRows.length === 0 || !api || !userId) return [];
+    if (!initialRowsSettled || services.length === 0) return baseRows;
+    // A service without a weekly chart (Showtime, whose would repeat
+    // Paramount+'s) has an empty list, so its row stays hidden.
+    const serviceKeys = services.map((service) => `top10-${service.code}`);
+    const ids = uniqueRowIds([
+      ...baseRows.map((row) => row.key),
+      ...serviceKeys,
+    ]);
+    const serviceRows: RecommendedRow[] = services.map((service, index) => {
+      const key = serviceKeys[index];
+      return {
+        id: ids[baseRows.length + index],
+        key,
+        kicker: t("library.kicker_top_10"),
+        title: t("library.on_service", { service: service.name }),
+        queryKey: ["library-recommended", libraryId, userId, key],
+        queryFn: ({ signal }) =>
+          cachedJustWatchLists(api, userId, JUSTWATCH_HOME_PREFS).then(
+            (lists) =>
+              loadRankedItems(
+                api,
+                userId,
+                lists[
+                  `top_10_${movies ? "movies" : "shows"}_${service.code}`
+                ] ?? [],
+                10,
+                signal,
+              ),
+          ),
+      };
+    });
+    return [...baseRows, ...serviceRows];
+  }, [
+    baseRows,
+    api,
+    userId,
+    libraryId,
+    movies,
+    initialRowsSettled,
+    services,
+    t,
+  ]);
 
   const settledInitialRef = useRef(new Set<string>());
   const reportedReadyRef = useRef(false);
@@ -239,8 +347,8 @@ export const LibraryRecommended: React.FC<{
         kicker={row.kicker}
         title={row.title}
         accent={accent}
-        queryKey={["library-recommended", libraryId, userId, row.key]}
-        queryFn={({ signal }) => row.load(signal)}
+        queryKey={row.queryKey}
+        queryFn={row.queryFn}
         enabled={
           row.key === "released" || row.key === "added" || initialRowsSettled
         }
@@ -255,14 +363,7 @@ export const LibraryRecommended: React.FC<{
         }
       />
     ),
-    [
-      accent,
-      libraryId,
-      userId,
-      initialRowsSettled,
-      onReleasedSettled,
-      onAddedSettled,
-    ],
+    [accent, initialRowsSettled, onReleasedSettled, onAddedSettled],
   );
 
   // An element, not a component, so the head is not remounted on a render.
@@ -279,10 +380,11 @@ export const LibraryRecommended: React.FC<{
           value='recommended'
           accent={accent}
           onChange={onChangeView}
+          onLibraryPressIn={handlePrefetchLibraryGrid}
         />
       </>
     ),
-    [eyebrow, libraryName, accent, onChangeView],
+    [eyebrow, libraryName, accent, onChangeView, handlePrefetchLibraryGrid],
   );
 
   const contentContainerStyle = useMemo(

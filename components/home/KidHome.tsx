@@ -11,7 +11,7 @@ import { useIsFocused } from "expo-router";
 import { useAtomValue, useSetAtom } from "jotai";
 import { memo, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshControl, View } from "react-native";
+import { Platform, RefreshControl, View } from "react-native";
 import { Button } from "@/components/Button";
 import { LoadingLine } from "@/components/common/LoadingLine";
 import { SectionHeader } from "@/components/common/SectionHeader";
@@ -49,6 +49,9 @@ const WATCH_AGAIN_LIMIT = 20;
 const OUTER_CONTENT_STYLE = { paddingBottom: 16 } as const;
 const INNER_CONTENT_STYLE = { paddingHorizontal: Sizes.gutter } as const;
 const HOME_MVCP = { disabled: true } as const;
+const LIST_DRAW_DISTANCE = Platform.OS === "android" ? 120 : 250;
+const LIST_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 
 type KidHomeRowState = {
   key: string;
@@ -345,6 +348,8 @@ export function KidHome() {
         contentContainerStyle={OUTER_CONTENT_STYLE}
         ItemSeparatorComponent={RowSeparator}
         ListFooterComponent={footer}
+        drawDistance={LIST_DRAW_DISTANCE}
+        overrideProps={LIST_OVERRIDE_PROPS}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -434,6 +439,8 @@ const KidHomeRow = memo<{
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={INNER_CONTENT_STYLE}
           ItemSeparatorComponent={RailGap}
+          drawDistance={LIST_DRAW_DISTANCE}
+          overrideProps={LIST_OVERRIDE_PROPS}
         />
       )}
     </View>

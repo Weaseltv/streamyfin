@@ -128,4 +128,43 @@ describe("batched diagnostic log", () => {
     expect(f.store.read()).toEqual([]);
     expect(f.saved()).toEqual([]);
   });
+
+  it("lazy-hydrates on first access and notifies subscribers on append and clear", () => {
+    const f = fixture('[{"id":1}]');
+    expect(f.counts().reads).toBe(0);
+
+    let notifications = 0;
+    const unsubscribe = f.store.subscribe(() => {
+      notifications++;
+    });
+
+    const circular: any = { id: 99 };
+    circular.self = circular;
+    expect(() => f.store.append(circular)).toThrow();
+    expect(f.counts().reads).toBe(0);
+    expect(notifications).toBe(0);
+
+    expect(f.store.read()).toEqual([{ id: 1 }]);
+    expect(f.counts().reads).toBe(1);
+
+    f.store.append({ id: 2 });
+    expect(notifications).toBe(1);
+
+    f.store.clear(true);
+    expect(notifications).toBe(2);
+    expect(f.store.read()).toEqual([]);
+
+    unsubscribe();
+    f.store.append({ id: 3 });
+    expect(notifications).toBe(2);
+  });
+
+  it("clear() before hydration does not resurrect persisted logs on later read", () => {
+    const f = fixture('[{"id":1},{"id":2}]');
+    expect(f.counts().reads).toBe(0);
+    f.store.clear(true);
+    expect(f.counts().reads).toBe(0);
+    expect(f.store.read()).toEqual([]);
+    expect(f.saved()).toEqual([]);
+  });
 });

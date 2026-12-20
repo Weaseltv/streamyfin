@@ -1,5 +1,5 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { ItemSlate } from "@/components/item/ItemSlate";
@@ -18,13 +18,13 @@ interface Props {
 }
 
 /** Series slate in yellow: eyebrow "SERIES · GENRE", title, year · seasons · episodes · rating · score. */
-export const SeriesHeader = ({
+export const SeriesHeader = memo(function SeriesHeader({
   item,
   seasons,
   episodes,
   title,
   overview,
-}: Props) => {
+}: Props) {
   const { t } = useTranslation();
   const startYear = useMemo(() => {
     if (item?.StartDate) {
@@ -89,4 +89,4 @@ export const SeriesHeader = ({
       />
     </View>
   );
-};
+});

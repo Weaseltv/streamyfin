@@ -7,6 +7,23 @@ import { Text } from "../common/Text";
 export const GUIDE_HOUR_WIDTH = 216;
 export const GUIDE_HALF_HOUR_WIDTH = GUIDE_HOUR_WIDTH / 2;
 
+let cachedGuideTimeFormatter: Intl.DateTimeFormat | null = null;
+
+/**
+ * Shared cached `Intl.DateTimeFormat` for LiveTV Guide headers and cells so
+ * Guide mount avoids constructing 400–1,200 formatter instances via
+ * `Date#toLocaleTimeString`.
+ */
+export function formatGuideTime(date: Date): string {
+  if (!cachedGuideTimeFormatter) {
+    cachedGuideTimeFormatter = new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+  return cachedGuideTimeFormatter.format(date);
+}
+
 const HEADER_BASE_STYLE = {
   borderBottomWidth: 1,
   borderBottomColor: NeonBoard.line,
@@ -44,10 +61,7 @@ export const HourHeader = memo(function HourHeader({
     for (let ms = start.getTime(); ms < end.getTime(); ms += 30 * 60000) {
       result.push({
         key: ms,
-        label: new Date(ms).toLocaleTimeString([], {
-          hour: "numeric",
-          minute: "2-digit",
-        }),
+        label: formatGuideTime(new Date(ms)),
       });
     }
     return result;

@@ -1,10 +1,26 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import type { Stack } from "expo-router";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import {
+  type ComponentProps,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useChristmas } from "@/components/common/Christmas";
 import { NeonBoard } from "@/constants/Colors";
+import {
+  type HeaderRightRenderer,
+  useCustomHeaderRight,
+} from "@/utils/customHeaderSlot";
+import {
+  pauseSnowfallForTransition,
+  resumeSnowfallAfterTransition,
+} from "@/utils/snowfallTransition";
 
 type ScreenOptions = Extract<
   NonNullable<ComponentProps<typeof Stack.Screen>["options"]>,
@@ -32,27 +48,69 @@ const GLASS_FILL = "rgba(28, 29, 31, 0.72)";
 const GLASS_EDGE = "rgba(255, 255, 255, 0.12)";
 
 /** Glass pill around header actions; hides itself when the actions render nothing. */
-const ActionsPill = ({ children }: { children: ReactNode }) => {
+const ActionsPill = memo(function ActionsPill({
+  children,
+}: {
+  children: ReactNode;
+}) {
   const [empty, setEmpty] = useState(false);
+  const handleLayout = useCallback(
+    (e: { nativeEvent: { layout: { width: number } } }) => {
+      const nextEmpty = e.nativeEvent.layout.width < 1;
+      setEmpty((prev) => (prev === nextEmpty ? prev : nextEmpty));
+    },
+    [],
+  );
   return (
     <View style={[styles.pill, empty && styles.pillEmpty]}>
-      <View
-        onLayout={(e) => setEmpty(e.nativeEvent.layout.width < 1)}
-        style={styles.pillContent}
-      >
+      <View onLayout={handleLayout} style={styles.pillContent}>
         {children}
       </View>
     </View>
   );
-};
+});
 
-export const PhoneStackHeader = ({
+const PhoneHeaderActionsSlot = memo(function PhoneHeaderActionsSlot({
+  routeKey,
+  tintColor,
+  canGoBack,
+  fallback,
+}: {
+  routeKey: string;
+  tintColor?: string;
+  canGoBack?: boolean;
+  fallback?: HeaderRightRenderer;
+}) {
+  const customRenderer = useCustomHeaderRight(routeKey);
+  const renderer = customRenderer ?? fallback;
+  if (!renderer) return null;
+  const content = renderer({ tintColor, canGoBack });
+  if (content == null || content === false) return null;
+  return <ActionsPill>{content}</ActionsPill>;
+});
+
+export const PhoneStackHeader = memo(function PhoneStackHeader({
   navigation,
   route,
   options,
   back,
-}: PhoneStackHeaderProps) => {
+}: PhoneStackHeaderProps) {
   const insets = useSafeAreaInsets();
+  const christmas = useChristmas();
+  useEffect(() => {
+    if (!christmas) return;
+    const unsubStart = navigation.addListener("transitionStart", () => {
+      pauseSnowfallForTransition();
+    });
+    const unsubEnd = navigation.addListener("transitionEnd", () => {
+      resumeSnowfallAfterTransition();
+    });
+    return () => {
+      unsubStart();
+      unsubEnd();
+    };
+  }, [christmas, navigation]);
+
   const tintColor = options.headerTintColor ?? NeonBoard.text;
   const titleText =
     typeof options.headerTitle === "string"
@@ -78,8 +136,6 @@ export const PhoneStackHeader = ({
         />
       </Pressable>
     ) : null;
-
-  const right = options.headerRight?.({ tintColor, canGoBack });
 
   const title =
     typeof options.headerTitle === "function" ? (
@@ -113,12 +169,19 @@ export const PhoneStackHeader = ({
         </View>
         <View style={styles.side}>{left}</View>
         <View style={[styles.side, styles.sideRight]}>
-          {right ? <ActionsPill>{right}</ActionsPill> : null}
+          <PhoneHeaderActionsSlot
+            routeKey={route.key}
+            tintColor={
+              typeof tintColor === "string" ? tintColor : NeonBoard.text
+            }
+            canGoBack={canGoBack}
+            fallback={options.headerRight}
+          />
         </View>
       </View>
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   bar: {

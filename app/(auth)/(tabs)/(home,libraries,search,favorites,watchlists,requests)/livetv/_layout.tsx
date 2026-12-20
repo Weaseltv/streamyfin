@@ -10,7 +10,7 @@ import type {
   TabNavigationState,
 } from "expo-router/react-navigation";
 import { useAtomValue } from "jotai";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { NeonHeader } from "@/components/common/NeonHeader";
@@ -33,6 +33,18 @@ export const Tab = withLayoutContext<
 >(Navigator);
 
 const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.stage } as const;
+const TV_STACK_OPTIONS = { headerShown: false } as const;
+
+const renderLiveTvHeader = ({
+  navigation,
+}: {
+  navigation: { canGoBack: () => boolean; goBack: () => void };
+}) => (
+  <NeonHeader
+    onBack={navigation.canGoBack() ? navigation.goBack : undefined}
+    downloads={false}
+  />
+);
 
 const TAB_SCREEN_OPTIONS: MaterialTopTabNavigationOptions = {
   tabBarBounces: true,
@@ -96,12 +108,20 @@ const Layout = () => {
     void queryClient.prefetchQuery(liveTvChannelsQuery(api, user.Id));
   }, [api, user?.Id, isOffline, queryClient]);
 
+  const stackOptions = useMemo(
+    () => ({
+      title: t("live_tv.title"),
+      header: renderLiveTvHeader,
+    }),
+    [t],
+  );
+
   // On TV, skip the Material Top Tab Navigator and render children directly
   // The TV version handles its own tab navigation internally
   if (Platform.isTV) {
     return (
       <>
-        <Stack.Screen options={{ headerShown: false }} />
+        <Stack.Screen options={TV_STACK_OPTIONS} />
         <Slot />
       </>
     );
@@ -109,17 +129,7 @@ const Layout = () => {
 
   return (
     <View style={STAGE_STYLE}>
-      <Stack.Screen
-        options={{
-          title: t("live_tv.title"),
-          header: ({ navigation }) => (
-            <NeonHeader
-              onBack={navigation.canGoBack() ? navigation.goBack : undefined}
-              downloads={false}
-            />
-          ),
-        }}
-      />
+      <Stack.Screen options={stackOptions} />
       <PageHead
         eyebrow={t("live_tv.title")}
         title={t("live_tv.title")}

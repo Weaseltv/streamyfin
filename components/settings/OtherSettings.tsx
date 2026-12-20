@@ -1,24 +1,52 @@
-import { TFunction } from "i18next";
+import type { TFunction } from "i18next";
+import { useAtomValue } from "jotai";
 import type React from "react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Linking } from "react-native";
 import { BITRATES } from "@/components/BitrateSelector";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
-import {
-  DropdownTrigger,
-  PlatformDropdown,
-} from "@/components/PlatformDropdown";
+import { PlatformDropdown } from "@/components/PlatformDropdown";
 import DisabledSetting from "@/components/settings/DisabledSetting";
 import useRouter from "@/hooks/useAppRouter";
 import * as ScreenOrientation from "@/packages/expo-screen-orientation";
-import { ScreenOrientationEnum, useSettings } from "@/utils/atoms/settings";
+import {
+  pluginSettingsAtom,
+  ScreenOrientationEnum,
+  useSetting,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
+const ORIENTATIONS = [
+  ScreenOrientation.OrientationLock.DEFAULT,
+  ScreenOrientation.OrientationLock.PORTRAIT_UP,
+  ScreenOrientation.OrientationLock.LANDSCAPE_LEFT,
+  ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
+] as const;
+
+const ORIENTATION_TRANSLATIONS = {
+  [ScreenOrientation.OrientationLock.DEFAULT]:
+    "home.settings.other.orientations.DEFAULT",
+  [ScreenOrientation.OrientationLock.PORTRAIT_UP]:
+    "home.settings.other.orientations.PORTRAIT_UP",
+  [ScreenOrientation.OrientationLock.LANDSCAPE_LEFT]:
+    "home.settings.other.orientations.LANDSCAPE_LEFT",
+  [ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT]:
+    "home.settings.other.orientations.LANDSCAPE_RIGHT",
+} as const;
+
 export const OtherSettings: React.FC = () => {
   const router = useRouter();
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const defaultVideoOrientation = useSetting("defaultVideoOrientation");
+  const safeAreaInControlsEnabled = useSetting("safeAreaInControlsEnabled");
+  const showCustomMenuLinks = useSetting("showCustomMenuLinks");
+  const defaultBitrate = useSetting("defaultBitrate");
+  const disableHapticFeedback = useSetting("disableHapticFeedback");
+  const maxAutoPlayEpisodeCount = useSetting("maxAutoPlayEpisodeCount");
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
+  const updateSettings = useUpdateSettings();
 
   const { t } = useTranslation();
 
@@ -32,74 +60,58 @@ export const OtherSettings: React.FC = () => {
     [pluginSettings],
   );
 
-  const orientations = [
-    ScreenOrientation.OrientationLock.DEFAULT,
-    ScreenOrientation.OrientationLock.PORTRAIT_UP,
-    ScreenOrientation.OrientationLock.LANDSCAPE_LEFT,
-    ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
-  ];
-
-  const orientationTranslations = useMemo(
-    () => ({
-      [ScreenOrientation.OrientationLock.DEFAULT]:
-        "home.settings.other.orientations.DEFAULT",
-      [ScreenOrientation.OrientationLock.PORTRAIT_UP]:
-        "home.settings.other.orientations.PORTRAIT_UP",
-      [ScreenOrientation.OrientationLock.LANDSCAPE_LEFT]:
-        "home.settings.other.orientations.LANDSCAPE_LEFT",
-      [ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT]:
-        "home.settings.other.orientations.LANDSCAPE_RIGHT",
-    }),
-    [],
-  );
-
-  const orientationOptions = useMemo(
+  const getOrientationOptions = useCallback(
     () => [
       {
-        options: orientations.map((orientation) => ({
+        options: ORIENTATIONS.map((orientation) => ({
           type: "radio" as const,
           label: t(ScreenOrientationEnum[orientation]),
           value: String(orientation),
-          selected: orientation === settings?.defaultVideoOrientation,
+          selected: orientation === defaultVideoOrientation,
           onPress: () =>
             updateSettings({ defaultVideoOrientation: orientation }),
         })),
       },
     ],
-    [orientations, settings?.defaultVideoOrientation, t, updateSettings],
+    [defaultVideoOrientation, t, updateSettings],
   );
 
-  const bitrateOptions = useMemo(
+  const getBitrateOptions = useCallback(
     () => [
       {
         options: BITRATES.map((bitrate) => ({
           type: "radio" as const,
           label: bitrate.key,
           value: bitrate.key,
-          selected: bitrate.key === settings?.defaultBitrate?.key,
+          selected: bitrate.key === defaultBitrate?.key,
           onPress: () => updateSettings({ defaultBitrate: bitrate }),
         })),
       },
     ],
-    [settings?.defaultBitrate?.key, t, updateSettings],
+    [defaultBitrate?.key, updateSettings],
   );
 
-  const autoPlayEpisodeOptions = useMemo(
+  const getAutoPlayEpisodeOptions = useCallback(
     () => [
       {
         options: AUTOPLAY_EPISODES_COUNT(t).map((item) => ({
           type: "radio" as const,
           label: item.key,
           value: item.key,
-          selected: item.key === settings?.maxAutoPlayEpisodeCount?.key,
+          selected: item.key === maxAutoPlayEpisodeCount?.key,
           onPress: () => updateSettings({ maxAutoPlayEpisodeCount: item }),
         })),
       },
     ],
-    [settings?.maxAutoPlayEpisodeCount?.key, t, updateSettings],
+    [maxAutoPlayEpisodeCount?.key, t, updateSettings],
   );
 
-  if (!settings) return null;
+  const orientationLabel =
+    t(
+      ORIENTATION_TRANSLATIONS[
+        defaultVideoOrientation as keyof typeof ORIENTATION_TRANSLATIONS
+      ],
+    ) || "Unknown Orientation";
 
   return (
     <DisabledSetting disabled={disabled}>
@@ -110,18 +122,8 @@ export const OtherSettings: React.FC = () => {
           disabled={pluginSettings?.defaultVideoOrientation?.locked}
         >
           <PlatformDropdown
-            groups={orientationOptions}
-            trigger={
-              <DropdownTrigger
-                value={
-                  t(
-                    orientationTranslations[
-                      settings.defaultVideoOrientation as keyof typeof orientationTranslations
-                    ],
-                  ) || "Unknown Orientation"
-                }
-              />
-            }
+            getGroups={getOrientationOptions}
+            triggerLabel={orientationLabel}
             title={t("home.settings.other.orientation")}
           />
         </ListItem>
@@ -131,7 +133,7 @@ export const OtherSettings: React.FC = () => {
           disabled={pluginSettings?.safeAreaInControlsEnabled?.locked}
         >
           <SettingSwitch
-            value={settings.safeAreaInControlsEnabled}
+            value={safeAreaInControlsEnabled}
             disabled={pluginSettings?.safeAreaInControlsEnabled?.locked}
             onValueChange={(value) =>
               updateSettings({ safeAreaInControlsEnabled: value })
@@ -149,7 +151,7 @@ export const OtherSettings: React.FC = () => {
           }
         >
           <SettingSwitch
-            value={settings.showCustomMenuLinks}
+            value={showCustomMenuLinks}
             disabled={pluginSettings?.showCustomMenuLinks?.locked}
             onValueChange={(value) =>
               updateSettings({ showCustomMenuLinks: value })
@@ -167,8 +169,8 @@ export const OtherSettings: React.FC = () => {
           disabled={pluginSettings?.defaultBitrate?.locked}
         >
           <PlatformDropdown
-            groups={bitrateOptions}
-            trigger={<DropdownTrigger value={settings.defaultBitrate?.key} />}
+            getGroups={getBitrateOptions}
+            triggerLabel={defaultBitrate?.key}
             title={t("home.settings.other.default_quality")}
           />
         </ListItem>
@@ -177,10 +179,10 @@ export const OtherSettings: React.FC = () => {
           disabled={pluginSettings?.disableHapticFeedback?.locked}
         >
           <SettingSwitch
-            value={settings.disableHapticFeedback}
+            value={disableHapticFeedback}
             disabled={pluginSettings?.disableHapticFeedback?.locked}
-            onValueChange={(disableHapticFeedback) =>
-              updateSettings({ disableHapticFeedback })
+            onValueChange={(value) =>
+              updateSettings({ disableHapticFeedback: value })
             }
           />
         </ListItem>
@@ -190,12 +192,8 @@ export const OtherSettings: React.FC = () => {
           disabled={pluginSettings?.maxAutoPlayEpisodeCount?.locked}
         >
           <PlatformDropdown
-            groups={autoPlayEpisodeOptions}
-            trigger={
-              <DropdownTrigger
-                value={t(settings?.maxAutoPlayEpisodeCount.key)}
-              />
-            }
+            getGroups={getAutoPlayEpisodeOptions}
+            triggerLabel={t(maxAutoPlayEpisodeCount.key)}
             title={t("home.settings.other.max_auto_play_episode_count")}
           />
         </ListItem>

@@ -2,6 +2,7 @@ import type { Api } from "@jellyfin/sdk";
 import {
   type BaseItemDto,
   type BaseItemDtoQueryResult,
+  type BaseItemKind,
   ImageType,
   ItemFields,
   type ItemSortBy,
@@ -10,6 +11,7 @@ import {
 } from "@jellyfin/sdk/lib/generated-client/models";
 import {
   getItemsApi,
+  getLiveTvApi,
   getTvShowsApi,
   getUserLibraryApi,
 } from "@jellyfin/sdk/lib/utils/api";
@@ -26,6 +28,7 @@ import {
   type LibraryFilterStorage,
   prefetchLibraryLanding,
 } from "@/utils/query/libraryQueries";
+import { liveTvChannelsQuery } from "@/utils/query/liveTv";
 import {
   DETAIL_ITEM_FIELDS,
   fetchItemDetail,
@@ -45,6 +48,15 @@ const KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
 const DEFAULT_SCREEN_WIDTH = 390;
 const REGULAR_COLLECTION_PAGE_SIZE = 18;
 const COLLECTION_META_STALE_MS = 5 * 60 * 1000;
+const LIVE_TV_CHANNELS_STALE_MS = 10 * 60 * 1000;
+const REGULAR_COLLECTION_ALL_TYPES: BaseItemKind[] = [
+  "Movie",
+  "Series",
+  "Season",
+  "Episode",
+  "Video",
+  "BoxSet",
+];
 
 const VALID_COLLECTION_SORT_BY: ReadonlySet<string> = new Set([
   "Default",
@@ -114,7 +126,7 @@ export function regularCollectionPage0QueryOptions(
           genres: [],
           tags: [],
           years: [],
-          includeItemTypes: undefined,
+          includeItemTypes: REGULAR_COLLECTION_ALL_TYPES,
         },
         { signal },
       );
@@ -500,6 +512,57 @@ export async function prefetchBatchPersonDetails(
   );
 }
 
+export interface JellyseerrPersonClient {
+  axios: { defaults: { baseURL?: string } };
+  personDetails(id: number | string, signal?: AbortSignal): Promise<unknown>;
+  personCombinedCredits(
+    id: number | string,
+    signal?: AbortSignal,
+  ): Promise<unknown>;
+}
+
+/**
+ * Prefetch a Jellyseerr/Seerr person's bio details and combined credits in
+ * parallel into the exact cache keys read by `jellyseerr/person/[personId].tsx`.
+ */
+export async function prefetchJellyseerrPerson(
+  queryClient: QueryClient,
+  jellyseerrApi: JellyseerrPersonClient | null | undefined,
+  personId: string | number | null | undefined,
+): Promise<void> {
+  if (!jellyseerrApi || !onlineManager.isOnline()) return;
+  const id = personId != null ? String(personId).trim() : "";
+  if (!id) return;
+
+  const baseURL = jellyseerrApi.axios.defaults.baseURL;
+  const detailsKey = ["jellyseerr", "person", baseURL, id, "details"] as const;
+  const creditsKey = ["jellyseerr", "person", baseURL, id, "credits"] as const;
+
+  const tasks: Promise<unknown>[] = [];
+  if (!isQueryFreshOrFetching(queryClient, detailsKey, Freshness.person)) {
+    tasks.push(
+      queryClient.prefetchQuery({
+        queryKey: detailsKey,
+        queryFn: ({ signal }) => jellyseerrApi.personDetails(id, signal),
+        staleTime: Freshness.person,
+      }),
+    );
+  }
+  if (!isQueryFreshOrFetching(queryClient, creditsKey, Freshness.person)) {
+    tasks.push(
+      queryClient.prefetchQuery({
+        queryKey: creditsKey,
+        queryFn: ({ signal }) =>
+          jellyseerrApi.personCombinedCredits(id, signal),
+        staleTime: Freshness.person,
+      }),
+    );
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
+}
+
 export interface PrefetchItemRouteOptions {
   isOffline?: boolean;
   isTV?: boolean;
@@ -730,10 +793,9 @@ export function prefetchItemRoute(
   }
 
   if (item.Type === "BoxSet") {
-    if (
-      Array.isArray(item.Tags) &&
-      item.Tags.includes(STREAMING_COLLECTION_TAG)
-    ) {
+    const isStreaming =
+      Array.isArray(item.Tags) && item.Tags.includes(STREAMING_COLLECTION_TAG);
+    if (isStreaming) {
       return queryClient
         .prefetchInfiniteQuery(
           streamingCollectionPage0QueryOptions(api, userId, item.Id),
@@ -742,8 +804,14 @@ export function prefetchItemRoute(
     }
     const collectionId = item.Id;
     const tasks: Promise<unknown>[] = [];
+    // Regular BoxSets from the Collections library already include Name, Tags,
+    // and DisplayOrder; skip redundant GET /Items/{collectionId} to match
+    // `collections/[collectionId].tsx`.
+    const hasCompleteRegularCard =
+      Boolean(item.Name) && Array.isArray(item.Tags);
     const metaKey = ["collection", api.basePath, userId, collectionId] as const;
     if (
+      !hasCompleteRegularCard &&
       !isQueryFreshOrFetching(queryClient, metaKey, COLLECTION_META_STALE_MS)
     ) {
       tasks.push(
@@ -769,6 +837,45 @@ export function prefetchItemRoute(
       )
     ) {
       tasks.push(queryClient.prefetchInfiniteQuery(page0Options));
+    }
+    return Promise.all(tasks).then(() => undefined);
+  }
+
+  if (item.CollectionType === "livetv") {
+    const tasks: Promise<unknown>[] = [];
+    const channelsOpts = liveTvChannelsQuery(api, userId);
+    if (
+      !isQueryFreshOrFetching(
+        queryClient,
+        channelsOpts.queryKey,
+        LIVE_TV_CHANNELS_STALE_MS,
+      )
+    ) {
+      tasks.push(queryClient.prefetchQuery(channelsOpts));
+    }
+    const onNowKey = ["livetv", api.basePath, userId, "recommended"] as const;
+    if (!isQueryFreshOrFetching(queryClient, onNowKey, Freshness.catalog)) {
+      tasks.push(
+        queryClient.prefetchQuery({
+          queryKey: onNowKey,
+          queryFn: async ({ signal }) => {
+            const res = await getLiveTvApi(api).getRecommendedPrograms(
+              {
+                userId,
+                isAiring: true,
+                limit: 24,
+                imageTypeLimit: 1,
+                enableImageTypes: ["Primary", "Thumb", "Backdrop"],
+                enableTotalRecordCount: false,
+                fields: ["ChannelInfo", "PrimaryImageAspectRatio"],
+              },
+              { signal },
+            );
+            return res.data.Items || [];
+          },
+          staleTime: Freshness.catalog,
+        }),
+      );
     }
     return Promise.all(tasks).then(() => undefined);
   }

@@ -2,9 +2,8 @@ import { Feather, Ionicons } from "@expo/vector-icons";
 import { FlashList } from "@shopify/flash-list";
 import { File, Paths } from "expo-file-system";
 import { requireOptionalNativeModule } from "expo-modules-core";
-import { useNavigation } from "expo-router";
 import type * as SharingType from "expo-sharing";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,8 +21,9 @@ import {
 } from "@/components/settings/SettingsLook";
 import { NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
-import { useGlobalModal } from "@/providers/GlobalModalProvider";
+import { useGlobalModalActions } from "@/providers/GlobalModalProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import { useStackHeaderRight } from "@/utils/customHeaderSlot";
 import { type LogLevel, useLog, writeErrorLog } from "@/utils/log";
 import { useNavTimingStage } from "@/utils/navTiming";
 
@@ -55,8 +55,7 @@ type FlatLogRow =
 
 type LogDateFormatters = {
   locale: string | undefined;
-  dayFmt: Intl.DateTimeFormat;
-  timeFmt: Intl.DateTimeFormat;
+  dayFmt: Intl.DateTimeFormat | null;
   dayCache: Map<number, string>;
 };
 
@@ -66,26 +65,9 @@ function getLogDateFormatters(locale: string | undefined): LogDateFormatters {
   if (cachedFormatters && cachedFormatters.locale === locale) {
     return cachedFormatters;
   }
-  const createFmt = (options?: Intl.DateTimeFormatOptions) => {
-    try {
-      return new Intl.DateTimeFormat(locale, options);
-    } catch {
-      return new Intl.DateTimeFormat(undefined, options);
-    }
-  };
   cachedFormatters = {
     locale,
-    dayFmt: createFmt({
-      weekday: "short",
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    }),
-    timeFmt: createFmt({
-      hour: "numeric",
-      minute: "2-digit",
-      second: "2-digit",
-    }),
+    dayFmt: null,
     dayCache: new Map(),
   };
   return cachedFormatters;
@@ -97,11 +79,50 @@ const dayOf = (timestamp: Log["timestamp"], formatters: LogDateFormatters) => {
   const key = d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
   let label = formatters.dayCache.get(key);
   if (label === undefined) {
+    if (!formatters.dayFmt) {
+      const options: Intl.DateTimeFormatOptions = {
+        weekday: "short",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      };
+      try {
+        formatters.dayFmt = new Intl.DateTimeFormat(formatters.locale, options);
+      } catch {
+        formatters.dayFmt = new Intl.DateTimeFormat(undefined, options);
+      }
+    }
     label = formatters.dayFmt.format(d);
     formatters.dayCache.set(key, label);
   }
   return label;
 };
+
+/** Fast local HH:MM:SS formatter avoiding Hermes ICU cold-init on Frame 1. */
+function formatLocalTime(timestamp: Log["timestamp"]): string {
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return String(timestamp);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+const EXPORT_LOADER_STYLE = {
+  minWidth: 44,
+  minHeight: 44,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+
+const exportButtonStyle = ({ pressed }: { pressed: boolean }) => ({
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+  minHeight: 44,
+  minWidth: 44,
+  opacity: pressed ? 0.6 : 1,
+});
 
 const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.settingsStage };
 const FILTER_ROW_STYLE = {
@@ -169,7 +190,6 @@ const keyExtractor = (item: FlatLogRow) => item.key;
 const getItemType = (item: FlatLogRow) => item.kind;
 
 export default function Page() {
-  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { logs } = useLog();
   const { t, i18n } = useTranslation();
@@ -177,7 +197,7 @@ export default function Page() {
   useSetPageAccent(INK);
   useNavTimingStage("settings-logs", "page", "content", true);
   useNavTimingStage("settings-logs", "page", "full", logs !== undefined);
-  const { showModal, hideModal } = useGlobalModal();
+  const { showModal, hideModal } = useGlobalModalActions();
 
   const [loading, setLoading] = useState<boolean>(false);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
@@ -275,45 +295,31 @@ export default function Page() {
 
   // The Settings heading shows this at the right of the yellow back link:
   // a yellow share glyph and label on a 44pt target, no button box.
-  useEffect(() => {
-    if (Platform.isTV) return;
-
-    navigation.setOptions({
-      headerRight: () =>
-        loading ? (
-          <View
-            style={{
-              minWidth: 44,
-              minHeight: 44,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Loader color={INK} />
-          </View>
-        ) : (
-          <Pressable
-            onPress={share}
-            accessibilityRole='button'
-            accessibilityLabel={t("home.settings.logs.export_logs")}
-            hitSlop={8}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              minHeight: 44,
-              minWidth: 44,
-              opacity: pressed ? 0.6 : 1,
-            })}
-          >
-            <Ionicons name='share-outline' size={22} color={INK} />
-            <Text variant='settingsBack' accent={INK} numberOfLines={1}>
-              {t("home.settings.logs.export_logs")}
-            </Text>
-          </Pressable>
-        ),
-    });
-  }, [navigation, share, loading, t]);
+  useStackHeaderRight(
+    Platform.isTV
+      ? undefined
+      : () =>
+          loading ? (
+            <View style={EXPORT_LOADER_STYLE}>
+              <Loader color={INK} />
+            </View>
+          ) : (
+            <Pressable
+              onPress={share}
+              accessibilityRole='button'
+              accessibilityLabel={t("home.settings.logs.export_logs")}
+              hitSlop={8}
+              style={exportButtonStyle}
+            >
+              <Ionicons name='share-outline' size={22} color={INK} />
+              <Text variant='settingsBack' accent={INK} numberOfLines={1}>
+                {t("home.settings.logs.export_logs")}
+              </Text>
+            </Pressable>
+          ),
+    [share, loading, t],
+    { customHeader: true },
+  );
 
   // The same sheets the filter chips opened (FilterButton), from picker rows.
   const openOrderSheet = useCallback(
@@ -424,7 +430,6 @@ export default function Page() {
           {!item.isFirst ? <SettingsDivider /> : null}
           <LogRow
             log={item.log}
-            timeFmt={formatters.timeFmt}
             expanded={!!expandedMap[item.log.timestamp]}
             onToggle={toggleLog}
             onCopy={copyLog}
@@ -434,7 +439,7 @@ export default function Page() {
         </View>
       );
     },
-    [expandedMap, formatters.timeFmt, toggleLog, copyLog, copyLabel, moreLabel],
+    [expandedMap, toggleLog, copyLog, copyLabel, moreLabel],
   );
 
   return (
@@ -533,7 +538,6 @@ const ExpandedLogPayload: React.FC<{
  */
 const LogRow: React.FC<{
   log: Log;
-  timeFmt: Intl.DateTimeFormat;
   expanded: boolean;
   onToggle: (timestamp: Log["timestamp"]) => void;
   onCopy: (log: Log) => void;
@@ -541,19 +545,16 @@ const LogRow: React.FC<{
   moreLabel: string;
 }> = memo(function LogRow({
   log,
-  timeFmt,
   expanded,
   onToggle,
   onCopy,
   copyLabel,
   moreLabel,
 }) {
-  const timeLabel = useMemo(() => {
-    const d = new Date(log.timestamp);
-    return Number.isNaN(d.getTime())
-      ? String(log.timestamp)
-      : timeFmt.format(d);
-  }, [log.timestamp, timeFmt]);
+  const timeLabel = useMemo(
+    () => formatLocalTime(log.timestamp),
+    [log.timestamp],
+  );
   const handlePress = useCallback(
     () => onToggle(log.timestamp),
     [onToggle, log.timestamp],

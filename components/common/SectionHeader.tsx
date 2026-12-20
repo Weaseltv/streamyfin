@@ -1,4 +1,5 @@
 import { LinearGradient } from "expo-linear-gradient";
+import { memo } from "react";
 import { TouchableOpacity, View } from "react-native";
 import { ChristmasSpacer } from "@/components/common/Christmas";
 import { glowOf, isSettingsLook, NeonBoard } from "@/constants/Colors";
@@ -33,7 +34,7 @@ const COUNT_GREY = "#787E8C";
  * (`isSettingsLook`) the title is the TV's small tracked Exo 2 capitals in the
  * accent.
  */
-export const SectionHeader: React.FC<Props> = ({
+export const SectionHeader: React.FC<Props> = memo(function SectionHeader({
   title,
   kicker,
   accent: accentProp,
@@ -43,7 +44,7 @@ export const SectionHeader: React.FC<Props> = ({
   onPressAction,
   className = "px-4",
   bleedRule = true,
-}) => {
+}) {
   const accent = useAccent(accentProp);
   const glow = glowOf(accent);
   const shouldShowAction = Boolean(actionLabel) && Boolean(onPressAction);
@@ -115,32 +116,34 @@ export const SectionHeader: React.FC<Props> = ({
       <SectionRule accent={accent} />
     </View>
   );
-};
+});
 
 /**
  * The TV's section rule: 3pt in the accent (Home's in its bright glow green,
  * as on the TV), with a 10pt glow gradient behind it (transparent to the glow
  * colour at 0.8) that shows 7pt above the rule.
  */
-export const SectionRule: React.FC<{ accent: string }> = ({ accent }) => {
-  const glow = glowOf(accent);
-  const rule = accent === NeonBoard.home ? glow : accent;
-  return (
-    <View style={{ marginTop: 7 }}>
-      <LinearGradient
-        pointerEvents='none'
-        colors={[rgba(glow, 0), rgba(glow, 0.8)]}
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          height: 10,
-        }}
-      />
-      <View style={{ height: 3, backgroundColor: rule }} />
-    </View>
-  );
-};
+export const SectionRule: React.FC<{ accent: string }> = memo(
+  function SectionRule({ accent }) {
+    const glow = glowOf(accent);
+    const rule = accent === NeonBoard.home ? glow : accent;
+    return (
+      <View style={{ marginTop: 7 }}>
+        <LinearGradient
+          pointerEvents='none'
+          colors={[rgba(glow, 0), rgba(glow, 0.8)]}
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 10,
+          }}
+        />
+        <View style={{ height: 3, backgroundColor: rule }} />
+      </View>
+    );
+  },
+);
 
 export const SECTION_GUTTER = Sizes.gutter;

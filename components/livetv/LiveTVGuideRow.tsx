@@ -8,7 +8,7 @@ import Animated, {
 import { NeonBoard } from "@/constants/Colors";
 import { glowRule, rgba, Sizes } from "@/constants/neon";
 import { Text } from "../common/Text";
-import { GUIDE_HOUR_WIDTH } from "./HourHeader";
+import { formatGuideTime, GUIDE_HOUR_WIDTH } from "./HourHeader";
 
 export const GUIDE_ROW_HEIGHT = 64;
 
@@ -50,12 +50,8 @@ const LABEL_BASE_STYLE = { paddingHorizontal: 10 } as const;
 const LIVE_TIME_STYLE = { color: NeonBoard.cyan, marginTop: 2 } as const;
 const IDLE_TIME_STYLE = { color: NeonBoard.mid, marginTop: 2 } as const;
 
-const timeRange = (s?: string | null, e?: string | null) => {
-  if (!s || !e) return "";
-  const f = (d: Date) =>
-    d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return `${f(new Date(s))} – ${f(new Date(e))}`;
-};
+const timeRange = (startMs: number, endMs: number) =>
+  `${formatGuideTime(new Date(startMs))} – ${formatGuideTime(new Date(endMs))}`;
 
 type PositionedProgram = {
   item: BaseItemDto;
@@ -184,7 +180,7 @@ export const LiveTVGuideRow = memo(function LiveTVGuideRow({
         position: ((s - start0) / 3600000) * GUIDE_HOUR_WIDTH,
         startMs,
         endMs,
-        timeLabel: timeRange(p.StartDate, p.EndDate),
+        timeLabel: timeRange(startMs, endMs),
       });
     }
     return positioned;

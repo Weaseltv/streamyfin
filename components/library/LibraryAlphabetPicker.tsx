@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
@@ -34,7 +34,132 @@ type Props = {
   onSelect: (letter: string) => void;
 };
 
-export function LibraryAlphabetPicker({
+const REVERSED_ALPHABET = [...LIBRARY_ALPHABET].reverse();
+
+const AlphabetPickerModal = memo(function AlphabetPickerModal({
+  accent,
+  activeLetter,
+  letters,
+  availableSet,
+  loading,
+  failed,
+  onClose,
+  onRetry,
+  onSelect,
+}: {
+  accent: string;
+  activeLetter?: string;
+  letters: readonly string[];
+  availableSet: ReadonlySet<string>;
+  loading: boolean;
+  failed: boolean;
+  onClose: () => void;
+  onRetry: () => void;
+  onSelect: (letter: string) => void;
+}) {
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const { height: screenHeight } = useWindowDimensions();
+  const enabled = (letter: string) =>
+    !loading && !failed && availableSet.has(letter);
+
+  return (
+    <Modal visible transparent animationType='fade' onRequestClose={onClose}>
+      <View
+        style={[
+          styles.scrim,
+          { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 },
+        ]}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessible={false}
+        />
+        <View
+          style={[
+            styles.sheet,
+            {
+              height: Math.min(
+                440,
+                screenHeight - insets.top - insets.bottom - 24,
+              ),
+            },
+          ]}
+          accessibilityViewIsModal
+        >
+          <View style={styles.sheetHeader}>
+            <Text variant='section' accent={accent}>
+              {t("library.alphabet.title")}
+            </Text>
+            <Pressable
+              onPress={onClose}
+              accessibilityRole='button'
+              style={styles.close}
+            >
+              <Text>{t("common.close")}</Text>
+            </Pressable>
+          </View>
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={styles.choices}
+          >
+            {letters.map((letter) => (
+              <Pressable
+                key={letter}
+                disabled={!enabled(letter)}
+                accessibilityRole='button'
+                accessibilityLabel={t(
+                  letter === "#"
+                    ? "library.alphabet.symbols"
+                    : "library.alphabet.jump",
+                  { letter },
+                )}
+                accessibilityState={{
+                  disabled: !enabled(letter),
+                  selected: activeLetter === letter,
+                }}
+                onPress={() => onSelect(letter)}
+                style={[
+                  styles.choice,
+                  {
+                    borderColor:
+                      activeLetter === letter ? accent : NeonBoard.line2,
+                  },
+                ]}
+              >
+                <Text
+                  allowFontScaling={false}
+                  accent={enabled(letter) ? accent : NeonBoard.low}
+                  style={styles.choiceText}
+                >
+                  {letter}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          {loading && (
+            <ActivityIndicator
+              color={accent}
+              accessibilityLabel={t("common.loading")}
+            />
+          )}
+          {failed && (
+            <Pressable
+              onPress={onRetry}
+              accessibilityRole='button'
+              style={styles.close}
+            >
+              <Text accent={accent}>{t("library.alphabet.retry")}</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+});
+
+export const LibraryAlphabetPicker = memo(function LibraryAlphabetPicker({
   accent,
   activeLetter,
   availableLetters,
@@ -50,10 +175,11 @@ export function LibraryAlphabetPicker({
 }: Props) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
-  const { height: screenHeight } = useWindowDimensions();
-  const letters = descending
-    ? [...LIBRARY_ALPHABET].reverse()
-    : LIBRARY_ALPHABET;
+  const letters = descending ? REVERSED_ALPHABET : LIBRARY_ALPHABET;
+  const availableSet = useMemo(
+    () => new Set(availableLetters),
+    [availableLetters],
+  );
   const [height, setHeight] = useState(0);
   const [preview, setPreview] = useState<string>();
   const previewRef = useRef<string | undefined>(undefined);
@@ -61,7 +187,7 @@ export function LibraryAlphabetPicker({
   useEffect(() => () => clearTimeout(timer.current), []);
   const compact = height > 0 && height < 324;
   const enabled = (letter: string) =>
-    !loading && !failed && availableLetters.includes(letter);
+    !loading && !failed && availableSet.has(letter);
 
   const selectAt = (y: number) => {
     const letter = getAlphabetTouchLetter(y, height, letters);
@@ -97,7 +223,7 @@ export function LibraryAlphabetPicker({
               <Text
                 allowFontScaling={false}
                 accent={accent}
-                style={{ fontSize: 12 }}
+                style={styles.compactText}
               >
                 {failed ? "↻" : "A–Z"}
               </Text>
@@ -157,14 +283,14 @@ export function LibraryAlphabetPicker({
                     // As on the TV: white letters, the current one in the
                     // page colour with a glow
                     !enabled(letter)
-                      ? { color: NeonBoard.line2 }
+                      ? styles.letterDisabled
                       : (preview ?? activeLetter) === letter
                         ? {
                             color: accent,
                             textShadowColor: glowOf(accent),
                             textShadowRadius: 6,
                           }
-                        : { color: "#FFFFFF" },
+                        : styles.letterActive,
                   ]}
                 >
                   {letter}
@@ -182,120 +308,40 @@ export function LibraryAlphabetPicker({
               variant='pageTitle'
               accent={accent}
               allowFontScaling={false}
-              style={{ fontSize: 40, lineHeight: 48 }}
+              style={styles.previewText}
             >
               {preview}
             </Text>
           </View>
         )}
       </View>
-      <Modal
-        visible={pickerOpen}
-        transparent
-        animationType='fade'
-        onRequestClose={onClose}
-      >
-        <View
-          style={[
-            styles.scrim,
-            { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 },
-          ]}
-        >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={onClose}
-            accessible={false}
-          />
-          <View
-            style={[
-              styles.sheet,
-              {
-                height: Math.min(
-                  440,
-                  screenHeight - insets.top - insets.bottom - 24,
-                ),
-              },
-            ]}
-            accessibilityViewIsModal
-          >
-            <View style={styles.sheetHeader}>
-              <Text variant='section' accent={accent}>
-                {t("library.alphabet.title")}
-              </Text>
-              <Pressable
-                onPress={onClose}
-                accessibilityRole='button'
-                style={styles.close}
-              >
-                <Text>{t("common.close")}</Text>
-              </Pressable>
-            </View>
-            <ScrollView
-              style={{ flex: 1 }}
-              contentContainerStyle={styles.choices}
-            >
-              {letters.map((letter) => (
-                <Pressable
-                  key={letter}
-                  disabled={!enabled(letter)}
-                  accessibilityRole='button'
-                  accessibilityLabel={t(
-                    letter === "#"
-                      ? "library.alphabet.symbols"
-                      : "library.alphabet.jump",
-                    { letter },
-                  )}
-                  accessibilityState={{
-                    disabled: !enabled(letter),
-                    selected: activeLetter === letter,
-                  }}
-                  onPress={() => select(letter)}
-                  style={[
-                    styles.choice,
-                    {
-                      borderColor:
-                        activeLetter === letter ? accent : NeonBoard.line2,
-                    },
-                  ]}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    accent={enabled(letter) ? accent : NeonBoard.low}
-                    style={{ fontSize: 20 }}
-                  >
-                    {letter}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            {loading && (
-              <ActivityIndicator
-                color={accent}
-                accessibilityLabel={t("common.loading")}
-              />
-            )}
-            {failed && (
-              <Pressable
-                onPress={onRetry}
-                accessibilityRole='button'
-                style={styles.close}
-              >
-                <Text accent={accent}>{t("library.alphabet.retry")}</Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
-      </Modal>
+      {pickerOpen ? (
+        <AlphabetPickerModal
+          accent={accent}
+          activeLetter={activeLetter}
+          letters={letters}
+          availableSet={availableSet}
+          loading={loading}
+          failed={failed}
+          onClose={onClose}
+          onRetry={onRetry}
+          onSelect={select}
+        />
+      ) : null}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   container: { position: "absolute", bottom: 8, width: 32 },
   rail: { flex: 1, paddingVertical: 0, backgroundColor: NeonBoard.stage },
   letter: { flex: 1, alignItems: "center", justifyContent: "center" },
   letterText: { ...FontFace.body, fontSize: 11, fontWeight: "700" },
+  letterDisabled: { color: NeonBoard.line2 },
+  letterActive: { color: "#FFFFFF" },
   compact: { minHeight: 44, alignItems: "center", justifyContent: "center" },
+  compactText: { fontSize: 12 },
   preview: {
     position: "absolute",
     right: 44,
@@ -307,6 +353,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  previewText: { fontSize: 40, lineHeight: 48 },
   scrim: {
     flex: 1,
     justifyContent: "center",
@@ -341,4 +388,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  choiceText: { fontSize: 20 },
 });

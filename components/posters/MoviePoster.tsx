@@ -27,6 +27,8 @@ type MoviePosterProps = {
 
 const IMAGE_STYLE = { width: "100%", height: "100%" } as const;
 const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
 
 /** 110×160 poster with a 1pt border, the type badge, played square and progress. */
 const MoviePoster = memo<MoviePosterProps>(function MoviePoster({
@@ -97,6 +99,7 @@ const MoviePoster = memo<MoviePosterProps>(function MoviePoster({
         id={item.Id}
         source={source}
         cachePolicy='memory-disk'
+        decodeFormat={ANDROID_DECODE_FORMAT}
         transition={DEFAULT_TRANSITION}
         contentFit='cover'
         style={IMAGE_STYLE}

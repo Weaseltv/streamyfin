@@ -35,7 +35,7 @@ import React, {
 import { useTranslation } from "react-i18next";
 import {
   BackHandler,
-  FlatList,
+  InteractionManager,
   Keyboard,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -70,20 +70,14 @@ import {
 } from "@/components/library/LibraryRecommended";
 import { ItemPoster } from "@/components/posters/ItemPoster";
 import { SearchField } from "@/components/search/SearchField";
-import { TVFilterButton, TVFocusablePoster } from "@/components/tv";
-import { TVPosterCard } from "@/components/tv/TVPosterCard";
 import { libraryAccent, NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { Freshness } from "@/constants/queryFreshness";
-import { useScaledTVPosterSizes } from "@/constants/TVPosterSizes";
-import { useScaledTVTypography } from "@/constants/TVTypography";
 import useRouter from "@/hooks/useAppRouter";
 import { useAvailableItemFilters } from "@/hooks/useAvailableItemFilters";
 import { useFilterReset } from "@/hooks/useFilterReset";
 import { useOrientation } from "@/hooks/useOrientation";
-import { useTVItemActionModal } from "@/hooks/useTVItemActionModal";
-import { useTVOptionModal } from "@/hooks/useTVOptionModal";
-import { useGlobalModal } from "@/providers/GlobalModalProvider";
+import { useGlobalModalActions } from "@/providers/GlobalModalProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import {
   FilterByOption,
@@ -158,6 +152,102 @@ type LibraryRouteParams = {
   filterBy?: string;
   fromSeeAll?: string;
 };
+
+const tvModules = Platform.isTV
+  ? {
+      TVFilterButton: (
+        require("@/components/tv/TVFilterButton") as typeof import("@/components/tv/TVFilterButton")
+      ).TVFilterButton,
+      TVFocusablePoster: (
+        require("@/components/tv/TVFocusablePoster") as typeof import("@/components/tv/TVFocusablePoster")
+      ).TVFocusablePoster,
+      TVPosterCard: (
+        require("@/components/tv/TVPosterCard") as typeof import("@/components/tv/TVPosterCard")
+      ).TVPosterCard,
+      useScaledTVPosterSizes: (
+        require("@/constants/TVPosterSizes") as typeof import("@/constants/TVPosterSizes")
+      ).useScaledTVPosterSizes,
+      useScaledTVTypography: (
+        require("@/constants/TVTypography") as typeof import("@/constants/TVTypography")
+      ).useScaledTVTypography,
+      useTVItemActionModal: (
+        require("@/hooks/useTVItemActionModal") as typeof import("@/hooks/useTVItemActionModal")
+      ).useTVItemActionModal,
+      useTVOptionModal: (
+        require("@/hooks/useTVOptionModal") as typeof import("@/hooks/useTVOptionModal")
+      ).useTVOptionModal,
+    }
+  : null;
+
+const EMPTY_STRINGS: string[] = [];
+const CELL_START_STYLE = {
+  width: "100%",
+  marginBottom: 6,
+  alignItems: "flex-start",
+} as const;
+const CELL_CENTER_STYLE = {
+  width: "100%",
+  marginBottom: 6,
+  alignItems: "center",
+} as const;
+const CELL_END_STYLE = {
+  width: "100%",
+  marginBottom: 6,
+  alignItems: "flex-end",
+} as const;
+const RANDOM_ICON = (
+  <Ionicons name='dice-outline' size={14} color={NeonBoard.text} />
+);
+
+/**
+ * Isolated library search field so per-keystroke input updates never rebuild
+ * `listHeader` or re-render the library grid.
+ */
+const LibrarySearchField = memo(function LibrarySearchField({
+  libraryId,
+  placeholder,
+  accent,
+  onSearchTermChange,
+}: {
+  libraryId: string;
+  placeholder: string;
+  accent: string;
+  onSearchTermChange: (term: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const prevLibraryIdRef = useRef(libraryId);
+
+  useEffect(() => {
+    if (prevLibraryIdRef.current === libraryId) return;
+    prevLibraryIdRef.current = libraryId;
+    setQuery("");
+    onSearchTermChange("");
+  }, [libraryId, onSearchTermChange]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      onSearchTermChange("");
+      return;
+    }
+    const handle = setTimeout(() => onSearchTermChange(trimmed), 300);
+    return () => clearTimeout(handle);
+  }, [query, onSearchTermChange]);
+
+  const handleSubmit = useCallback(() => {
+    onSearchTermChange(query.trim());
+  }, [query, onSearchTermChange]);
+
+  return (
+    <SearchField
+      value={query}
+      onChangeText={setQuery}
+      onSubmitEditing={handleSubmit}
+      placeholder={placeholder}
+      accent={accent}
+    />
+  );
+});
 
 const GRID_GAP = LIBRARY_GRID_GAP;
 const SEPARATOR_STYLE = { width: GRID_GAP, height: GRID_GAP } as const;
@@ -304,7 +394,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   const router = useRouter();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const { showModal, hideModal } = useGlobalModal();
+  const { showModal, hideModal } = useGlobalModalActions();
 
   // Write-only setters keep MMKV & Jotai preference atoms in sync without
   // subscribing the screen to unrelated library preference updates.
@@ -364,19 +454,10 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     searchParams.filterBy,
   ]);
 
-  // Title search inside this library (phone). The fetch runs on the
-  // debounced `searchTerm`, not on every keystroke.
-  const [searchQuery, setSearchQuery] = useState("");
+  // Title search inside this library (phone). The controlled input lives inside
+  // `LibrarySearchField` so typing never re-renders the grid or header; only
+  // the debounced `searchTerm` reaches the grid query.
   const [searchTerm, setSearchTerm] = useState("");
-  useEffect(() => {
-    const trimmed = searchQuery.trim();
-    if (!trimmed) {
-      setSearchTerm("");
-      return;
-    }
-    const handle = setTimeout(() => setSearchTerm(trimmed), 300);
-    return () => clearTimeout(handle);
-  }, [searchQuery]);
 
   // Movies and TV Shows open on Recommended, as on the TV
   const [view, setView] = useState<LibraryView>("recommended");
@@ -601,14 +682,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   const library = fullLibrary ?? listEntry;
   const isLibraryLoading = isFullLibraryLoading && !library;
   const libraryKnown = !!library;
-  const libraryName = library?.Name;
   const collectionType = library?.CollectionType;
-
-  useEffect(() => {
-    navigation.setOptions({
-      title: libraryName || "",
-    });
-  }, [navigation, libraryName]);
 
   const accent = libraryAccent(library?.CollectionType, library?.Name);
   useSetPageAccent(library ? accent : undefined);
@@ -829,9 +903,11 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     });
   }, [collectionsPlain, favoriteCollectionIds, collectionCounts]);
 
+  // Compute groups from `collectionsPlain` (Phase 1) so Phase 2 favorites &
+  // counts never rebuild `groups` or trigger redundant `listHeader` updates.
   const groups = useMemo(
-    () => orderedGroups(allCollections ?? []),
-    [allCollections],
+    () => orderedGroups(collectionsPlain ?? []),
+    [collectionsPlain],
   );
 
   const flatData = useMemo(() => {
@@ -847,15 +923,40 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     );
   }, [data, groupedCollections, allCollections, group]);
 
-  // Gate available filters OFF completely in Recommended mode (no filter UI),
-  // and defer in Grid mode until page 1 settles (or returns empty) so SQLite
-  // facet scans never compete with page 1.
+  // Gate available filters & alphabet index OFF in Recommended mode and defer
+  // them behind InteractionManager + 250ms after page 1 lands so SQLite facet/
+  // alphabet scans never compete with initial grid layout. Tapping A–Z or any
+  // filter chip enables them immediately.
   const gridBusy = groupedCollections
     ? allCollectionsFetching && !allCollections
     : isLoading;
+  const gridPageReady =
+    !inRecommendedMode && !!library && (flatData.length > 0 || !gridBusy);
+  const [postPageReady, setPostPageReady] = useState(false);
+  const enablePostPageNow = useCallback(() => setPostPageReady(true), []);
+
+  const prevPostPageLibRef = useRef(libraryId);
+  useEffect(() => {
+    if (prevPostPageLibRef.current === libraryId) return;
+    prevPostPageLibRef.current = libraryId;
+    setPostPageReady(false);
+  }, [libraryId]);
+
+  useEffect(() => {
+    if (!gridPageReady || postPageReady) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const handle = InteractionManager.runAfterInteractions(() => {
+      timer = setTimeout(() => setPostPageReady(true), 250);
+    });
+    return () => {
+      handle.cancel();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [gridPageReady, postPageReady]);
+
   const { data: availableFilters } = useAvailableItemFilters(
     libraryId,
-    !inRecommendedMode && !!library && (flatData.length > 0 || !gridBusy),
+    gridPageReady && postPageReady,
   );
 
   const [recommendedReady, setRecommendedReady] = useState(false);
@@ -1016,7 +1117,8 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
       !!api &&
       !!user?.Id &&
       !!library &&
-      flatData.length > 0,
+      flatData.length > 0 &&
+      postPageReady,
     staleTime: filterBy.length > 0 ? 0 : Freshness.libraryCount,
   });
 
@@ -1128,33 +1230,31 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     library?.CollectionType === "movies" ||
     library?.CollectionType === "tvshows";
 
+  const cardBoxStyle = useMemo(() => ({ width: cardWidth }), [cardWidth]);
+
   const renderItem = useCallback(
-    ({ item, index }: { item: BaseItemDto; index: number }) => (
-      <TouchableItemRouter
-        style={{
-          width: "100%",
-          marginBottom: 6,
-          alignItems:
-            index % nrOfCols === 0
-              ? "flex-start"
-              : (index + 1) % nrOfCols === 0
-                ? "flex-end"
-                : "center",
-        }}
-        item={item}
-      >
-        <View style={{ width: cardWidth }}>
-          <ItemPoster
-            item={item}
-            width={cardWidth}
-            badge={typedLibrary ? null : undefined}
-          />
-          {/* Collection art carries the title, as on the TV */}
-          {collectionsLibrary ? null : <ItemCardText item={item} />}
-        </View>
-      </TouchableItemRouter>
-    ),
-    [nrOfCols, cardWidth, typedLibrary, collectionsLibrary],
+    ({ item, index }: { item: BaseItemDto; index: number }) => {
+      const cellStyle =
+        index % nrOfCols === 0
+          ? CELL_START_STYLE
+          : (index + 1) % nrOfCols === 0
+            ? CELL_END_STYLE
+            : CELL_CENTER_STYLE;
+      return (
+        <TouchableItemRouter style={cellStyle} item={item}>
+          <View style={cardBoxStyle}>
+            <ItemPoster
+              item={item}
+              width={cardWidth}
+              badge={typedLibrary ? null : undefined}
+            />
+            {/* Collection art carries the title, as on the TV */}
+            {collectionsLibrary ? null : <ItemCardText item={item} />}
+          </View>
+        </TouchableItemRouter>
+      );
+    },
+    [nrOfCols, cardBoxStyle, cardWidth, typedLibrary, collectionsLibrary],
   );
 
   const keyExtractor = useCallback((item: BaseItemDto) => item.Id || "", []);
@@ -1191,12 +1291,155 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
 
   const handleOpenPicker = useCallback(() => {
     Keyboard.dismiss();
+    enablePostPageNow();
     setPickerOpen(true);
-  }, []);
+  }, [enablePostPageNow]);
   const handleClosePicker = useCallback(() => setPickerOpen(false), []);
   const handleRetryAlphabet = useCallback(
     () => void refetchAlphabet(),
     [refetchAlphabet],
+  );
+  const handleFilterBarTouchCapture = useCallback(() => {
+    enablePostPageNow();
+    return false;
+  }, [enablePostPageNow]);
+
+  const renderStringLabel = useCallback((item: string) => item.toString(), []);
+  const renderSortByLabel = useCallback(
+    (item: SortByOption) =>
+      sortOptions.find((i) => i.key === item)?.value || "",
+    [],
+  );
+  const renderSortOrderLabel = useCallback(
+    (item: SortOrderOption) =>
+      sortOrderOptions.find((i) => i.key === item)?.value || "",
+    [],
+  );
+  const renderFilterByLabel = useCallback(
+    (item: FilterByOption) =>
+      generalFilters.find((i) => i.key === item)?.value || "",
+    [generalFilters],
+  );
+
+  const filterBar = useMemo(
+    () => (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps='handled'
+        contentContainerStyle={FILTER_BAR_CONTENT_STYLE}
+        onStartShouldSetResponderCapture={
+          postPageReady ? undefined : handleFilterBarTouchCapture
+        }
+      >
+        <Chip
+          label={t("library.random")}
+          accent={accent}
+          icon={RANDOM_ICON}
+          disabled={randomBusy}
+          onPress={openRandom}
+        />
+        <ResetFiltersButton
+          libraryId={libraryId}
+          hasActiveFilters={hasActiveFilters}
+          onReset={resetAllFilters}
+        />
+        <FilterButton
+          accent={accent}
+          id={libraryId}
+          queryKey='genreFilter'
+          options={availableFilters?.Genres ?? EMPTY_STRINGS}
+          set={setGenres}
+          values={selectedGenres}
+          title={t("library.filters.genres")}
+          renderItemLabel={renderStringLabel}
+        />
+        <FilterButton
+          accent={accent}
+          id={libraryId}
+          queryKey='yearFilter'
+          options={availableFilters?.Years ?? EMPTY_STRINGS}
+          set={setYears}
+          values={selectedYears}
+          title={t("library.filters.years")}
+          renderItemLabel={renderStringLabel}
+        />
+        {collectionsLibrary ? null : (
+          <FilterButton
+            accent={accent}
+            id={libraryId}
+            queryKey='tagsFilter'
+            options={availableFilters?.Tags ?? EMPTY_STRINGS}
+            set={setTags}
+            values={selectedTags}
+            title={t("library.filters.tags")}
+            renderItemLabel={renderStringLabel}
+          />
+        )}
+        <FilterButton
+          accent={accent}
+          showValue
+          id={libraryId}
+          queryKey='sortBy'
+          options={SORT_BY_KEYS}
+          set={setSortBy}
+          values={sortBy}
+          title={t("library.filters.sort_by")}
+          renderItemLabel={renderSortByLabel}
+        />
+        <FilterButton
+          accent={accent}
+          showValue
+          id={libraryId}
+          queryKey='sortOrder'
+          options={SORT_ORDER_KEYS}
+          set={setSortOrder}
+          values={sortOrder}
+          title={t("library.filters.sort_order")}
+          renderItemLabel={renderSortOrderLabel}
+        />
+        <FilterButton
+          accent={accent}
+          id={libraryId}
+          queryKey='filters'
+          options={filterByKeys}
+          set={setFilter}
+          values={filterBy}
+          title={t("library.filters.filter_by")}
+          renderItemLabel={renderFilterByLabel}
+        />
+      </ScrollView>
+    ),
+    [
+      postPageReady,
+      handleFilterBarTouchCapture,
+      t,
+      accent,
+      randomBusy,
+      openRandom,
+      libraryId,
+      hasActiveFilters,
+      resetAllFilters,
+      availableFilters,
+      setGenres,
+      selectedGenres,
+      renderStringLabel,
+      setYears,
+      selectedYears,
+      collectionsLibrary,
+      setTags,
+      selectedTags,
+      setSortBy,
+      sortBy,
+      renderSortByLabel,
+      setSortOrder,
+      sortOrder,
+      renderSortOrderLabel,
+      filterByKeys,
+      setFilter,
+      filterBy,
+      renderFilterByLabel,
+    ],
   );
 
   // An element, not a component: a component recreated on every render would
@@ -1244,151 +1487,15 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
             onChange={setView}
           />
         ) : null}
-        <SearchField
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          onSubmitEditing={() => setSearchTerm(searchQuery.trim())}
+        <LibrarySearchField
+          libraryId={libraryId}
           placeholder={t("library.search_placeholder", {
             name: library?.Name ?? "",
           })}
           accent={accent}
+          onSearchTermChange={setSearchTerm}
         />
-        <FlatList
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={FILTER_BAR_CONTENT_STYLE}
-          data={[
-            {
-              key: "random",
-              component: (
-                <Chip
-                  label={t("library.random")}
-                  accent={accent}
-                  icon={
-                    <Ionicons
-                      name='dice-outline'
-                      size={14}
-                      color={NeonBoard.text}
-                    />
-                  }
-                  disabled={randomBusy}
-                  onPress={openRandom}
-                />
-              ),
-            },
-            {
-              key: "reset",
-              component: (
-                <ResetFiltersButton
-                  libraryId={libraryId}
-                  hasActiveFilters={hasActiveFilters}
-                  onReset={resetAllFilters}
-                />
-              ),
-            },
-            {
-              key: "genre",
-              component: (
-                <FilterButton
-                  accent={accent}
-                  id={libraryId}
-                  queryKey='genreFilter'
-                  options={availableFilters?.Genres ?? []}
-                  set={setGenres}
-                  values={selectedGenres}
-                  title={t("library.filters.genres")}
-                  renderItemLabel={(item) => item.toString()}
-                />
-              ),
-            },
-            {
-              key: "year",
-              component: (
-                <FilterButton
-                  accent={accent}
-                  id={libraryId}
-                  queryKey='yearFilter'
-                  options={availableFilters?.Years ?? []}
-                  set={setYears}
-                  values={selectedYears}
-                  title={t("library.filters.years")}
-                  renderItemLabel={(item) => item.toString()}
-                />
-              ),
-            },
-            {
-              key: "tags",
-              // The Collections library's group buttons replace its tags
-              component: collectionsLibrary ? null : (
-                <FilterButton
-                  accent={accent}
-                  id={libraryId}
-                  queryKey='tagsFilter'
-                  options={availableFilters?.Tags ?? []}
-                  set={setTags}
-                  values={selectedTags}
-                  title={t("library.filters.tags")}
-                  renderItemLabel={(item) => item.toString()}
-                />
-              ),
-            },
-            {
-              key: "sortBy",
-              component: (
-                <FilterButton
-                  accent={accent}
-                  showValue
-                  id={libraryId}
-                  queryKey='sortBy'
-                  options={SORT_BY_KEYS}
-                  set={setSortBy}
-                  values={sortBy}
-                  title={t("library.filters.sort_by")}
-                  renderItemLabel={(item) =>
-                    sortOptions.find((i) => i.key === item)?.value || ""
-                  }
-                />
-              ),
-            },
-            {
-              key: "sortOrder",
-              component: (
-                <FilterButton
-                  accent={accent}
-                  showValue
-                  id={libraryId}
-                  queryKey='sortOrder'
-                  options={SORT_ORDER_KEYS}
-                  set={setSortOrder}
-                  values={sortOrder}
-                  title={t("library.filters.sort_order")}
-                  renderItemLabel={(item) =>
-                    sortOrderOptions.find((i) => i.key === item)?.value || ""
-                  }
-                />
-              ),
-            },
-            {
-              key: "filterOptions",
-              component: (
-                <FilterButton
-                  accent={accent}
-                  id={libraryId}
-                  queryKey='filters'
-                  options={filterByKeys}
-                  set={setFilter}
-                  values={filterBy}
-                  title={t("library.filters.filter_by")}
-                  renderItemLabel={(item) =>
-                    generalFilters.find((i) => i.key === item)?.value || ""
-                  }
-                />
-              ),
-            },
-          ]}
-          renderItem={({ item }) => item.component}
-          keyExtractor={(item) => item.key}
-        />
+        {filterBar}
         {collectionsLibrary && groups.length > 0 ? (
           // Phone only (owner, 2026-10-16): ALL, then a GROUPS menu holding
           // the TV's group buttons in the owner's order
@@ -1436,12 +1543,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
       group,
       showModal,
       hideModal,
-      randomBusy,
-      openRandom,
       libraryId,
-      hasActiveFilters,
-      resetAllFilters,
-      availableFilters,
       accent,
       library?.Name,
       totalCount,
@@ -1452,21 +1554,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
       t,
       insets.left,
       insets.right,
-      searchQuery,
-      selectedGenres,
-      setGenres,
-      selectedYears,
-      setYears,
-      selectedTags,
-      setTags,
-      sortBy,
-      setSortBy,
-      sortOrder,
-      setSortOrder,
-      filterBy,
-      setFilter,
-      filterByKeys,
-      generalFilters,
+      filterBar,
     ],
   );
 
@@ -1614,6 +1702,15 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
 const TVLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   searchParams,
 }) => {
+  const {
+    TVFilterButton,
+    TVFocusablePoster,
+    TVPosterCard,
+    useScaledTVPosterSizes,
+    useScaledTVTypography,
+    useTVItemActionModal,
+    useTVOptionModal,
+  } = tvModules!;
   const { libraryId, fromSeeAll } = searchParams;
 
   const typography = useScaledTVTypography();

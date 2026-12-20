@@ -59,6 +59,9 @@ const RAIL_ITEM_STYLE = { marginRight: 10 };
 const RAIL_CONTENT_STYLE = { paddingHorizontal: 16 };
 const ERROR_PADDING_STYLE = { padding: 24, gap: 12 };
 const FILMOGRAPHY_ERROR_STYLE = { padding: 16, gap: 8 };
+const FILMOGRAPHY_DRAW_DISTANCE = Platform.OS === "android" ? 120 : 250;
+const FILMOGRAPHY_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 
 const keyExtractor = (item: BaseItemDto, index: number) =>
   item.Id ?? String(index);
@@ -323,6 +326,7 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
           ) : null}
           <Image
             source={heroSource}
+            priority='high'
             transition={0}
             contentFit='cover'
             onLoad={handleHeroLoad}
@@ -338,6 +342,7 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
         variant='Primary'
         width={heroWidth}
         quality={BACKDROP_QUALITY}
+        priority='high'
       />
     );
   }, [
@@ -432,6 +437,8 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
               horizontal
               onEndReached={handleFilmographyEndReached}
               onEndReachedThreshold={0.5}
+              drawDistance={FILMOGRAPHY_DRAW_DISTANCE}
+              overrideProps={FILMOGRAPHY_OVERRIDE_PROPS}
               contentContainerStyle={RAIL_CONTENT_STYLE}
               showsHorizontalScrollIndicator={false}
               ListEmptyComponent={

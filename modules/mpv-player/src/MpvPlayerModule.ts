@@ -15,5 +15,22 @@ declare class MpvPlayerModule extends NativeModule<MpvPlayerModuleEvents> {
   supportsAv1HardwareDecode(): boolean;
 }
 
-// This call loads the native module object from the JSI.
-export default requireNativeModule<MpvPlayerModule>("MpvPlayer");
+let cachedModule: MpvPlayerModule | null = null;
+
+function getMpvPlayerModule(): MpvPlayerModule {
+  if (!cachedModule) {
+    cachedModule = requireNativeModule<MpvPlayerModule>("MpvPlayer");
+  }
+  return cachedModule;
+}
+
+// Lazily loads the native module object from JSI on first property access.
+const LazyMpvPlayerModule = new Proxy({} as MpvPlayerModule, {
+  get(_target, prop) {
+    const mod = getMpvPlayerModule();
+    const value = Reflect.get(mod, prop, mod);
+    return typeof value === "function" ? value.bind(mod) : value;
+  },
+});
+
+export default LazyMpvPlayerModule;

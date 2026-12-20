@@ -10,11 +10,11 @@ import {
   SettingsScrollPage,
   SettingsSectionLabel,
 } from "@/components/settings/SettingsLook";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSettingsActions } from "@/utils/atoms/settings";
 
 export default function PluginsPage() {
   const { t } = useTranslation();
-  const { refreshStreamyfinPluginSettings } = useSettings();
+  const { refreshStreamyfinPluginSettings } = useSettingsActions();
 
   const handleRefreshFromServer = useCallback(async () => {
     // Returns undefined when the API call fails (handled internally).

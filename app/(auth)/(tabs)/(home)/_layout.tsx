@@ -1,4 +1,5 @@
 import { Stack } from "expo-router";
+import { type ComponentProps, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 import { NeonHeader } from "@/components/common/NeonHeader";
@@ -9,6 +10,52 @@ import {
   stackScreenOptions,
 } from "@/components/stacks/NestedTabPageStack";
 import { ItemNavigationProvider } from "@/providers/ItemNavigationProvider";
+
+type StackScreenOptions = ComponentProps<typeof Stack.Screen>["options"];
+
+const SETTINGS_ROOT_OPTIONS = settingsScreenOptions(true);
+const SETTINGS_SUBPAGE_OPTIONS = settingsScreenOptions();
+
+const renderHomeHeader = () => <NeonHeader sessions profile />;
+const renderBackOnlyHeader = ({
+  navigation,
+}: {
+  navigation: { canGoBack: () => boolean; goBack: () => void };
+}) => (
+  <NeonHeader
+    onBack={navigation.canGoBack() ? navigation.goBack : undefined}
+    downloads={false}
+  />
+);
+
+const SETTINGS_MARLIN_OPTIONS: StackScreenOptions = {
+  ...SETTINGS_SUBPAGE_OPTIONS,
+  title: "Marlin Search",
+};
+const SETTINGS_JELLYSEERR_OPTIONS: StackScreenOptions = {
+  ...SETTINGS_SUBPAGE_OPTIONS,
+  title: "Jellyseerr",
+};
+const SETTINGS_STREAMYSTATS_OPTIONS: StackScreenOptions = {
+  ...SETTINGS_SUBPAGE_OPTIONS,
+  title: "Streamystats",
+};
+const SETTINGS_KEFINTWEAKS_OPTIONS: StackScreenOptions = {
+  ...SETTINGS_SUBPAGE_OPTIONS,
+  title: "KefinTweaks",
+};
+const LIBRARY_OPTIONS: StackScreenOptions = {
+  title: "",
+  headerShown: !Platform.isTV,
+  header: renderBackOnlyHeader,
+};
+const COLLECTIONS_OPTIONS: StackScreenOptions = {
+  title: "",
+  headerShown: !Platform.isTV,
+  headerBlurEffect: "none",
+  headerTransparent: false,
+  headerShadowVisible: false,
+};
 
 // Keeps cold boot on the Home tab.
 //
@@ -45,181 +92,145 @@ export default function IndexLayout() {
 function TabStack() {
   const { t } = useTranslation();
 
+  const screenOptions = useMemo(
+    () => ({
+      index: {
+        ...neonRootScreenOptions,
+        title: t("tabs.home"),
+        // Home is the only tab with the Sessions action: the Sessions page
+        // lives in this stack, and one header polling is enough.
+        header: renderHomeHeader,
+      },
+      downloads: {
+        headerShown: !Platform.isTV,
+        title: t("home.downloads.downloads_title"),
+        header: renderBackOnlyHeader,
+      },
+      sessions: {
+        title: t("home.sessions.title"),
+        headerShown: !Platform.isTV,
+        headerBlurEffect: "none" as const,
+        headerTransparent: false,
+        headerShadowVisible: false,
+      },
+      settings: {
+        ...SETTINGS_ROOT_OPTIONS,
+        title: t("home.settings.settings_title"),
+      },
+      companionLogin: {
+        title: t("companion_login.title"),
+        headerShown: !Platform.isTV,
+        headerBlurEffect: "none" as const,
+        headerTransparent: false,
+        headerShadowVisible: false,
+      },
+      quickConnectScan: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.quick_connect.scan_qr"),
+      },
+      playbackControls: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.playback_controls.title"),
+      },
+      audioSubtitles: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.audio_subtitles.title"),
+      },
+      appearance: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.appearance.title"),
+      },
+      hideLibraries: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.other.hide_libraries"),
+      },
+      plugins: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.plugins.plugins_title"),
+      },
+      intro: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.intro.title"),
+      },
+      logs: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.logs.logs_title"),
+      },
+      network: {
+        ...SETTINGS_SUBPAGE_OPTIONS,
+        title: t("home.settings.network.title"),
+      },
+    }),
+    [t],
+  );
+
   return (
     <Stack screenOptions={stackScreenOptions}>
-      <Stack.Screen
-        name='index'
-        options={{
-          ...neonRootScreenOptions,
-          title: t("tabs.home"),
-          // Home is the only tab with the Sessions action: the Sessions page
-          // lives in this stack, and one header polling is enough.
-          header: () => <NeonHeader sessions profile />,
-        }}
-      />
-      <Stack.Screen
-        name='downloads/index'
-        options={{
-          headerShown: !Platform.isTV,
-          title: t("home.downloads.downloads_title"),
-          header: ({ navigation }) => (
-            <NeonHeader
-              onBack={navigation.canGoBack() ? navigation.goBack : undefined}
-              downloads={false}
-            />
-          ),
-        }}
-      />
-      <Stack.Screen
-        name='sessions/index'
-        options={{
-          title: t("home.sessions.title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
-        }}
-      />
-      <Stack.Screen
-        name='settings'
-        options={{
-          ...settingsScreenOptions(true),
-          title: t("home.settings.settings_title"),
-        }}
-      />
+      <Stack.Screen name='index' options={screenOptions.index} />
+      <Stack.Screen name='downloads/index' options={screenOptions.downloads} />
+      <Stack.Screen name='sessions/index' options={screenOptions.sessions} />
+      <Stack.Screen name='settings' options={screenOptions.settings} />
       <Stack.Screen
         name='companion-login'
-        options={{
-          title: t("companion_login.title"),
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
-        }}
+        options={screenOptions.companionLogin}
       />
       <Stack.Screen
         name='quick-connect-scan'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.quick_connect.scan_qr"),
-        }}
+        options={screenOptions.quickConnectScan}
       />
       <Stack.Screen
         name='settings/playback-controls/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.playback_controls.title"),
-        }}
+        options={screenOptions.playbackControls}
       />
       <Stack.Screen
         name='settings/audio-subtitles/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.audio_subtitles.title"),
-        }}
+        options={screenOptions.audioSubtitles}
       />
       <Stack.Screen
         name='settings/appearance/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.appearance.title"),
-        }}
+        options={screenOptions.appearance}
       />
       <Stack.Screen
         name='settings/appearance/hide-libraries/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.other.hide_libraries"),
-        }}
+        options={screenOptions.hideLibraries}
       />
       <Stack.Screen
         name='settings/hide-libraries/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.other.hide_libraries"),
-        }}
+        options={screenOptions.hideLibraries}
       />
       <Stack.Screen
         name='settings/plugins/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.plugins.plugins_title"),
-        }}
+        options={screenOptions.plugins}
       />
       <Stack.Screen
         name='settings/plugins/marlin-search/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: "Marlin Search",
-        }}
+        options={SETTINGS_MARLIN_OPTIONS}
       />
       <Stack.Screen
         name='settings/plugins/jellyseerr/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: "Jellyseerr",
-        }}
+        options={SETTINGS_JELLYSEERR_OPTIONS}
       />
       <Stack.Screen
         name='settings/plugins/streamystats/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: "Streamystats",
-        }}
+        options={SETTINGS_STREAMYSTATS_OPTIONS}
       />
       <Stack.Screen
         name='settings/plugins/kefinTweaks/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: "KefinTweaks",
-        }}
+        options={SETTINGS_KEFINTWEAKS_OPTIONS}
       />
-      <Stack.Screen
-        name='settings/intro/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.intro.title"),
-        }}
-      />
-      <Stack.Screen
-        name='settings/logs/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.logs.logs_title"),
-        }}
-      />
+      <Stack.Screen name='settings/intro/page' options={screenOptions.intro} />
+      <Stack.Screen name='settings/logs/page' options={screenOptions.logs} />
       <Stack.Screen
         name='settings/network/page'
-        options={{
-          ...settingsScreenOptions(),
-          title: t("home.settings.network.title"),
-        }}
+        options={screenOptions.network}
       />
-      <Stack.Screen
-        name='library/[libraryId]'
-        options={{
-          title: "",
-          headerShown: !Platform.isTV,
-          header: ({ navigation }) => (
-            <NeonHeader
-              onBack={navigation.canGoBack() ? navigation.goBack : undefined}
-              downloads={false}
-            />
-          ),
-        }}
-      />
+      <Stack.Screen name='library/[libraryId]' options={LIBRARY_OPTIONS} />
       {Object.entries(nestedTabPageScreenOptions).map(([name, options]) => (
         <Stack.Screen key={name} name={name} options={options} />
       ))}
       <Stack.Screen
         name='collections/[collectionId]'
-        options={{
-          title: "",
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
-        }}
+        options={COLLECTIONS_OPTIONS}
       />
     </Stack>
   );

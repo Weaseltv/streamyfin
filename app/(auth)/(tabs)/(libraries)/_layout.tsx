@@ -1,5 +1,7 @@
 import { Stack } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { HeaderIcon } from "@/components/common/HeaderIcon";
@@ -12,7 +14,11 @@ import {
 import { NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { ItemNavigationProvider } from "@/providers/ItemNavigationProvider";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  pluginSettingsAtom,
+  useSetting,
+  useSettingsActions,
+} from "@/utils/atoms/settings";
 
 // Deep entries into this tab — the home "See All" button, or tapping a library /
 // playlist row from another tab (see `itemRouter` in TouchableItemRouter) — push a
@@ -26,18 +32,29 @@ import { useSettings } from "@/utils/atoms/settings";
 // back to [detail] and intercepts Back itself — see [libraryId].tsx.
 export const unstable_settings = Platform.isTV ? {} : { anchor: "index" };
 
-export default function IndexLayout() {
-  return (
-    <ItemNavigationProvider origin='(libraries)'>
-      <TabStack />
-    </ItemNavigationProvider>
-  );
-}
+const libraryOptionsLockedAtom = selectAtom(
+  pluginSettingsAtom,
+  (plugin) => plugin?.libraryOptions?.locked === true,
+);
 
-function TabStack() {
-  const { settings, updateSettings, pluginSettings } = useSettings();
+const MORE_TRIGGER = (
+  <View
+    style={{
+      height: Sizes.iconButton,
+      width: Sizes.iconButton,
+      alignItems: "center",
+      justifyContent: "center",
+    }}
+  >
+    <HeaderIcon name='more' size={22} tintColor={NeonBoard.mid} />
+  </View>
+);
+
+const LibraryOptionsHeaderButton = memo(function LibraryOptionsHeaderButton() {
+  const libraryOptions = useSetting("libraryOptions");
+  const locked = useAtomValue(libraryOptionsLockedAtom);
+  const { updateSettings } = useSettingsActions();
   const [dropdownOpen, setDropdownOpen] = useState(false);
-
   const { t } = useTranslation();
 
   // Reset dropdown state when component unmounts or navigates away
@@ -47,63 +64,61 @@ function TabStack() {
     };
   }, []);
 
-  // Memoize callbacks to prevent recreating on every render
   const handleDisplayRow = useCallback(() => {
     updateSettings({
       libraryOptions: {
-        ...settings.libraryOptions,
+        ...libraryOptions,
         display: "row",
       },
     });
-  }, [settings.libraryOptions, updateSettings]);
+  }, [libraryOptions, updateSettings]);
 
   const handleDisplayList = useCallback(() => {
     updateSettings({
       libraryOptions: {
-        ...settings.libraryOptions,
+        ...libraryOptions,
         display: "list",
       },
     });
-  }, [settings.libraryOptions, updateSettings]);
+  }, [libraryOptions, updateSettings]);
 
   const handleImageStylePoster = useCallback(() => {
     updateSettings({
       libraryOptions: {
-        ...settings.libraryOptions,
+        ...libraryOptions,
         imageStyle: "poster",
       },
     });
-  }, [settings.libraryOptions, updateSettings]);
+  }, [libraryOptions, updateSettings]);
 
   const handleImageStyleCover = useCallback(() => {
     updateSettings({
       libraryOptions: {
-        ...settings.libraryOptions,
+        ...libraryOptions,
         imageStyle: "cover",
       },
     });
-  }, [settings.libraryOptions, updateSettings]);
+  }, [libraryOptions, updateSettings]);
 
   const handleToggleTitles = useCallback(() => {
     updateSettings({
       libraryOptions: {
-        ...settings.libraryOptions,
-        showTitles: !settings.libraryOptions.showTitles,
+        ...libraryOptions,
+        showTitles: !libraryOptions.showTitles,
       },
     });
-  }, [settings.libraryOptions, updateSettings]);
+  }, [libraryOptions, updateSettings]);
 
   const handleToggleStats = useCallback(() => {
     updateSettings({
       libraryOptions: {
-        ...settings.libraryOptions,
-        showStats: !settings.libraryOptions.showStats,
+        ...libraryOptions,
+        showStats: !libraryOptions.showStats,
       },
     });
-  }, [settings.libraryOptions, updateSettings]);
+  }, [libraryOptions, updateSettings]);
 
-  // Memoize groups to prevent recreating the array on every render
-  const dropdownGroups = useMemo(
+  const getDropdownGroups = useCallback(
     () => [
       {
         title: t("library.options.display"),
@@ -112,14 +127,14 @@ function TabStack() {
             type: "radio" as const,
             label: t("library.options.row"),
             value: "row",
-            selected: settings.libraryOptions.display === "row",
+            selected: libraryOptions.display === "row",
             onPress: handleDisplayRow,
           },
           {
             type: "radio" as const,
             label: t("library.options.list"),
             value: "list",
-            selected: settings.libraryOptions.display === "list",
+            selected: libraryOptions.display === "list",
             onPress: handleDisplayList,
           },
         ],
@@ -131,14 +146,14 @@ function TabStack() {
             type: "radio" as const,
             label: t("library.options.poster"),
             value: "poster",
-            selected: settings.libraryOptions.imageStyle === "poster",
+            selected: libraryOptions.imageStyle === "poster",
             onPress: handleImageStylePoster,
           },
           {
             type: "radio" as const,
             label: t("library.options.cover"),
             value: "cover",
-            selected: settings.libraryOptions.imageStyle === "cover",
+            selected: libraryOptions.imageStyle === "cover",
             onPress: handleImageStyleCover,
           },
         ],
@@ -149,14 +164,14 @@ function TabStack() {
           {
             type: "toggle" as const,
             label: t("library.options.show_titles"),
-            value: settings.libraryOptions.showTitles,
+            value: libraryOptions.showTitles,
             onToggle: handleToggleTitles,
-            disabled: settings.libraryOptions.imageStyle === "poster",
+            disabled: libraryOptions.imageStyle === "poster",
           },
           {
             type: "toggle" as const,
             label: t("library.options.show_stats"),
-            value: settings.libraryOptions.showStats,
+            value: libraryOptions.showStats,
             onToggle: handleToggleStats,
           },
         ],
@@ -164,7 +179,7 @@ function TabStack() {
     ],
     [
       t,
-      settings.libraryOptions,
+      libraryOptions,
       handleDisplayRow,
       handleDisplayList,
       handleImageStylePoster,
@@ -174,72 +189,74 @@ function TabStack() {
     ],
   );
 
-  if (!settings?.libraryOptions) return null;
+  if (locked || !libraryOptions) return null;
+
+  return (
+    <PlatformDropdown
+      open={dropdownOpen}
+      onOpenChange={setDropdownOpen}
+      trigger={MORE_TRIGGER}
+      title={t("library.options.display")}
+      getGroups={getDropdownGroups}
+    />
+  );
+});
+
+const INDEX_HEADER = () => (
+  <NeonHeader right={<LibraryOptionsHeaderButton />} />
+);
+
+const LIBRARY_DETAIL_OPTIONS = {
+  title: "",
+  headerShown: !Platform.isTV,
+  header: ({ navigation }: any) => (
+    <NeonHeader
+      onBack={navigation.canGoBack() ? navigation.goBack : undefined}
+      downloads={false}
+    />
+  ),
+};
+
+const COLLECTION_OPTIONS = {
+  title: "",
+  headerShown: !Platform.isTV,
+  headerBlurEffect: "none" as const,
+  headerTransparent: false,
+  headerShadowVisible: false,
+};
+
+const NESTED_TAB_SCREENS = Object.entries(nestedTabPageScreenOptions);
+
+export default function IndexLayout() {
+  return (
+    <ItemNavigationProvider origin='(libraries)'>
+      <TabStack />
+    </ItemNavigationProvider>
+  );
+}
+
+function TabStack() {
+  const { t } = useTranslation();
+
+  const indexOptions = useMemo(
+    () => ({
+      title: t("tabs.library"),
+      headerShown: !Platform.isTV,
+      header: INDEX_HEADER,
+    }),
+    [t],
+  );
 
   return (
     <Stack screenOptions={stackScreenOptions}>
-      <Stack.Screen
-        name='index'
-        options={{
-          title: t("tabs.library"),
-          headerShown: !Platform.isTV,
-          header: () => (
-            <NeonHeader
-              right={
-                !pluginSettings?.libraryOptions?.locked ? (
-                  <PlatformDropdown
-                    open={dropdownOpen}
-                    onOpenChange={setDropdownOpen}
-                    trigger={
-                      <View
-                        style={{
-                          height: Sizes.iconButton,
-                          width: Sizes.iconButton,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <HeaderIcon
-                          name='more'
-                          size={22}
-                          tintColor={NeonBoard.mid}
-                        />
-                      </View>
-                    }
-                    title={t("library.options.display")}
-                    groups={dropdownGroups}
-                  />
-                ) : null
-              }
-            />
-          ),
-        }}
-      />
-      <Stack.Screen
-        name='[libraryId]'
-        options={{
-          title: "",
-          headerShown: !Platform.isTV,
-          header: ({ navigation }) => (
-            <NeonHeader
-              onBack={navigation.canGoBack() ? navigation.goBack : undefined}
-              downloads={false}
-            />
-          ),
-        }}
-      />
-      {Object.entries(nestedTabPageScreenOptions).map(([name, options]) => (
+      <Stack.Screen name='index' options={indexOptions} />
+      <Stack.Screen name='[libraryId]' options={LIBRARY_DETAIL_OPTIONS} />
+      {NESTED_TAB_SCREENS.map(([name, options]) => (
         <Stack.Screen key={name} name={name} options={options} />
       ))}
       <Stack.Screen
         name='collections/[collectionId]'
-        options={{
-          title: "",
-          headerShown: !Platform.isTV,
-          headerBlurEffect: "none",
-          headerTransparent: false,
-          headerShadowVisible: false,
-        }}
+        options={COLLECTION_OPTIONS}
       />
     </Stack>
   );

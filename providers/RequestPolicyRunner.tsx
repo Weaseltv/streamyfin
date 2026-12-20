@@ -5,7 +5,11 @@ import { useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import { clearJellyseerrStorageData } from "@/hooks/useJellyseerr";
-import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import {
+  apiAtom,
+  setUserIfChanged,
+  userAtom,
+} from "@/providers/JellyfinProvider";
 import {
   confirmRequestPolicy,
   pendingPolicyRefresh,
@@ -14,7 +18,6 @@ import {
 } from "@/utils/atoms/requestPolicy";
 import { eventBus } from "@/utils/eventBus";
 import { writeInfoLog } from "@/utils/log";
-import { storage } from "@/utils/mmkv";
 import { seerrExchanges } from "@/utils/requestStatus/exchangeQueue";
 import {
   confirmed,
@@ -108,8 +111,7 @@ export function RequestPolicyRunner() {
           ) {
             return;
           }
-          store.set(userAtom, fresh);
-          storage.set("user", JSON.stringify(fresh));
+          setUserIfChanged(fresh);
           confirmRequestPolicy(live?.basePath, live?.accessToken, fresh);
         },
         () =>

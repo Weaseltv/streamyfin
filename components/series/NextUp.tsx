@@ -2,7 +2,7 @@ import { Feather } from "@expo/vector-icons";
 import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import type React from "react";
-import { useEffect } from "react";
+import { memo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { InteractionManager, Platform, View } from "react-native";
 import { Button } from "@/components/Button";
@@ -30,7 +30,9 @@ import { TouchableItemRouter } from "../common/TouchableItemRouter";
  * with progress, "S2:E4 · The Desk", air date · runtime · time left,
  * compact RESUME.
  */
-export const NextUp: React.FC<{ seriesId: string }> = ({ seriesId }) => {
+export const NextUp: React.FC<{ seriesId: string }> = memo(function NextUp({
+  seriesId,
+}) {
   const user = useAtomValue(userAtom);
   const api = useAtomValue(apiAtom);
   const queryClient = useQueryClient();
@@ -180,4 +182,4 @@ export const NextUp: React.FC<{ seriesId: string }> = ({ seriesId }) => {
       </TouchableItemRouter>
     </View>
   );
-};
+});

@@ -13,8 +13,10 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   AccessibilityInfo,
+  InteractionManager,
   Platform,
   Pressable,
+  Text as RNText,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -71,10 +73,32 @@ type BottomTabBarProps = Parameters<
 type TabDesign = {
   icon: NavIconName;
   accent: string;
+  glow: string;
+  androidOverlineStyle: { backgroundColor: string; boxShadow: string };
+  androidIconGlowStyle: { boxShadow: string };
+  androidActiveLabelStyle: { color: string };
 };
 
 /** The TV rail's label colour at rest (`NavDrawer.kt`). */
 const LABEL_REST = "#E1E4EC";
+const LABEL_REST_STYLE = { color: LABEL_REST } as const;
+
+function makeTabDesign(icon: NavIconName, accent: string): TabDesign {
+  const glow = glowOf(accent);
+  return {
+    icon,
+    accent,
+    glow,
+    androidOverlineStyle: {
+      backgroundColor: accent,
+      boxShadow: `0 0 10px ${rgba(glow, 0.65)}`,
+    },
+    androidIconGlowStyle: {
+      boxShadow: `0 0 8px ${rgba(glow, 0.22)}`,
+    },
+    androidActiveLabelStyle: { color: accent },
+  };
+}
 
 /**
  * The phone's destinations. Expo Router strips `href` before passing options to
@@ -84,11 +108,11 @@ const LABEL_REST = "#E1E4EC";
  * folder. The bar keeps the navigator's route order.
  */
 const TABS: Record<string, TabDesign> = {
-  "(home)": { icon: "home", accent: sectionAccent("home") },
-  "(search)": { icon: "search", accent: sectionAccent("search") },
-  "(favorites)": { icon: "favorites", accent: sectionAccent("watchlist") },
-  "(requests)": { icon: "requests", accent: sectionAccent("requests") },
-  "(libraries)": { icon: "collections", accent: sectionAccent("library") },
+  "(home)": makeTabDesign("home", sectionAccent("home")),
+  "(search)": makeTabDesign("search", sectionAccent("search")),
+  "(favorites)": makeTabDesign("favorites", sectionAccent("watchlist")),
+  "(requests)": makeTabDesign("requests", sectionAccent("requests")),
+  "(libraries)": makeTabDesign("collections", sectionAccent("library")),
 };
 
 const TAB_TIMING_KIND: Record<string, NavTimingKind> = {
@@ -100,6 +124,60 @@ const TAB_TIMING_KIND: Record<string, NavTimingKind> = {
 };
 
 const IS_IOS = Platform.OS === "ios";
+
+const AndroidTabArtwork = memo(function AndroidTabArtwork({
+  tab,
+  focused,
+  label,
+  badge,
+}: {
+  tab: TabDesign;
+  focused: boolean;
+  label: string;
+  /** "3" or "9+": unread ready requests (Requests tab only). */
+  badge?: string | null;
+}) {
+  return (
+    <>
+      {focused ? (
+        <View
+          pointerEvents='none'
+          style={[styles.overline, tab.androidOverlineStyle]}
+        />
+      ) : null}
+      <View pointerEvents='none' style={styles.artwork}>
+        <View
+          style={[
+            styles.icon,
+            styles.iconCenter,
+            focused ? tab.androidIconGlowStyle : null,
+          ]}
+        >
+          <NavIcon name={tab.icon} color={tab.glow} size={24} />
+          {tab.icon === "home" && <ChristmasHat />}
+          {badge ? (
+            <View style={[styles.badge, { backgroundColor: tab.accent }]}>
+              <Text allowFontScaling={false} style={styles.badgeText}>
+                {badge}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <RNText
+          allowFontScaling={false}
+          numberOfLines={1}
+          style={[
+            Type.overline,
+            styles.label,
+            focused ? tab.androidActiveLabelStyle : LABEL_REST_STYLE,
+          ]}
+        >
+          {label}
+        </RNText>
+      </View>
+    </>
+  );
+});
 
 const TabArtwork = memo(function TabArtwork({
   tab,
@@ -226,9 +304,9 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
         if (!isPhoneKid(user) && user.Policy?.MaxParentalRating == null) {
           const owner = titleIndexOwner(api, user);
           if (owner && !getWarmTitleIndex(owner)) {
-            setTimeout(() => {
+            InteractionManager.runAfterInteractions(() => {
               warmTitleIndexInMemory(owner);
-            }, 0);
+            });
           }
         }
         return;
@@ -250,15 +328,23 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
       if (routeName === "(libraries)") {
         const viewsQuery = userViewsQuery(api, user.Id);
         void queryClient.prefetchQuery(viewsQuery);
-        const showStats =
-          store.get(effectiveSettingsAtom).libraryOptions?.showStats !== false;
+        const settings = store.get(effectiveSettingsAtom);
+        const showStats = settings.libraryOptions?.showStats !== false;
         if (showStats) {
           const cachedViews = queryClient.getQueryData<BaseItemDto[] | null>(
             viewsQuery.queryKey,
           );
           if (cachedViews?.length) {
+            const hiddenLibraries = settings.hiddenLibraries;
             for (const lib of cachedViews) {
               if (!lib.Id) continue;
+              if (hiddenLibraries?.includes(lib.Id)) continue;
+              if (
+                lib.CollectionType === "books" ||
+                lib.CollectionType === "music"
+              ) {
+                continue;
+              }
               void queryClient.prefetchQuery(
                 libraryCountQueryOptions(api, user.Id, lib),
               );
@@ -286,6 +372,7 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
   }, [tooltipKey]);
 
   useEffect(() => {
+    if (!IS_IOS) return;
     let mounted = true;
     AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
       if (mounted) setReduceMotion(enabled);
@@ -376,13 +463,22 @@ export const NeonTabBar: React.FC<BottomTabBarProps> = ({
                   <Text variant='body'>{label}</Text>
                 </View>
               ) : null}
-              <TabArtwork
-                tab={TABS[route.name]}
-                focused={focused}
-                reduceMotion={reduceMotion}
-                label={label}
-                badge={badge}
-              />
+              {IS_IOS ? (
+                <TabArtwork
+                  tab={TABS[route.name]}
+                  focused={focused}
+                  reduceMotion={reduceMotion}
+                  label={label}
+                  badge={badge}
+                />
+              ) : (
+                <AndroidTabArtwork
+                  tab={TABS[route.name]}
+                  focused={focused}
+                  label={label}
+                  badge={badge}
+                />
+              )}
             </Pressable>
           );
         })}
@@ -412,6 +508,10 @@ const styles = StyleSheet.create({
     paddingBottom: IS_IOS ? 0 : 4,
   },
   icon: { width: 28, height: IS_IOS ? 26 : 24 },
+  iconCenter: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
   iconLayer: {
     ...StyleSheet.absoluteFill,
     alignItems: "center",

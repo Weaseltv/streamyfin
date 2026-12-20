@@ -14,11 +14,12 @@ import {
   Alert,
   AppState,
   BackHandler,
+  InteractionManager,
   Pressable,
   ScrollView,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import { Text } from "@/components/common/Text";
 import { Login } from "@/components/login/Login";
@@ -34,7 +35,6 @@ import {
 import { effectiveSettingsAtom } from "@/utils/atoms/settings";
 import { needsFirstAvatar } from "@/utils/avatars/avatarCatalog";
 import { getKidHomeCollections } from "@/utils/jellyfin/kidContentGuard";
-import { storage } from "@/utils/mmkv";
 import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
 import {
   disableKidProtection,
@@ -54,13 +54,34 @@ import {
   addAccountToServer,
   getPreviousServers,
   type SavedServerAccount,
+  savePreviousServers,
 } from "@/utils/secureCredentials";
 import { loadStreamingCollections } from "@/utils/streamingCollections";
 import { loadStreamingOrder } from "@/utils/streamingOrder";
-import { AddKidFlow } from "./AddKidFlow";
 import { ProfileAvatar } from "./ProfileAvatar";
-import { ProfilePicturePicker } from "./ProfilePicturePicker";
 import { ProfilePin } from "./ProfilePin";
+
+let cachedAddKidFlow: typeof import("./AddKidFlow").AddKidFlow | undefined;
+function getAddKidFlow() {
+  if (!cachedAddKidFlow) {
+    cachedAddKidFlow = (
+      require("./AddKidFlow") as typeof import("./AddKidFlow")
+    ).AddKidFlow;
+  }
+  return cachedAddKidFlow;
+}
+
+let cachedProfilePicturePicker:
+  | typeof import("./ProfilePicturePicker").ProfilePicturePicker
+  | undefined;
+function getProfilePicturePicker() {
+  if (!cachedProfilePicturePicker) {
+    cachedProfilePicturePicker = (
+      require("./ProfilePicturePicker") as typeof import("./ProfilePicturePicker")
+    ).ProfilePicturePicker;
+  }
+  return cachedProfilePicturePicker;
+}
 
 const PREPARED_TTL_MS = 30_000;
 const KID_COLLECTION_DISCOVERY_MS = 3 * 60 * 1000;
@@ -111,7 +132,7 @@ function batchUpdateSavedAccounts(updates: readonly PhoneProfile[]): void {
   }
 
   if (changed) {
-    storage.set("previousServers", JSON.stringify(nextServers));
+    savePreviousServers(nextServers);
   }
 }
 
@@ -261,6 +282,7 @@ type Screen =
 
 export function ProfileChooser() {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const {
     addPhoneKid,
     cancelPendingProfile,
@@ -506,25 +528,30 @@ export function ProfileChooser() {
   // A kid removed by the parent on the website disappears from the chooser.
   // Refresh pictures at the same time, retaining each PreparedProfile promise
   // in `preparedMapRef` (30s TTL) and batching MMKV updates into one write.
+  // Deferred past screen transitions so Android Keystore reads never block Frame 1.
   useEffect(() => {
     if (screen.kind !== "chooser" || !profiles.length) return;
     let alive = true;
     setPrewarmSettled(false);
-    const serverUrl = getServerUrlFromStorage();
-    const rows = profilesFor(serverUrl);
-    void Promise.all(
-      rows.map((account) => getOrPrepareProfile(account).catch(() => null)),
-    ).then((results) => {
+    const task = InteractionManager.runAfterInteractions(() => {
       if (!alive) return;
-      const updated = results
-        .filter((profile): profile is PreparedProfile => profile !== null)
-        .map((profile) => profile.account);
-      batchUpdateSavedAccounts(updated);
-      setProfiles(profilesFor(serverUrl));
-      setPrewarmSettled(true);
+      const serverUrl = getServerUrlFromStorage();
+      const rows = profilesFor(serverUrl);
+      void Promise.all(
+        rows.map((account) => getOrPrepareProfile(account).catch(() => null)),
+      ).then((results) => {
+        if (!alive) return;
+        const updated = results
+          .filter((profile): profile is PreparedProfile => profile !== null)
+          .map((profile) => profile.account);
+        batchUpdateSavedAccounts(updated);
+        setProfiles(profilesFor(serverUrl));
+        setPrewarmSettled(true);
+      });
     });
     return () => {
       alive = false;
+      task.cancel();
     };
   }, [screen.kind, getOrPrepareProfile, profiles.length]);
 
@@ -737,6 +764,7 @@ export function ProfileChooser() {
 
   if (screen.kind === "addKid") {
     const { parent } = screen;
+    const AddKidFlow = getAddKidFlow();
     return (
       <AddKidFlow
         api={parent.api}
@@ -756,6 +784,7 @@ export function ProfileChooser() {
 
   if (screen.kind === "picture") {
     const { profile, required } = screen;
+    const ProfilePicturePicker = getProfilePicturePicker();
     return (
       <ProfilePicturePicker
         api={profile.api}
@@ -799,7 +828,16 @@ export function ProfileChooser() {
     </Button>
   );
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+    <View
+      style={{
+        flex: 1,
+        paddingTop: insets.top,
+        paddingBottom: insets.bottom,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+        backgroundColor: NeonBoard.stage,
+      }}
+    >
       <ScrollView
         contentContainerStyle={{
           padding: 24,
@@ -1035,7 +1073,7 @@ export function ProfileChooser() {
           </>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 

@@ -1,6 +1,7 @@
 // GenreTags.tsx
-import { BlurView } from "expo-blur";
+import type { BlurViewProps } from "expo-blur";
 import type React from "react";
+import { type ComponentType, memo } from "react";
 import {
   Platform,
   type StyleProp,
@@ -12,49 +13,62 @@ import { NeonBoard } from "@/constants/Colors";
 import { useScaledTVTypography } from "@/constants/TVTypography";
 import { Text } from "./common/Text";
 
+const TVBlurView: ComponentType<BlurViewProps> | null = Platform.isTV
+  ? (require("expo-blur") as typeof import("expo-blur")).BlurView
+  : null;
+
 interface TagProps {
   tags?: string[];
   textClass?: ViewProps["className"];
 }
 
-export const Tag: React.FC<
-  {
-    text: string;
-    textClass?: ViewProps["className"];
-    textStyle?: StyleProp<TextStyle>;
-    /** Hairline and label colour. Defaults to `mid`. */
-    borderTint?: string;
-  } & ViewProps
-> = ({ text, textClass, textStyle, borderTint, ...props }) => {
-  // Hook must be called at the top level, before any conditional returns
+type SingleTagProps = {
+  text: string;
+  textClass?: ViewProps["className"];
+  textStyle?: StyleProp<TextStyle>;
+  /** Hairline and label colour. Defaults to `mid`. */
+  borderTint?: string;
+} & ViewProps;
+
+const TVTag: React.FC<{ text: string }> = memo(function TVTag({ text }) {
   const typography = useScaledTVTypography();
+  const content = (
+    <View
+      style={{
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        backgroundColor: "rgba(0,0,0,0.3)",
+      }}
+    >
+      <Text style={{ fontSize: typography.callout, color: "#E5E7EB" }}>
+        {text}
+      </Text>
+    </View>
+  );
 
-  // TV-specific styling with blur background
-  if (Platform.isTV) {
-    return (
-      <BlurView
-        intensity={10}
-        tint='light'
-        style={{
-          borderRadius: 8,
-          overflow: "hidden",
-        }}
-      >
-        <View
-          style={{
-            paddingHorizontal: 16,
-            paddingVertical: 10,
-            backgroundColor: "rgba(0,0,0,0.3)",
-          }}
-        >
-          <Text style={{ fontSize: typography.callout, color: "#E5E7EB" }}>
-            {text}
-          </Text>
-        </View>
-      </BlurView>
-    );
-  }
+  if (!TVBlurView) return content;
 
+  return (
+    <TVBlurView
+      intensity={10}
+      tint='light'
+      style={{
+        borderRadius: 8,
+        overflow: "hidden",
+      }}
+    >
+      {content}
+    </TVBlurView>
+  );
+});
+
+const PhoneTag: React.FC<SingleTagProps> = memo(function PhoneTag({
+  text,
+  textClass,
+  textStyle,
+  borderTint,
+  ...props
+}) {
   const tone = borderTint ?? NeonBoard.mid;
   return (
     <View
@@ -77,11 +91,16 @@ export const Tag: React.FC<
       </Text>
     </View>
   );
-};
+});
+
+export const Tag: React.FC<SingleTagProps> = memo(function Tag(props) {
+  if (Platform.isTV) return <TVTag text={props.text} />;
+  return <PhoneTag {...props} />;
+});
 
 export const Tags: React.FC<
   TagProps & { tagProps?: ViewProps; accent?: string } & ViewProps
-> = ({ tags, textClass, tagProps, accent, ...props }) => {
+> = memo(function Tags({ tags, textClass, tagProps, accent, ...props }) {
   if (!tags || tags.length === 0) return null;
 
   return (
@@ -103,15 +122,14 @@ export const Tags: React.FC<
       ))}
     </View>
   );
-};
+});
 
-export const GenreTags: React.FC<{ genres?: string[]; accent?: string }> = ({
-  genres,
-  accent,
-}) => {
-  return (
-    <View className='mt-2'>
-      <Tags tags={genres} accent={accent} />
-    </View>
-  );
-};
+export const GenreTags: React.FC<{ genres?: string[]; accent?: string }> = memo(
+  function GenreTags({ genres, accent }) {
+    return (
+      <View className='mt-2'>
+        <Tags tags={genres} accent={accent} />
+      </View>
+    );
+  },
+);

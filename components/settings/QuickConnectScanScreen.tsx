@@ -3,7 +3,7 @@ import { useAtomValue, useSetAtom } from "jotai";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Linking, Platform, Pressable, View } from "react-native";
+import { AppState, Linking, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "@/components/common/Text";
 import {
@@ -47,26 +47,62 @@ export function getExpoCamera(): ExpoCameraModule | null {
 }
 
 // iOS terminates the process if camera permission is revoked in System Settings,
-// so an in-process granted flag cannot go stale on iOS. Android MUST always
-// wait for runtime permission resolution before mounting `<CameraView>`.
-let iosCameraPermissionGranted = false;
+// so an in-process granted flag cannot go stale on iOS.
+// On Android, permission can be revoked in System Settings while backgrounded,
+// so we cache `granted === true` ONLY for the current active foreground session
+// and clear it immediately whenever `AppState` leaves `"active"`. Pre-warming
+// is strictly read-only (`getCameraPermissionsAsync`, never prompting), so
+// `<CameraView>` only mounts on frame 1 when permission is already granted and
+// Android's black-camera-after-Allow bug can never occur.
+let cachedCameraPermissionGranted = false;
+let androidAppStateSubscribed = false;
 
-export function isIosCameraPermissionCached(): boolean {
-  return Platform.OS === "ios" && iosCameraPermissionGranted;
+function ensureAndroidAppStateReset(): void {
+  if (Platform.OS !== "android" || androidAppStateSubscribed) return;
+  androidAppStateSubscribed = true;
+  AppState.addEventListener("change", (state) => {
+    if (state !== "active") {
+      cachedCameraPermissionGranted = false;
+    }
+  });
 }
 
-export function markIosCameraPermissionGranted(granted: boolean): void {
+export function isCameraPermissionCached(): boolean {
+  if (Platform.isTV) return false;
+  if (Platform.OS === "android" && AppState.currentState !== "active") {
+    cachedCameraPermissionGranted = false;
+    return false;
+  }
+  return cachedCameraPermissionGranted;
+}
+
+export function markCameraPermissionGranted(granted: boolean): void {
+  if (Platform.isTV) return;
+  if (Platform.OS === "android") {
+    ensureAndroidAppStateReset();
+    cachedCameraPermissionGranted =
+      granted && AppState.currentState === "active";
+    return;
+  }
   if (Platform.OS === "ios") {
-    iosCameraPermissionGranted = granted;
+    cachedCameraPermissionGranted = granted;
   }
 }
 
 /**
- * Check camera permission on iOS without prompting so `<CameraView>` can mount
- * on frame 1 when the scanner opens. No-op on Android and TV.
+ * Read-only camera permission pre-warm (NEVER prompts) so `<CameraView>` can
+ * mount on frame 1 when the scanner opens if permission is already granted.
+ * On Android the cache is scoped to the current active foreground session and
+ * cleared whenever `AppState` leaves `"active"`. No-op on TV.
  */
-export function prewarmIosCameraPermission(): void {
-  if (Platform.OS !== "ios" || Platform.isTV || iosCameraPermissionGranted) {
+export function prewarmCameraPermission(): void {
+  if (Platform.isTV || isCameraPermissionCached()) {
+    return;
+  }
+  if (Platform.OS === "android") {
+    if (AppState.currentState !== "active") return;
+    ensureAndroidAppStateReset();
+  } else if (Platform.OS !== "ios") {
     return;
   }
   const cameraModule = getExpoCamera();
@@ -74,11 +110,16 @@ export function prewarmIosCameraPermission(): void {
   void cameraModule.Camera.getCameraPermissionsAsync()
     .then((permission) => {
       if (permission.granted) {
-        iosCameraPermissionGranted = true;
+        markCameraPermissionGranted(true);
       }
     })
     .catch(() => undefined);
 }
+
+// Keep legacy iOS-named aliases exported for callers outside this module.
+export const isIosCameraPermissionCached = isCameraPermissionCached;
+export const markIosCameraPermissionGranted = markCameraPermissionGranted;
+export const prewarmIosCameraPermission = prewarmCameraPermission;
 
 /**
  * Full-screen camera that reads the Quick Connect QR code a TV shows on its
@@ -100,11 +141,11 @@ export const QuickConnectScanScreen: React.FC = () => {
   const CameraView = ExpoCamera?.CameraView;
 
   const [screenState, setScreenState] = useState<ScreenState>("scanning");
-  // On iOS, mount `<CameraView>` on frame 1 when permission was already granted
-  // in this process. On Android, ALWAYS wait for permission resolution so the
-  // native camera never stays black after Allow.
+  // Mount `<CameraView>` on frame 1 only when read-only permission was already
+  // confirmed granted in this active foreground session (prevents Android's
+  // black-camera-after-Allow bug while avoiding redundant permission round-trips).
   const [cameraPermissionGranted, setCameraPermissionGranted] = useState(() =>
-    isIosCameraPermissionCached(),
+    isCameraPermissionCached(),
   );
   const [cameraReady, setCameraReady] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -133,12 +174,12 @@ export const QuickConnectScanScreen: React.FC = () => {
           permission = await ExpoCamera.Camera.requestCameraPermissionsAsync();
         }
         if (!mounted) return;
-        markIosCameraPermissionGranted(permission.granted);
+        markCameraPermissionGranted(permission.granted);
         setCameraPermissionGranted(permission.granted);
         if (!permission.granted) setScreenState("no-permission");
       } catch {
         if (mounted) {
-          markIosCameraPermissionGranted(false);
+          markCameraPermissionGranted(false);
           setCameraPermissionGranted(false);
           setScreenState("no-permission");
         }

@@ -3,7 +3,16 @@ import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { useAtomValue } from "jotai";
 import { selectAtom } from "jotai/utils";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   Keyboard,
@@ -13,7 +22,9 @@ import {
   Platform,
   RefreshControl,
   ScrollView,
+  type StyleProp,
   type TextInput,
+  type TextStyle,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -47,6 +58,8 @@ import {
   wakeRequestSyncIfStale,
 } from "@/hooks/useRequestStatus";
 import { useSearchQuery } from "@/hooks/useSearchQuery";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import {
   currentProgressTransport,
   LIVE_REFRESH_EVENT,
@@ -60,6 +73,7 @@ import {
   requestQueueAtom,
   requestQueueVisibleAtom,
 } from "@/utils/atoms/requestStatus";
+import { seasonIndexAtom } from "@/utils/atoms/seasonIndex";
 import {
   getHeadersForUrl,
   optionsWithOptionalHeaders,
@@ -68,6 +82,7 @@ import { eventBus } from "@/utils/eventBus";
 import type { MovieDetails } from "@/utils/jellyseerr/server/models/Movie";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
 import { markNavStart, useFocusNavTimingStage } from "@/utils/navTiming";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
 import {
   jellyseerrDetailQueryKey,
   prefetchJellyseerrDetail,
@@ -88,7 +103,99 @@ import {
 } from "@/utils/tappedSeerrCard";
 
 const ACCENT = sectionAccent("requests");
+const INITIAL_READY_COUNT = Platform.isTV ? READY_PAGE : 12;
 const progressProofAtom = selectAtom(requestProgressAtom, (p) => p.proof);
+
+const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.stage } as const;
+const FILTER_WRAP_STYLE = {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  gap: 8,
+  paddingHorizontal: Sizes.gutter,
+  paddingVertical: 12,
+  borderBottomWidth: 1,
+  borderBottomColor: NeonBoard.line,
+} as const;
+const HIDDEN_STYLE = { display: "none" } as const;
+const REFRESH_COLORS = [ACCENT];
+
+interface RequestsSearchFieldHandle {
+  clear: () => void;
+}
+
+/**
+ * Isolated controlled search strip so per-keystroke state updates never
+ * re-render `RequestsTabPage`, `useActivityRows`, or hidden `ActivityQueue`
+ * (preventing Android Fabric TextInput keystroke duplication).
+ */
+const RequestsSearchField = memo(
+  forwardRef<
+    RequestsSearchFieldHandle,
+    {
+      placeholder: string;
+      accent: string;
+      style?: StyleProp<TextStyle>;
+      onTypingChange: (typing: boolean) => void;
+      onDebouncedSearchChange: (debounced: string) => void;
+    }
+  >(function RequestsSearchField(
+    { placeholder, accent, style, onTypingChange, onDebouncedSearchChange },
+    ref,
+  ) {
+    const [search, setSearch] = useState("");
+    const inputRef = useRef<TextInput>(null);
+    const typingRef = useRef(false);
+    const { query: debouncedSearch, submit: submitSearch } = useSearchQuery(
+      search,
+      {
+        delay: 200,
+        minimumLength: 2,
+      },
+    );
+
+    const handleChangeText = useCallback(
+      (text: string) => {
+        setSearch(text);
+        const nextTyping = text.trim().length > 0;
+        if (nextTyping !== typingRef.current) {
+          typingRef.current = nextTyping;
+          onTypingChange(nextTyping);
+        }
+      },
+      [onTypingChange],
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        clear: () => {
+          setSearch((prev) => (prev === "" ? prev : ""));
+          if (typingRef.current) {
+            typingRef.current = false;
+            onTypingChange(false);
+          }
+        },
+      }),
+      [onTypingChange],
+    );
+
+    useEffect(() => {
+      onDebouncedSearchChange(debouncedSearch);
+    }, [debouncedSearch, onDebouncedSearchChange]);
+
+    return (
+      <SearchField
+        ref={inputRef}
+        value={search}
+        onChangeText={handleChangeText}
+        onSubmitEditing={submitSearch}
+        placeholder={placeholder}
+        accent={accent}
+        style={style}
+      />
+    );
+  }),
+);
 
 const RequestsTabTimingProbe = memo(function RequestsTabTimingProbe({
   content,
@@ -114,16 +221,10 @@ export function RequestsTabPage() {
   const queue = useRequestQueue();
   const client = useAtomValue(jellyseerrApiAtom);
   const queryClient = useQueryClient();
+  const isOffline = useOfflineMode();
 
-  const [search, setSearch] = useState("");
-  const { query: debouncedSearch, submit: submitSearch } = useSearchQuery(
-    search,
-    {
-      delay: 200,
-      minimumLength: 2,
-    },
-  );
-  const typing = search.trim().length > 0;
+  const [typing, setTyping] = useState(false);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [orderBy, setOrderBy] = useState<JellyseerrSearchSort>(
     JellyseerrSearchSort[
       JellyseerrSearchSort.DEFAULT
@@ -134,12 +235,12 @@ export function RequestsTabPage() {
     useState<DiscoverMediaFilter>(undefined);
 
   const scrollRef = useRef<ScrollView>(null);
-  const searchFieldRef = useRef<TextInput>(null);
+  const searchControlRef = useRef<RequestsSearchFieldHandle>(null);
   const focusedRef = useRef(false);
   const typingRef = useRef(typing);
   typingRef.current = typing;
   const [intentFocusTick, setIntentFocusTick] = useState(0);
-  const [readyCount, setReadyCount] = useState(READY_PAGE);
+  const [readyCount, setReadyCount] = useState(INITIAL_READY_COUNT);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -294,8 +395,8 @@ export function RequestsTabPage() {
 
   // A different person or server: their search, results and highlights go at once.
   useEffect(() => {
-    setSearch("");
-    setReadyCount(READY_PAGE);
+    searchControlRef.current?.clear();
+    setReadyCount(INITIAL_READY_COUNT);
     setHighlightedId(null);
     setMessage(null);
     rowOffsets.current.clear();
@@ -306,7 +407,7 @@ export function RequestsTabPage() {
     () =>
       eventBus.on("requestsTabPressed", () => {
         Keyboard.dismiss();
-        setSearch("");
+        searchControlRef.current?.clear();
         scrollRef.current?.scrollTo({ y: 0, animated: true });
       }),
     [],
@@ -328,10 +429,11 @@ export function RequestsTabPage() {
   useEffect(() => {
     if (!intent || !focusedRef.current) return;
     Keyboard.dismiss();
-    if (search) {
-      setSearch("");
+    if (typing) {
+      searchControlRef.current?.clear();
       return;
     }
+    searchControlRef.current?.clear();
     const action = resolveIntent(intent, {
       scopeKey: queue.verified ? queue.scopeKey : null,
       rowIds: new Set(rows.map((r) => r.item.request.id)),
@@ -365,7 +467,7 @@ export function RequestsTabPage() {
   }, [
     intent,
     intentFocusTick,
-    search,
+    typing,
     rows,
     queue.verified,
     queue.scopeKey,
@@ -383,8 +485,11 @@ export function RequestsTabPage() {
     [],
   );
 
-  // Ready renders 30 rows at a time and extends as the scroll nears the end.
-  const readyTotal = rows.filter((r) => r.section === "READY").length;
+  // Ready renders 12 rows initially on phone and extends by 30 as the scroll nears the end.
+  const readyTotal = useMemo(
+    () => rows.filter((r) => r.section === "READY").length,
+    [rows],
+  );
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       if (typing || readyCount >= readyTotal) return;
@@ -466,10 +571,15 @@ export function RequestsTabPage() {
           params: {
             id: String(tmdbId ?? ""),
             mediaType: request.type,
-            ...(card ? { card } : {}),
-            mediaTitle: metadata?.title ?? "",
+            // Omit posterSrc (%3A%2F%2F) & mediaTitle when tappedCard carries
+            // them so resolveLocalStackPush pushes synchronously.
+            ...(card
+              ? { card }
+              : {
+                  mediaTitle: metadata?.title ?? "",
+                  posterSrc: posterSrc ?? "",
+                }),
             ...(metadata?.year ? { releaseYear: String(metadata.year) } : {}),
-            posterSrc: posterSrc ?? "",
             canRequest: "false",
           },
         });
@@ -554,6 +664,35 @@ export function RequestsTabPage() {
           throw new Error("changed");
         }
         markNavStart(request.type === "tv" ? "series" : "item", id);
+        if (!Platform.isTV && !isOffline && onlineManager.isOnline()) {
+          const api = store.get(apiAtom);
+          const user = store.get(userAtom);
+          if (api && user?.Id) {
+            let rememberedSeasonIndex: number | undefined;
+            if (request.type === "tv") {
+              const raw = store.get(seasonIndexAtom)?.[id];
+              if (raw !== null && raw !== undefined && raw !== "") {
+                const parsed = Number(raw);
+                if (!Number.isNaN(parsed)) rememberedSeasonIndex = parsed;
+              }
+            }
+            void prefetchItemRoute(
+              queryClient,
+              api,
+              user,
+              {
+                Id: id,
+                Type: request.type === "tv" ? "Series" : "Movie",
+                Name: metadata?.title ?? undefined,
+              },
+              {
+                isOffline: false,
+                isTV: false,
+                rememberedSeasonIndex,
+              },
+            );
+          }
+        }
         router.push(
           request.type === "tv"
             ? {
@@ -569,7 +708,27 @@ export function RequestsTabPage() {
         setMessage(t("request_status.row.couldnt_open"));
       }
     },
-    [client, queryClient, router, t],
+    [client, isOffline, queryClient, router, t],
+  );
+
+  const onRefresh = useCallback(() => {
+    if (typingRef.current || !queue.verified) return;
+    setRefreshing(true);
+    eventBus.emit(LIVE_REFRESH_EVENT);
+    wakeRequestSync();
+  }, [queue.verified]);
+
+  const onQueueLayout = useCallback((e: LayoutChangeEvent) => {
+    queueOffset.current = e.nativeEvent.layout.y;
+  }, []);
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+      paddingBottom: 60,
+    }),
+    [insets.left, insets.right],
   );
 
   const searchAllowed = queue.phase === "ready" && queue.verified;
@@ -590,7 +749,7 @@ export function RequestsTabPage() {
     queue.phase === "connect" ||
     queue.phase === "sign_in_again";
   return (
-    <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+    <View style={STAGE_STYLE}>
       <RequestsTabTimingProbe content={requestsContent} full={requestsFull} />
       <ScrollView
         ref={scrollRef}
@@ -607,43 +766,23 @@ export function RequestsTabPage() {
             refreshing={refreshing}
             enabled={!typing && queue.verified}
             tintColor={ACCENT}
-            colors={[ACCENT]}
-            onRefresh={() => {
-              if (typing || !queue.verified) return;
-              setRefreshing(true);
-              eventBus.emit(LIVE_REFRESH_EVENT);
-              wakeRequestSync();
-            }}
+            colors={REFRESH_COLORS}
+            onRefresh={onRefresh}
           />
         }
-        contentContainerStyle={{
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-          paddingBottom: 60,
-        }}
+        contentContainerStyle={contentContainerStyle}
       >
         <PageHead title={t("tabs.requests")} accent={ACCENT} />
-        <SearchField
-          ref={searchFieldRef}
-          value={search}
-          onChangeText={setSearch}
-          onSubmitEditing={submitSearch}
+        <RequestsSearchField
+          ref={searchControlRef}
           placeholder={t("search.search")}
           accent={ACCENT}
+          onTypingChange={setTyping}
+          onDebouncedSearchChange={setDebouncedSearch}
         />
         {typing && searchAllowed ? (
           <View>
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 8,
-                paddingHorizontal: Sizes.gutter,
-                paddingVertical: 12,
-                borderBottomWidth: 1,
-                borderBottomColor: NeonBoard.line,
-              }}
-            >
+            <View style={FILTER_WRAP_STYLE}>
               <DiscoverFilters
                 mediaFilter={mediaFilter}
                 setMediaFilter={setMediaFilter}
@@ -665,10 +804,8 @@ export function RequestsTabPage() {
           </View>
         ) : null}
         <View
-          style={typing && searchAllowed ? { display: "none" } : undefined}
-          onLayout={(e) => {
-            queueOffset.current = e.nativeEvent.layout.y;
-          }}
+          style={typing && searchAllowed ? HIDDEN_STYLE : undefined}
+          onLayout={onQueueLayout}
         >
           <ActivityQueue
             queue={queue}
