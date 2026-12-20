@@ -16,12 +16,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import {
-  useFocusEffect,
-  useIsFocused,
-  useLocalSearchParams,
-  useNavigation,
-} from "expo-router";
+import { useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
 import { useAtomValue } from "jotai";
 import React, {
   memo,
@@ -34,11 +29,13 @@ import React, {
 import { useTranslation } from "react-i18next";
 import {
   FlatList,
+  InteractionManager,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
   RefreshControl,
+  ScrollView,
   useWindowDimensions,
   View,
   type ViewToken,
@@ -62,19 +59,13 @@ import { Loader } from "@/components/Loader";
 import { LibraryAlphabetPicker } from "@/components/library/LibraryAlphabetPicker";
 import { ItemPoster } from "@/components/posters/ItemPoster";
 import { StreamingServiceHeader } from "@/components/streaming/StreamingServiceHeader";
-import { TVFilterButton } from "@/components/tv";
-import { TVPosterCard } from "@/components/tv/TVPosterCard";
 import { NeonBoard } from "@/constants/Colors";
 import { Freshness } from "@/constants/queryFreshness";
-import { useScaledTVPosterSizes } from "@/constants/TVPosterSizes";
 import useRouter from "@/hooks/useAppRouter";
 import { useAvailableItemFilters } from "@/hooks/useAvailableItemFilters";
 import { useManualRefresh } from "@/hooks/useManualRefresh";
 import { useRefreshLibraryOnFocus } from "@/hooks/useRefreshLibraryOnFocus";
 import { useTappedCard } from "@/hooks/useTappedCard";
-import { useTVItemActionModal } from "@/hooks/useTVItemActionModal";
-import { useTVOptionModal } from "@/hooks/useTVOptionModal";
-import * as ScreenOrientation from "@/packages/expo-screen-orientation";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import {
   SortByOption,
@@ -116,6 +107,28 @@ import {
 } from "@/utils/streamingCollections";
 import { holdTappedCard } from "@/utils/tappedCard";
 
+const tvCollectionModules = Platform.isTV
+  ? {
+      TVFilterButton: (
+        require("@/components/tv/TVFilterButton") as typeof import("@/components/tv/TVFilterButton")
+      ).TVFilterButton,
+      TVPosterCard: (
+        require("@/components/tv/TVPosterCard") as typeof import("@/components/tv/TVPosterCard")
+      ).TVPosterCard,
+      useScaledTVPosterSizes: (
+        require("@/constants/TVPosterSizes") as typeof import("@/constants/TVPosterSizes")
+      ).useScaledTVPosterSizes,
+      useTVItemActionModal: (
+        require("@/hooks/useTVItemActionModal") as typeof import("@/hooks/useTVItemActionModal")
+      ).useTVItemActionModal,
+      useTVOptionModal: (
+        require("@/hooks/useTVOptionModal") as typeof import("@/hooks/useTVOptionModal")
+      ).useTVOptionModal,
+      ScreenOrientation:
+        require("@/packages/expo-screen-orientation") as typeof import("@/packages/expo-screen-orientation"),
+    }
+  : null;
+
 /** What a collection's ALL / MOVIES / SHOWS list, as on the TV (SHOWS takes episodes too). */
 const collectionTypes = (mediaType: StreamingMediaType): BaseItemKind[] =>
   mediaType === "Movie"
@@ -144,7 +157,11 @@ const FILTER_BAR_CONTENT_STYLE = {
   paddingHorizontal: 15,
   paddingVertical: 16,
   flexDirection: "row",
+  gap: 8,
 } as const;
+const COLLECTION_MVCP = { disabled: true } as const;
+const EMPTY_STRINGS: string[] = [];
+const RESET_ICON = <Feather name='x' size={13} color='white' />;
 
 const FLEX_ONE_STYLE = { flex: 1 } as const;
 const ERROR_CONTAINER_STYLE = {
@@ -285,6 +302,14 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
     Array.isArray(tappedService?.Tags) &&
     tappedService.Tags.includes(STREAMING_COLLECTION_TAG);
 
+  // Regular BoxSets from the Collections library already carry Id, Name, Tags,
+  // and DisplayOrder; skip the redundant GET /Items/{collectionId}.
+  const hasCompleteTappedRegular =
+    !isPhoneKid(user) &&
+    Boolean(tappedService?.Name) &&
+    Array.isArray(tappedService?.Tags) &&
+    !tappedService.Tags.includes(STREAMING_COLLECTION_TAG);
+
   const {
     data: fetchedCollection,
     isLoading: collectionLoading,
@@ -305,7 +330,11 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
       return response.data;
     },
     enabled:
-      !!api && !!user?.Id && !!collectionId && !hasCompleteTappedStreaming,
+      !!api &&
+      !!user?.Id &&
+      !!collectionId &&
+      !hasCompleteTappedStreaming &&
+      !hasCompleteTappedRegular,
     staleTime: COLLECTION_META_STALE_MS,
   });
 
@@ -395,11 +424,13 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
       ? streamingServiceCode(collection, serverCodes)
       : null;
 
-  useFocusEffect(
-    useCallback(() => {
-      navigation.setOptions({ title: collection?.Name || "" });
-    }, [navigation, collection?.Name]),
-  );
+  const lastTitleRef = useRef("");
+  useEffect(() => {
+    const nextTitle = collection?.Name || "";
+    if (lastTitleRef.current === nextTitle) return;
+    lastTitleRef.current = nextTitle;
+    navigation.setOptions({ title: nextTitle });
+  }, [navigation, collection?.Name]);
 
   const hasActiveFilters =
     selectedGenres.length > 0 ||
@@ -687,11 +718,39 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
   const itemsFailed = !ranked && itemsError && flatData.length === 0;
   const itemsPending = !ranked && !data && !itemsError;
 
-  // Defer available filter facets until page 1 settles so GET /Items/Filters
-  // never competes with the initial grid payload.
+  // Defer available filter facets & alphabet index behind InteractionManager
+  // + 250ms once page 1 settles so secondary queries never contend with initial
+  // grid paint. Tapping A–Z or touching the filter bar enables them immediately.
+  const [postPageReady, setPostPageReady] = useState(false);
+  const enablePostPageNow = useCallback(() => setPostPageReady(true), []);
+  const prevPostPageCollectionRef = useRef(collectionId);
+  useEffect(() => {
+    if (prevPostPageCollectionRef.current === collectionId) return;
+    prevPostPageCollectionRef.current = collectionId;
+    setPostPageReady(false);
+  }, [collectionId]);
+
+  const page1Ready =
+    !!collection && (flatData.length > 0 || (!ranked && !itemsPending));
+
+  useEffect(() => {
+    if (!page1Ready || postPageReady) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const handle = InteractionManager.runAfterInteractions(() => {
+      timer = setTimeout(() => setPostPageReady(true), 250);
+    });
+    return () => {
+      handle.cancel();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [page1Ready, postPageReady]);
+
   const { data: availableFilters } = useAvailableItemFilters(
     collectionId,
-    !!collection && !isStreaming && (flatData.length > 0 || !itemsPending),
+    !!collection &&
+      !isStreaming &&
+      (flatData.length > 0 || !itemsPending) &&
+      postPageReady,
   );
 
   useNavTimingStage("collection", collectionId, "content", !!collection);
@@ -768,7 +827,8 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
       !!api &&
       !!user?.Id &&
       filterScope === collectionId &&
-      flatData.length > 0,
+      flatData.length > 0 &&
+      postPageReady,
     staleTime: Freshness.libraryCount,
   });
   const { refreshing, onRefresh } = useManualRefresh(() => {
@@ -871,21 +931,27 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
   ]);
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 20 }).current;
   const pendingScrollTopRef = useRef(false);
+  const listResetKey = `${filterSignature}:${ranked ? quickList : "NEW"}:${selectedGenres.join(",")}:${selectedYears.join(",")}:${selectedTags.join(",")}`;
+  const prevListResetKeyRef = useRef(listResetKey);
   useEffect(() => {
-    if (!isStreaming) return;
+    if (prevListResetKeyRef.current === listResetKey) return;
+    prevListResetKeyRef.current = listResetKey;
     setJump(undefined);
     setPickerOpen(false);
     setActiveLetter(undefined);
     pendingJumpRef.current = undefined;
     flashListRef.current?.scrollToOffset({ offset: 0, animated: false });
     pendingScrollTopRef.current = true;
-  }, [filterSignature, isStreaming]);
+  }, [listResetKey]);
   useEffect(() => {
-    if (pendingScrollTopRef.current && !isFetching) {
+    if (
+      pendingScrollTopRef.current &&
+      !(ranked ? rankedFetching : isFetching)
+    ) {
       pendingScrollTopRef.current = false;
       flashListRef.current?.scrollToOffset({ offset: 0, animated: false });
     }
-  }, [isFetching, flatData]);
+  }, [isFetching, ranked, rankedFetching, flatData]);
 
   const pendingTileStyle = useMemo(
     () => ({
@@ -922,7 +988,7 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
         );
       }
       return (
-        <TouchableItemRouter key={item.Id} style={cell} item={item}>
+        <TouchableItemRouter style={cell} item={item}>
           <View style={column}>
             <ItemPoster item={item} width={posterWidth} />
             <ItemCardText item={item} />
@@ -960,12 +1026,19 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
     setQuickList((current) => (current === list ? "NEW" : list));
   }, []);
 
-  const handleOpenPicker = useCallback(() => setPickerOpen(true), []);
+  const handleOpenPicker = useCallback(() => {
+    enablePostPageNow();
+    setPickerOpen(true);
+  }, [enablePostPageNow]);
   const handleClosePicker = useCallback(() => setPickerOpen(false), []);
   const handleRetryAlphabet = useCallback(
     () => void refetchAlphabet(),
     [refetchAlphabet],
   );
+  const handleFilterBarTouchCapture = useCallback(() => {
+    enablePostPageNow();
+    return false;
+  }, [enablePostPageNow]);
 
   const handleHeaderLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -977,125 +1050,103 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
     [updateRailTop],
   );
 
+  const renderStringLabel = useCallback((item: string) => item.toString(), []);
+  const renderSortByLabel = useCallback(
+    (item: SortByOption) =>
+      isStreaming && item === SortByOption.PremiereDate
+        ? t("library.filters.release_date")
+        : sortOptions.find((i) => i.key === item)?.value || "",
+    [isStreaming, t],
+  );
+  const renderSortOrderLabel = useCallback(
+    (item: SortOrderOption) =>
+      isStreaming && sortBy[0] !== SortByOption.SortName
+        ? t(
+            item === SortOrderOption.Descending
+              ? "library.filters.newest_first"
+              : "library.filters.oldest_first",
+          )
+        : sortOrderOptions.find((i) => i.key === item)?.value || "",
+    [isStreaming, sortBy, t],
+  );
+
   const filterBar = useMemo(
     () => (
-      <FlatList
+      <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps='handled'
         contentContainerStyle={FILTER_BAR_CONTENT_STYLE}
-        data={[
-          {
-            key: "alphabet",
-            component: showAlphabet ? (
-              <Chip label='A–Z' accent={accent} onPress={handleOpenPicker} />
-            ) : null,
-          },
-          {
-            key: "reset",
-            component:
-              !isStreaming && hasActiveFilters ? (
-                <Chip
-                  label={t("library.filters.reset")}
-                  icon={<Feather name='x' size={13} color='white' />}
-                  onPress={resetCollectionFilters}
-                />
-              ) : null,
-          },
-          {
-            key: "genre",
-            component: !isStreaming ? (
-              <FilterButton
-                className='mr-1'
-                id={collectionId}
-                queryKey='genreFilter'
-                options={availableFilters?.Genres ?? []}
-                set={setSelectedGenres}
-                values={selectedGenres}
-                title={t("library.filters.genres")}
-                renderItemLabel={(item) => item.toString()}
-              />
-            ) : null,
-          },
-          {
-            key: "year",
-            component: !isStreaming ? (
-              <FilterButton
-                className='mr-1'
-                id={collectionId}
-                queryKey='yearFilter'
-                options={availableFilters?.Years ?? []}
-                set={setSelectedYears}
-                values={selectedYears}
-                title={t("library.filters.years")}
-                renderItemLabel={(item) => item.toString()}
-              />
-            ) : null,
-          },
-          {
-            key: "tags",
-            component: !isStreaming ? (
-              <FilterButton
-                className='mr-1'
-                id={collectionId}
-                queryKey='tagsFilter'
-                options={availableFilters?.Tags ?? []}
-                set={setSelectedTags}
-                values={selectedTags}
-                title={t("library.filters.tags")}
-                renderItemLabel={(item) => item.toString()}
-              />
-            ) : null,
-          },
-          {
-            key: "sortBy",
-            component: (
-              <FilterButton
-                className='mr-1'
-                id={collectionId}
-                queryKey='sortBy'
-                options={
-                  isStreaming ? STREAMING_SORT_BY_KEYS : ALL_SORT_BY_KEYS
-                }
-                set={handleSortByChange}
-                values={sortBy}
-                title={t("library.filters.sort_by")}
-                renderItemLabel={(item) =>
-                  isStreaming && item === SortByOption.PremiereDate
-                    ? t("library.filters.release_date")
-                    : sortOptions.find((i) => i.key === item)?.value || ""
-                }
-              />
-            ),
-          },
-          {
-            key: "sortOrder",
-            component: (
-              <FilterButton
-                className='mr-1'
-                id={collectionId}
-                queryKey='sortOrder'
-                options={SORT_ORDER_KEYS}
-                set={setSortOrder}
-                values={sortOrder}
-                title={t("library.filters.sort_order")}
-                renderItemLabel={(item) =>
-                  isStreaming && sortBy[0] !== SortByOption.SortName
-                    ? t(
-                        item === SortOrderOption.Descending
-                          ? "library.filters.newest_first"
-                          : "library.filters.oldest_first",
-                      )
-                    : sortOrderOptions.find((i) => i.key === item)?.value || ""
-                }
-              />
-            ),
-          },
-        ]}
-        renderItem={({ item }) => item.component}
-        keyExtractor={(item) => item.key}
-      />
+        onStartShouldSetResponderCapture={
+          postPageReady ? undefined : handleFilterBarTouchCapture
+        }
+      >
+        {showAlphabet ? (
+          <Chip label='A–Z' accent={accent} onPress={handleOpenPicker} />
+        ) : null}
+        {!isStreaming && hasActiveFilters ? (
+          <Chip
+            label={t("library.filters.reset")}
+            icon={RESET_ICON}
+            onPress={resetCollectionFilters}
+          />
+        ) : null}
+        {!isStreaming ? (
+          <FilterButton
+            id={collectionId}
+            queryKey='genreFilter'
+            options={availableFilters?.Genres ?? EMPTY_STRINGS}
+            set={setSelectedGenres}
+            values={selectedGenres}
+            title={t("library.filters.genres")}
+            renderItemLabel={renderStringLabel}
+          />
+        ) : null}
+        {!isStreaming ? (
+          <FilterButton
+            id={collectionId}
+            queryKey='yearFilter'
+            options={availableFilters?.Years ?? EMPTY_STRINGS}
+            set={setSelectedYears}
+            values={selectedYears}
+            title={t("library.filters.years")}
+            renderItemLabel={renderStringLabel}
+          />
+        ) : null}
+        {!isStreaming ? (
+          <FilterButton
+            id={collectionId}
+            queryKey='tagsFilter'
+            options={availableFilters?.Tags ?? EMPTY_STRINGS}
+            set={setSelectedTags}
+            values={selectedTags}
+            title={t("library.filters.tags")}
+            renderItemLabel={renderStringLabel}
+          />
+        ) : null}
+        <FilterButton
+          id={collectionId}
+          queryKey='sortBy'
+          options={isStreaming ? STREAMING_SORT_BY_KEYS : ALL_SORT_BY_KEYS}
+          set={handleSortByChange}
+          values={sortBy}
+          title={t("library.filters.sort_by")}
+          renderItemLabel={renderSortByLabel}
+        />
+        <FilterButton
+          id={collectionId}
+          queryKey='sortOrder'
+          options={SORT_ORDER_KEYS}
+          set={setSortOrder}
+          values={sortOrder}
+          title={t("library.filters.sort_order")}
+          renderItemLabel={renderSortOrderLabel}
+        />
+      </ScrollView>
     ),
     [
+      postPageReady,
+      handleFilterBarTouchCapture,
       collectionId,
       availableFilters,
       hasActiveFilters,
@@ -1111,6 +1162,9 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
       showAlphabet,
       accent,
       handleOpenPicker,
+      renderStringLabel,
+      renderSortByLabel,
+      renderSortOrderLabel,
       t,
     ],
   );
@@ -1226,12 +1280,13 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
   return (
     <View style={FLEX_ONE_STYLE}>
       <FlashList
-        // A fresh grid per list and filter, opening at the top. FlashList
-        // keeps the first visible title in place when its data changes
-        // (which keeps the place when earlier pages load), so switching
-        // POPULAR to TRENDING jumped down to wherever that title is in the
-        // new list, taking the buttons off screen (owner, 2026-10-17).
-        key={`${filterSignature}:${ranked ? quickList : "NEW"}`}
+        // Keep the FlashList mounted across quick-list / filter switches (no
+        // `key` remount tearing down StreamingServiceHeader SVG + cells).
+        // Disable MVCP only at offset 0 (no prepended pages) so POPULAR -> TRENDING
+        // stays pinned at top while A-Z jump upward pagination keeps its anchor.
+        maintainVisibleContentPosition={
+          jumpStart > 0 || hasPreviousPage ? undefined : COLLECTION_MVCP
+        }
         ref={flashListRef}
         ListEmptyComponent={
           itemsFailed ? (
@@ -1305,6 +1360,14 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
 const TVCollectionPage: React.FC<{ collectionId: string }> = ({
   collectionId,
 }) => {
+  const {
+    TVFilterButton,
+    TVPosterCard,
+    useScaledTVPosterSizes,
+    useTVItemActionModal,
+    useTVOptionModal,
+    ScreenOrientation,
+  } = tvCollectionModules!;
   const posterSizes = useScaledTVPosterSizes();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
@@ -1410,11 +1473,13 @@ const TVCollectionPage: React.FC<{ collectionId: string }> = ({
     setFilterScope(collectionId);
   }, [collectionId, collection, defaultSortBy, defaultSortOrder, filterScope]);
 
-  useFocusEffect(
-    useCallback(() => {
-      navigation.setOptions({ title: collection?.Name || "" });
-    }, [navigation, collection?.Name]),
-  );
+  const lastTitleRef = useRef("");
+  useEffect(() => {
+    const nextTitle = collection?.Name || "";
+    if (lastTitleRef.current === nextTitle) return;
+    lastTitleRef.current = nextTitle;
+    navigation.setOptions({ title: nextTitle });
+  }, [navigation, collection?.Name]);
 
   const hasActiveFilters =
     selectedGenres.length > 0 ||

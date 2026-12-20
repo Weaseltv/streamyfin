@@ -30,12 +30,12 @@ export const PendingAccountSaveModal: React.FC = () => {
     if (!user && pending) setPending(null);
   }, [user, pending, setPending]);
 
-  if (Platform.isTV) return null;
+  if (Platform.isTV || !pending || !user) return null;
 
   return (
     <SaveAccountModal
-      visible={!!pending && !!user}
-      username={user?.Name ?? ""}
+      visible
+      username={user.Name ?? ""}
       onClose={() => setPending(null)}
       onSave={(securityType, pinCode) => {
         const serverName = pending?.serverName;

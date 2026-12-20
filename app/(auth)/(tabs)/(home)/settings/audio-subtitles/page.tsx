@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Platform } from "react-native";
+import { InteractionManager, Platform } from "react-native";
 import { AudioToggles } from "@/components/settings/AudioToggles";
 import { MediaProvider, useMedia } from "@/components/settings/MediaContext";
 import { MpvSubtitleSettings } from "@/components/settings/MpvSubtitleSettings";
@@ -7,6 +7,8 @@ import { SettingsScrollPage } from "@/components/settings/SettingsLook";
 import { SubtitleToggles } from "@/components/settings/SubtitleToggles";
 import { useDismissKeyboardOnLeave } from "@/hooks/useDismissKeyboardOnLeave";
 import { useNavTimingStage } from "@/utils/navTiming";
+
+const IS_ANDROID_PHONE = Platform.OS === "android" && !Platform.isTV;
 
 function AudioSubtitlesTimingProbe() {
   const { isReady } = useMedia();
@@ -21,6 +23,16 @@ export default function AudioSubtitlesPage() {
 
   useEffect(() => {
     if (showBelowFold) return;
+    if (Platform.OS === "android") {
+      let cancelled = false;
+      const task = InteractionManager.runAfterInteractions(() => {
+        if (!cancelled) setShowBelowFold(true);
+      });
+      return () => {
+        cancelled = true;
+        task.cancel();
+      };
+    }
     const raf = requestAnimationFrame(() => setShowBelowFold(true));
     return () => cancelAnimationFrame(raf);
   }, [showBelowFold]);
@@ -30,7 +42,7 @@ export default function AudioSubtitlesPage() {
       <MediaProvider>
         <AudioSubtitlesTimingProbe />
         <AudioToggles />
-        <SubtitleToggles />
+        <SubtitleToggles showExtended={!IS_ANDROID_PHONE || showBelowFold} />
         {showBelowFold && <MpvSubtitleSettings />}
       </MediaProvider>
     </SettingsScrollPage>

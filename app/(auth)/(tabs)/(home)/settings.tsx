@@ -1,9 +1,10 @@
 import type { PublicSystemInfo } from "@jellyfin/sdk/lib/generated-client/models";
 import { getLocalizationApi, getSystemApi } from "@jellyfin/sdk/lib/utils/api";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
+import { useFocusEffect } from "expo-router";
 import { t } from "i18next";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { InteractionManager, Platform } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { ListGroup } from "@/components/list/ListGroup";
@@ -25,6 +26,7 @@ import {
   requestsTabVisibleAtom,
 } from "@/utils/atoms/requestStatus";
 import { useSetting } from "@/utils/atoms/settings";
+import { scheduleSettingsSubpageModuleWarm } from "@/utils/idleModuleWarm";
 import { storage } from "@/utils/mmkv";
 import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
 import {
@@ -103,7 +105,7 @@ function RequestNotificationsSection() {
 }
 
 // Mobile settings component
-function SettingsMobile() {
+const SettingsMobile = memo(function SettingsMobile() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const api = useAtomValue(apiAtom);
@@ -113,8 +115,32 @@ function SettingsMobile() {
   useNavTimingStage("settings", "hub", "content", true);
   useNavTimingStage("settings", "hub", "full", true);
 
+  // Warm the 4 Settings subpage JS modules at idle on Android phones so tapping
+  // any Settings row avoids cold `inlineRequires` evaluation; cancel on blur/unmount.
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "android" || Platform.isTV) return;
+      let cancelled = false;
+      const cancelWarm = scheduleSettingsSubpageModuleWarm(() => !cancelled);
+      return () => {
+        cancelled = true;
+        cancelWarm();
+      };
+    }, []),
+  );
+
   useEffect(() => {
     if (showBelowFold) return;
+    if (Platform.OS === "android") {
+      let cancelled = false;
+      const task = InteractionManager.runAfterInteractions(() => {
+        if (!cancelled) setShowBelowFold(true);
+      });
+      return () => {
+        cancelled = true;
+        task.cancel();
+      };
+    }
     const raf = requestAnimationFrame(() => setShowBelowFold(true));
     return () => cancelAnimationFrame(raf);
   }, [showBelowFold]);
@@ -148,6 +174,23 @@ function SettingsMobile() {
     };
   }, [api, isOffline, queryClient]);
 
+  const openPlayback = useCallback(() => {
+    markNavStart("settings-playback", "page");
+    router.push("/settings/playback-controls/page");
+  }, [router]);
+  const openAudio = useCallback(() => {
+    markNavStart("settings-audio", "page");
+    router.push("/settings/audio-subtitles/page");
+  }, [router]);
+  const openAppearance = useCallback(() => {
+    markNavStart("settings-appearance", "page");
+    router.push("/settings/appearance/page");
+  }, [router]);
+  const openLogs = useCallback(() => {
+    markNavStart("settings-logs", "page");
+    router.push("/settings/logs/page");
+  }, [router]);
+
   // The WeaselTV app's Settings (owner mockup, 2026-12-03): Help, Quick
   // Connect, the Status card, then the settings, Storage, About and Log out.
   // The title is the stack header (`settingsScreenOptions`).
@@ -163,28 +206,19 @@ function SettingsMobile() {
 
       <ListGroup title={t("home.settings.categories.title")} accent={ACCENT}>
         <ListItem
-          onPress={() => {
-            markNavStart("settings-playback", "page");
-            router.push("/settings/playback-controls/page");
-          }}
+          onPress={openPlayback}
           icon='play-circle-outline'
           showArrow
           title={t("home.settings.playback_controls.title")}
         />
         <ListItem
-          onPress={() => {
-            markNavStart("settings-audio", "page");
-            router.push("/settings/audio-subtitles/page");
-          }}
+          onPress={openAudio}
           icon='chatbox-ellipses-outline'
           showArrow
           title={t("home.settings.audio_subtitles.title")}
         />
         <ListItem
-          onPress={() => {
-            markNavStart("settings-appearance", "page");
-            router.push("/settings/appearance/page");
-          }}
+          onPress={openAppearance}
           icon='text-outline'
           showArrow
           title={t("home.settings.appearance.title")}
@@ -194,10 +228,7 @@ function SettingsMobile() {
             deep-links straight to the Streamystats plugin page, and the
             first-launch intro still shows itself via hasShownIntro. */}
         <ListItem
-          onPress={() => {
-            markNavStart("settings-logs", "page");
-            router.push("/settings/logs/page");
-          }}
+          onPress={openLogs}
           icon='list-outline'
           showArrow
           title={t("home.settings.logs.logs_title")}
@@ -215,7 +246,7 @@ function SettingsMobile() {
       )}
     </SettingsScrollPage>
   );
-}
+});
 
 export default function settings() {
   // Use TV settings component on TV platforms

@@ -6,6 +6,7 @@ import {
   commonScreenOptions,
   neonRootScreenOptions,
   nestedTabPageScreenOptions,
+  stackScreenListeners,
   stackScreenOptions,
 } from "@/components/stacks/NestedTabPageStack";
 import { ItemNavigationProvider } from "@/providers/ItemNavigationProvider";
@@ -38,7 +39,10 @@ export default function RequestsLayout() {
 function TabStack() {
   const { t } = useTranslation();
   return (
-    <Stack screenOptions={stackScreenOptions}>
+    <Stack
+      screenOptions={stackScreenOptions}
+      screenListeners={stackScreenListeners}
+    >
       <Stack.Screen
         name='index'
         options={{ ...neonRootScreenOptions, title: t("tabs.requests") }}

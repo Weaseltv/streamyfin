@@ -22,14 +22,19 @@ import {
   warmTitleIndexInMemory,
 } from "@/hooks/useTitleSearch";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { requestsTabVisibleAtom } from "@/utils/atoms/requestStatus";
+import {
+  confirmedPolicyUserAtom,
+  requestsTabVisibleAtom,
+} from "@/utils/atoms/requestStatus";
 import { effectiveSettingsAtom } from "@/utils/atoms/settings";
 import {
   startupReadySessionAtom,
   startupSessionKey,
 } from "@/utils/atoms/startupReady";
+import { scheduleIdlePhoneRouteModuleWarm } from "@/utils/idleModuleWarm";
 import {
   cachedJustWatchLists,
+  cachedServiceCodes,
   JUSTWATCH_STREAMING_PREFS,
 } from "@/utils/justWatchLists";
 import { storage } from "@/utils/mmkv";
@@ -44,14 +49,21 @@ import { streamingCollectionPage0QueryOptions } from "@/utils/streamingCollectio
 import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
 
 const TIER_1_DELAY_MS = 300;
-const TIER_2_DELAY_MS = 700;
-const TIER_3_DELAY_MS = 1800;
+const TIER_2_DELAY_MS = 650;
+const TAB_PRELOAD_DELAY_MS = 850;
+const MODULE_WARM_DELAY_MS = 950;
+const TIER_3_DELAY_MS = 1600;
+const ANDROID_TAB_PRELOAD_STAGGER_MS = 200;
+const ANDROID_MODULE_WARM_STAGGER_MS = 50;
 
 const ADULT_CONTINUE_BATCH_SIZE = 4;
 const KID_CONTINUE_BATCH_SIZE = 2;
 const TOP_ARTWORK_COUNT = 2;
 const TOP_STREAMING_SERVICES_COUNT = 3;
+const STREAMING_SERVICES_CONCURRENCY = 2;
 const LIBRARY_COUNT_CONCURRENCY = 2;
+const IDLE_ARTWORK_CACHE_POLICY =
+  Platform.OS === "android" ? ("disk" as const) : ("memory-disk" as const);
 
 const _KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
 
@@ -106,6 +118,7 @@ export function useHomeIdlePrefetch({
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
   const startupReadySession = useAtomValue(startupReadySessionAtom);
+  const confirmedPolicyUser = useAtomValue(confirmedPolicyUserAtom);
   const queryClient = useQueryClient();
   const store = useStore();
   const navigation = useNavigation();
@@ -120,17 +133,36 @@ export function useHomeIdlePrefetch({
   const sessionKey = startupSessionKey(basePath, userId);
   const startupReady = !!sessionKey && startupReadySession === sessionKey;
 
+  // Strictly gate phone idle prefetch behind server-confirmed policy so:
+  // 1) Optimistic boot's 1-RTT `preparePhoneProfile` (`getCurrentUser` +
+  //    `readPreferences`) owns exclusive HTTP/2 + JS-thread bandwidth, and
+  // 2) Adult prefetch/tab preloads/module warms are strictly fail-closed until
+  //    the server confirms this session's parental-rating policy.
+  // Depend on primitives so distinct `UserDto` object references written by
+  // `JellyfinProvider` and `RequestPolicyRunner` never abort/restart warmers.
+  const policyConfirmed = Platform.isTV || confirmedPolicyUser !== null;
+  const policyIsKid = confirmedPolicyUser?.Policy?.MaxParentalRating != null;
+
   useEffect(() => {
     if (Platform.isTV) return;
-    if (!enabled || !aboveFoldSettled || !startupReady) return;
+    if (!enabled || !aboveFoldSettled || !startupReady || !policyConfirmed)
+      return;
     if (!api || !user || !userId || !basePath || !sessionKey) return;
     if (!onlineManager.isOnline()) return;
 
     const controller = new AbortController();
     const { signal } = controller;
     const timers: ReturnType<typeof setTimeout>[] = [];
+    const interactionHandles: ReturnType<
+      typeof InteractionManager.runAfterInteractions
+    >[] = [];
+    let cancelModuleWarm: (() => void) | null = null;
+    let warmedStreamingServices = false;
     const kidMode =
-      isKid || isPhoneKid(user) || user.Policy?.MaxParentalRating != null;
+      isKid ||
+      isPhoneKid(user) ||
+      user.Policy?.MaxParentalRating != null ||
+      policyIsKid;
 
     const isStillValid = (): boolean =>
       !signal.aborted &&
@@ -169,7 +201,11 @@ export function useHomeIdlePrefetch({
 
       for (const item of top.slice(0, TOP_ARTWORK_COUNT)) {
         for (const uri of titlePageArtworkUris(api, item)) {
-          void prefetchServerImage(uri, basePath).catch(() => undefined);
+          void prefetchServerImage(
+            uri,
+            basePath,
+            IDLE_ARTWORK_CACHE_POLICY,
+          ).catch(() => undefined);
         }
       }
       // Kid titles use `gcTime: 0` (evicted immediately when unmounted), so
@@ -202,7 +238,11 @@ export function useHomeIdlePrefetch({
 
       for (const item of top.slice(0, TOP_ARTWORK_COUNT)) {
         for (const uri of titlePageArtworkUris(api, item)) {
-          void prefetchServerImage(uri, basePath).catch(() => undefined);
+          void prefetchServerImage(
+            uri,
+            basePath,
+            IDLE_ARTWORK_CACHE_POLICY,
+          ).catch(() => undefined);
         }
       }
 
@@ -244,14 +284,54 @@ export function useHomeIdlePrefetch({
       }
     };
 
+    const warmTopStreamingServices = async () => {
+      if (!isStillValid()) return;
+      const streamingServices =
+        queryClient.getQueryData<BaseItemDto[]>([
+          "home",
+          "streaming",
+          basePath,
+          userId,
+        ]) ?? [];
+      const queue = streamingServices
+        .slice(0, TOP_STREAMING_SERVICES_COUNT)
+        .filter((service): service is BaseItemDto & { Id: string } =>
+          Boolean(service.Id),
+        );
+      if (queue.length === 0) return;
+      warmedStreamingServices = true;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < queue.length && isStillValid()) {
+          const service = queue[cursor++];
+          try {
+            await queryClient.prefetchInfiniteQuery(
+              streamingCollectionPage0QueryOptions(api, userId, service.Id),
+            );
+          } catch {
+            // Ignore individual service warm errors.
+          }
+        }
+      };
+      const count = Math.min(STREAMING_SERVICES_CONCURRENCY, queue.length);
+      await Promise.all(Array.from({ length: count }, worker));
+    };
+
     const runAdultTier2 = async () => {
       if (!isStillValid()) return;
       const settings = store.get(effectiveSettingsAtom);
 
-      // 1) Pre-warm JustWatch streaming rankings (1 tiny prefs call shared by every service page).
+      // 1) Pre-warm JustWatch streaming rankings & server service codes (shared by every service page).
       void cachedJustWatchLists(api, userId, JUSTWATCH_STREAMING_PREFS).catch(
         () => undefined,
       );
+      void queryClient
+        .prefetchQuery({
+          queryKey: ["streaming-service-codes", basePath, userId],
+          queryFn: () => cachedServiceCodes(api, userId),
+          staleTime: Freshness.catalog,
+        })
+        .catch(() => undefined);
 
       // 2) Pre-warm Watchlist page 0.
       void queryClient
@@ -283,7 +363,12 @@ export function useHomeIdlePrefetch({
         .prefetchQuery(sessionsQueryOptions(api, user))
         .catch(() => undefined);
 
-      // 5) Visible library counts (concurrency 2, only when showStats !== false).
+      // 5) Promoted Top 3 Streaming Services page 0 (concurrency 2, user's row
+      // order) so Netflix & Prime Video are warm within ~1.2s of Home paint.
+      await warmTopStreamingServices();
+      if (!isStillValid()) return;
+
+      // 6) Visible library counts (concurrency 2, only when showStats !== false).
       const views = userViewsRef.current;
       if (settings.libraryOptions?.showStats !== false && views?.length) {
         const queue = views.filter((library) => Boolean(library.Id));
@@ -305,36 +390,56 @@ export function useHomeIdlePrefetch({
       }
     };
 
+    const runAdultTabPreloads = () => {
+      if (!isStillValid()) return;
+      // Preload persistent adult tabs (`(requests)` ONLY when visible for this
+      // adult), scheduled independently so slow background network work never
+      // delays tab mounting. On Android, stagger by 200ms inside
+      // runAfterInteractions to avoid a post-load JS freeze.
+      const parent = navigation.getParent?.() as
+        | { preload?: (name: string) => void }
+        | undefined;
+      if (typeof parent?.preload !== "function") return;
+      const tabsToPreload = ["(search)", "(libraries)", "(favorites)"];
+      if (store.get(requestsTabVisibleAtom)) {
+        tabsToPreload.push("(requests)");
+      }
+      if (Platform.OS === "android") {
+        tabsToPreload.forEach((tab, index) => {
+          scheduleTimer(index * ANDROID_TAB_PRELOAD_STAGGER_MS, () => {
+            const handle = InteractionManager.runAfterInteractions(() => {
+              if (!isStillValid()) return;
+              try {
+                parent.preload?.(tab);
+              } catch {
+                // Navigator may not support preload in current state.
+              }
+            });
+            interactionHandles.push(handle);
+          });
+        });
+      } else {
+        try {
+          for (const tab of tabsToPreload) {
+            parent.preload(tab);
+          }
+        } catch {
+          // Navigator may not support preload in current state.
+        }
+      }
+    };
+
     const runAdultTier3 = async () => {
       if (!isStillValid()) return;
       const settings = store.get(effectiveSettingsAtom);
 
-      // 1) Top 3 Streaming Services page 0 (24 items each, concurrency 1, user's row order).
-      const streamingServices =
-        queryClient.getQueryData<BaseItemDto[]>([
-          "home",
-          "streaming",
-          basePath,
-          userId,
-        ]) ?? [];
-      for (const service of streamingServices.slice(
-        0,
-        TOP_STREAMING_SERVICES_COUNT,
-      )) {
+      // Catch Top 3 Streaming Services if the Home row hadn't settled yet at Tier 2.
+      if (!warmedStreamingServices) {
+        await warmTopStreamingServices();
         if (!isStillValid()) return;
-        if (!service.Id) continue;
-        try {
-          await queryClient.prefetchInfiniteQuery(
-            streamingCollectionPage0QueryOptions(api, userId, service.Id),
-          );
-        } catch {
-          // Ignore individual service warm errors.
-        }
       }
 
-      if (!isStillValid()) return;
-
-      // 2) Refresh Search title index in background ONLY if missing or >6h stale.
+      // 1) Refresh Search title index in background ONLY if missing or >6h stale.
       if (settings.searchEngine === "Jellyfin") {
         await prefetchTitleIndexIfStale(queryClient, api, user, signal).catch(
           () => undefined,
@@ -343,26 +448,7 @@ export function useHomeIdlePrefetch({
 
       if (!isStillValid()) return;
 
-      // 3) Preload persistent adult tabs (`(requests)` ONLY when visible for this adult).
-      const parent = navigation.getParent?.() as
-        | { preload?: (name: string) => void }
-        | undefined;
-      if (typeof parent?.preload === "function") {
-        try {
-          parent.preload("(libraries)");
-          parent.preload("(favorites)");
-          parent.preload("(search)");
-          if (store.get(requestsTabVisibleAtom)) {
-            parent.preload("(requests)");
-          }
-        } catch {
-          // Navigator may not support preload in current state.
-        }
-      }
-
-      if (!isStillValid()) return;
-
-      // 4) Serialized warm of top 4 everyday library landings (concurrency 1).
+      // 2) Serialized warm of top 4 everyday library landings (concurrency 1).
       const viewsToWarm = prioritizeLibrariesForWarm(
         userViewsRef.current ?? [],
       );
@@ -393,13 +479,21 @@ export function useHomeIdlePrefetch({
       const parent = navigation.getParent?.() as
         | { preload?: (name: string) => void }
         | undefined;
-      if (typeof parent?.preload === "function") {
+      if (typeof parent?.preload !== "function") return;
+      const preloadSearch = () => {
+        if (!isStillValid()) return;
         try {
           // Only `(search)` is kid-visible; never preload adult tabs.
-          parent.preload("(search)");
+          parent.preload?.("(search)");
         } catch {
           // Navigator may not support preload in current state.
         }
+      };
+      if (Platform.OS === "android") {
+        const handle = InteractionManager.runAfterInteractions(preloadSearch);
+        interactionHandles.push(handle);
+      } else {
+        preloadSearch();
       }
     };
 
@@ -409,9 +503,18 @@ export function useHomeIdlePrefetch({
         scheduleTimer(TIER_1_DELAY_MS, () => {
           void runKidTier1();
         });
-        scheduleTimer(TIER_3_DELAY_MS, () => {
+        scheduleTimer(TAB_PRELOAD_DELAY_MS, () => {
           runKidTabPreload();
         });
+        if (Platform.OS === "android") {
+          scheduleTimer(MODULE_WARM_DELAY_MS, () => {
+            cancelModuleWarm?.();
+            cancelModuleWarm = scheduleIdlePhoneRouteModuleWarm(isStillValid, {
+              kidMode: true,
+              staggerMs: ANDROID_MODULE_WARM_STAGGER_MS,
+            });
+          });
+        }
         return;
       }
 
@@ -421,6 +524,18 @@ export function useHomeIdlePrefetch({
       scheduleTimer(TIER_2_DELAY_MS, () => {
         void runAdultTier2();
       });
+      scheduleTimer(TAB_PRELOAD_DELAY_MS, () => {
+        runAdultTabPreloads();
+      });
+      if (Platform.OS === "android") {
+        scheduleTimer(MODULE_WARM_DELAY_MS, () => {
+          cancelModuleWarm?.();
+          cancelModuleWarm = scheduleIdlePhoneRouteModuleWarm(isStillValid, {
+            kidMode: false,
+            staggerMs: ANDROID_MODULE_WARM_STAGGER_MS,
+          });
+        });
+      }
       scheduleTimer(TIER_3_DELAY_MS, () => {
         void runAdultTier3();
       });
@@ -428,7 +543,12 @@ export function useHomeIdlePrefetch({
 
     return () => {
       controller.abort();
+      cancelModuleWarm?.();
+      cancelModuleWarm = null;
       interactionHandle.cancel();
+      for (const handle of interactionHandles) {
+        handle.cancel();
+      }
       for (const id of timers) {
         clearTimeout(id);
       }
@@ -437,6 +557,8 @@ export function useHomeIdlePrefetch({
     enabled,
     aboveFoldSettled,
     startupReady,
+    policyConfirmed,
+    policyIsKid,
     api,
     user,
     userId,

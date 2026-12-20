@@ -138,6 +138,55 @@ export const useDismissedNextUp = () => {
 };
 
 /**
+ * Imperative undismiss hook with zero subscriptions, queries, or Set
+ * allocations on mount. Reads `apiAtom`, `userAtom`, and `dismissedNextUpAtom`
+ * lazily only when invoked (e.g., from `usePlayMedia` and `useMarkAsPlayed`).
+ */
+export const useUndismissNextUp = () => {
+  const store = useStore();
+  const queryClient = useQueryClient();
+
+  return useCallback(
+    async (seriesId: string | null | undefined) => {
+      if (!seriesId) return;
+      const api = store.get(apiAtom);
+      const userId = store.get(userAtom)?.Id ?? "";
+      if (!api || !userId) return;
+
+      const stillOwns = () =>
+        store.get(apiAtom) === api && store.get(userAtom)?.Id === userId;
+
+      if (!stillOwns()) throw new Error("Account changed");
+      // Finish any legacy import before a restore, so it cannot be re-added later.
+      const migrated = imported.get(api) ?? new Set<string>();
+      const legacy = migrated.has(userId)
+        ? []
+        : (store.get(dismissedNextUpAtom)[userId] ?? []);
+      await loadDismissals(api, userId, legacy);
+      migrated.add(userId);
+      imported.set(api, migrated);
+      if (legacy.length) {
+        store.set(dismissedNextUpAtom, (previous) => ({
+          ...previous,
+          [userId]: (previous[userId] ?? []).filter(
+            (id) => !legacy.includes(id),
+          ),
+        }));
+      }
+      if (!stillOwns()) throw new Error("Account changed");
+      const value = await setDismissed(api, userId, seriesId, false);
+      if (stillOwns()) {
+        queryClient.setQueryData<NextUpDismissals>(
+          dismissedNextUpQueryKey(api.basePath, userId),
+          value,
+        );
+      }
+    },
+    [store, queryClient],
+  );
+};
+
+/**
  * Home owns one foreground subscription; other hook callers share its query.
  * Does NOT call `useDismissedNextUp()` a second time or refetch on initial
  * mount (`useDismissedNextUp` already handles mount fetch), throttles focus

@@ -52,22 +52,41 @@ export interface PendingDownload {
 
 const PENDING_DOWNLOADS_KEY = "downloads.pending.v1.json";
 
+// In-memory cache invalidated on every write so progress events (every 500ms)
+// and reconciliation lookups don't repeatedly JSON.parse MMKV.
+let cachedRecords: Record<string, PendingDownload> | null = null;
+let cachedList: PendingDownload[] | null = null;
+
 function readAll(): Record<string, PendingDownload> {
+  if (cachedRecords !== null) {
+    return cachedRecords;
+  }
   const raw = storage.getString(PENDING_DOWNLOADS_KEY);
-  if (!raw) return {};
+  if (!raw) {
+    cachedRecords = {};
+    return cachedRecords;
+  }
   try {
-    return JSON.parse(raw) as Record<string, PendingDownload>;
+    cachedRecords = JSON.parse(raw) as Record<string, PendingDownload>;
+    return cachedRecords;
   } catch {
-    return {};
+    cachedRecords = {};
+    return cachedRecords;
   }
 }
 
 function writeAll(records: Record<string, PendingDownload>): void {
+  cachedRecords = null;
+  cachedList = null;
   storage.set(PENDING_DOWNLOADS_KEY, JSON.stringify(records));
+  cachedRecords = records;
 }
 
 export function getPendingDownloads(): PendingDownload[] {
-  return Object.values(readAll());
+  if (cachedList === null) {
+    cachedList = Object.values(readAll());
+  }
+  return cachedList;
 }
 
 export function getPendingDownloadForEvent(nativeItemId: string | undefined) {
@@ -81,9 +100,7 @@ export function getPendingDownload(
 }
 
 export function savePendingDownload(record: PendingDownload): void {
-  const records = readAll();
-  records[record.itemId] = record;
-  writeAll(records);
+  writeAll({ ...readAll(), [record.itemId]: record });
 }
 
 export function updatePendingDownload(
@@ -93,15 +110,15 @@ export function updatePendingDownload(
   const records = readAll();
   const existing = records[itemId];
   if (!existing) return;
-  records[itemId] = { ...existing, ...patch };
-  writeAll(records);
+  writeAll({ ...records, [itemId]: { ...existing, ...patch } });
 }
 
 export function removePendingDownload(itemId: string): void {
   const records = readAll();
   if (!(itemId in records)) return;
-  delete records[itemId];
-  writeAll(records);
+  const next = { ...records };
+  delete next[itemId];
+  writeAll(next);
 }
 
 /** URI of the video file a pending download writes to (derived, never stored). */

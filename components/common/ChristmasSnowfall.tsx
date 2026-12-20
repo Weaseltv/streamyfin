@@ -1,6 +1,12 @@
 import { useAtomValue } from "jotai";
 import { memo, useEffect, useMemo, useState } from "react";
-import { AccessibilityInfo, AppState, StyleSheet, View } from "react-native";
+import {
+  AccessibilityInfo,
+  AppState,
+  InteractionManager,
+  StyleSheet,
+  View,
+} from "react-native";
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -9,6 +15,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useChristmas } from "@/components/common/Christmas";
 import { useNativePlayer } from "@/providers/NativePlayerProvider";
+import { startupReadySessionAtom } from "@/utils/atoms/startupReady";
 import {
   MAX_MOBILE_SNOWFLAKES,
   type Snowflake,
@@ -155,10 +162,38 @@ function ActiveSnowfall() {
   );
 }
 
+const STARTUP_SETTLE_MS = 600;
+
 export function ChristmasSnowfall() {
+  const christmas = useChristmas();
   const isPlayerRoute = useAtomValue(isPlayerRouteAtom);
+  const startupReadySession = useAtomValue(startupReadySessionAtom);
   const { isActive } = useNativePlayer();
-  return useChristmas() && !isActive && !isPlayerRoute ? (
+  const [startupSettled, setStartupSettled] = useState(false);
+
+  useEffect(() => {
+    if (!christmas || startupReadySession === null) {
+      setStartupSettled(false);
+      return;
+    }
+    let cancelled = false;
+    let interactionHandle: ReturnType<
+      typeof InteractionManager.runAfterInteractions
+    > | null = null;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      interactionHandle = InteractionManager.runAfterInteractions(() => {
+        if (!cancelled) setStartupSettled(true);
+      });
+    }, STARTUP_SETTLE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      interactionHandle?.cancel();
+    };
+  }, [christmas, startupReadySession]);
+
+  return christmas && startupSettled && !isActive && !isPlayerRoute ? (
     <ActiveSnowfall />
   ) : null;
 }

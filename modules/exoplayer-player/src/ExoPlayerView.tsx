@@ -1,14 +1,27 @@
 import { requireNativeView } from "expo";
 import * as React from "react";
 import { useImperativeHandle, useRef } from "react";
+import { Platform } from "react-native";
 
 import type {
   MpvPlayerViewProps,
   MpvPlayerViewRef,
 } from "@/modules/mpv-player";
 
-const NativeView: React.ComponentType<MpvPlayerViewProps & { ref?: any }> =
-  requireNativeView("ExoPlayer");
+type NativeExoView = React.ComponentType<MpvPlayerViewProps & { ref?: any }>;
+
+let cachedNativeView: NativeExoView | null | undefined;
+function getNativeView(): NativeExoView | null {
+  if (Platform.OS !== "android" || !Platform.isTV) return null;
+  if (cachedNativeView === undefined) {
+    try {
+      cachedNativeView = requireNativeView("ExoPlayer");
+    } catch {
+      cachedNativeView = null;
+    }
+  }
+  return cachedNativeView;
+}
 
 /**
  * ExoPlayer view wrapper. Exposes the same `MpvPlayerViewRef` interface as
@@ -126,6 +139,9 @@ export default React.forwardRef<MpvPlayerViewRef, MpvPlayerViewProps>(
         return await nativeRef.current?.getTechnicalInfo();
       },
     }));
+
+    const NativeView = getNativeView();
+    if (!NativeView) return null;
 
     return <NativeView ref={nativeRef} {...props} />;
   },

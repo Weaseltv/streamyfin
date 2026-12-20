@@ -7,7 +7,7 @@ import {
 } from "@gorhom/bottom-sheet";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList } from "@shopify/flash-list";
-import { useAtomValue } from "jotai";
+import { useAtomValue, useStore } from "jotai";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,6 +19,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { PageHead } from "@/components/common/PageHead";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { Text } from "@/components/common/Text";
+import { getItemNavigation } from "@/components/common/TouchableItemRouter";
 import ActiveDownloads from "@/components/downloads/ActiveDownloads";
 import { MovieCard } from "@/components/downloads/MovieCard";
 import { SeriesHeader, sortEpisodes } from "@/components/downloads/SeriesCard";
@@ -32,10 +33,13 @@ import {
   useDownloadActions,
 } from "@/providers/DownloadProvider";
 import type { DownloadedItem } from "@/providers/Downloads/types";
+import { userAtom } from "@/providers/JellyfinProvider";
 import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import { countEpisodes } from "@/utils/episodes";
 import { writeToLog } from "@/utils/log";
-import { useNavTimingStage } from "@/utils/navTiming";
+import { markNavTap, useNavTimingStage } from "@/utils/navTiming";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 
 const renderManageBackdrop = (props: BottomSheetBackdropProps) => (
   <BottomSheetBackdrop
@@ -209,7 +213,10 @@ export default function DownloadsPage() {
   useSetPageAccent(NeonBoard.volt);
   const { t } = useTranslation();
   const downloadedFiles = useCompletedDownloads();
-  const { deleteFileByType, deleteAllFiles } = useDownloadActions();
+  const { deleteFile, deleteItems, deleteFileByType, deleteAllFiles } =
+    useDownloadActions();
+  const confirmDelete = useConfirmDelete();
+  const store = useStore();
   const hasProcesses = useAtomValue(hasProcessesAtom);
   const router = useRouter();
 
@@ -434,6 +441,69 @@ export default function DownloadsPage() {
     setManageOpen(false);
   }, []);
 
+  const handleItemPress = useCallback(
+    (item: BaseItemDto) => {
+      const navigation = getItemNavigation(item, "(home)");
+      markNavTap(navigation);
+      if ("params" in navigation) {
+        router.push({
+          ...navigation,
+          params: { ...navigation.params, offline: "true" },
+        } as any);
+      } else {
+        router.push(navigation as any);
+      }
+    },
+    [router],
+  );
+
+  const handleItemLongPress = useCallback(
+    (item: BaseItemDto) => {
+      if (isPhoneKid(store.get(userAtom))) return;
+      confirmDelete({
+        title: item.Name ?? undefined,
+        onConfirm: () => {
+          if (item.Id) {
+            void deleteFile(item.Id);
+          }
+        },
+      });
+    },
+    [confirmDelete, deleteFile, store],
+  );
+
+  const handleSeriesPress = useCallback(
+    (items: BaseItemDto[]) => {
+      const seriesId = items[0]?.SeriesId;
+      if (!seriesId) return;
+      const navigation = {
+        pathname: "/series/[id]" as const,
+        params: { id: seriesId, offline: "true" },
+      };
+      markNavTap(navigation);
+      router.push(navigation as any);
+    },
+    [router],
+  );
+
+  const handleSeriesLongPress = useCallback(
+    (items: BaseItemDto[]) => {
+      if (isPhoneKid(store.get(userAtom))) return;
+      confirmDelete({
+        title: items[0]?.SeriesName ?? undefined,
+        message: t("player.episode_count", { count: countEpisodes(items) }),
+        onConfirm: () => {
+          void deleteItems(
+            items
+              .map((item) => item.Id)
+              .filter((id): id is string => id !== undefined),
+          );
+        },
+      });
+    },
+    [confirmDelete, deleteItems, store, t],
+  );
+
   const renderRow = useCallback(
     ({ item: row }: { item: DownloadRow }) => {
       switch (row.kind) {
@@ -454,14 +524,40 @@ export default function DownloadsPage() {
             />
           );
         case "item":
-          return <MovieCard item={row.item} sizeBytes={row.sizeBytes} />;
+          return (
+            <MovieCard
+              item={row.item}
+              sizeBytes={row.sizeBytes}
+              onPress={handleItemPress}
+              onLongPress={handleItemLongPress}
+            />
+          );
         case "series":
-          return <SeriesHeader items={row.items} />;
+          return (
+            <SeriesHeader
+              items={row.items}
+              onPress={handleSeriesPress}
+              onLongPress={handleSeriesLongPress}
+            />
+          );
         case "episode":
-          return <MovieCard item={row.item} sizeBytes={row.sizeBytes} />;
+          return (
+            <MovieCard
+              item={row.item}
+              sizeBytes={row.sizeBytes}
+              onPress={handleItemPress}
+              onLongPress={handleItemLongPress}
+            />
+          );
       }
     },
-    [t],
+    [
+      t,
+      handleItemPress,
+      handleItemLongPress,
+      handleSeriesPress,
+      handleSeriesLongPress,
+    ],
   );
 
   const listHeaderComponent = useMemo(

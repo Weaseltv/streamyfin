@@ -60,6 +60,9 @@ const CONTENT_STYLE_ARTWORK = {
   paddingVertical: 8,
 } as const;
 const HOME_MVCP = { disabled: true } as const;
+const RAIL_DRAW_DISTANCE = Platform.OS === "android" ? 120 : 250;
+const RAIL_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 const EMPTY_ITEMS: BaseItemDto[] = [];
 
 const railKeyExtractor = (item: BaseItemDto) => item.Id ?? "";
@@ -274,6 +277,8 @@ export const ScrollingCollectionList = memo<Props>(
               hasArtworkCards ? CONTENT_STYLE_ARTWORK : CONTENT_STYLE_DEFAULT
             }
             ItemSeparatorComponent={RailGap}
+            drawDistance={RAIL_DRAW_DISTANCE}
+            overrideProps={RAIL_OVERRIDE_PROPS}
             removeClippedSubviews={hasArtworkCards ? false : undefined}
           />
         ) : null}

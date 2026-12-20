@@ -1,14 +1,20 @@
+import { useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  pluginSettingsAtom,
+  useSetting,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
 export const KefinTweaksSettings = () => {
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const isEnabled = useSetting("useKefinTweaks") ?? false;
+  const updateSettings = useUpdateSettings();
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
   const { t } = useTranslation();
 
-  const isEnabled = settings?.useKefinTweaks ?? false;
   const locked = pluginSettings?.useKefinTweaks?.locked === true;
 
   return (

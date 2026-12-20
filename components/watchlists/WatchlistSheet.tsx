@@ -10,9 +10,11 @@ import React, {
   forwardRef,
   memo,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { TouchableOpacity, View } from "react-native";
@@ -342,61 +344,83 @@ const WatchlistSheetContent: React.FC<WatchlistSheetContentProps> = ({
   );
 };
 
-export const WatchlistSheet = forwardRef<WatchlistSheetRef, object>(
-  (_props, ref) => {
-    const bottomSheetModalRef = useRef<BottomSheetModal>(null);
-    const [currentItem, setCurrentItem] = React.useState<BaseItemDto | null>(
-      null,
-    );
-    const insets = useSafeAreaInsets();
+export interface WatchlistSheetProps {
+  /** When provided on initial mount, opens the sheet immediately for that item. */
+  initialItem?: BaseItemDto | null;
+}
 
-    useImperativeHandle(ref, () => ({
-      open: (item: BaseItemDto) => {
-        setCurrentItem(item);
-        bottomSheetModalRef.current?.present();
-      },
-      close: () => {
-        bottomSheetModalRef.current?.dismiss();
-      },
-    }));
+export const WatchlistSheet = forwardRef<
+  WatchlistSheetRef,
+  WatchlistSheetProps
+>(({ initialItem }, ref) => {
+  const bottomSheetModalRef = useRef<BottomSheetModal>(null);
+  const [hasOpened, setHasOpened] = useState(() => initialItem != null);
+  const [currentItem, setCurrentItem] = useState<BaseItemDto | null>(
+    () => initialItem ?? null,
+  );
+  const pendingPresentRef = useRef(initialItem != null);
+  const insets = useSafeAreaInsets();
 
-    const handleClose = useCallback(() => {
+  useEffect(() => {
+    if (hasOpened && pendingPresentRef.current && bottomSheetModalRef.current) {
+      pendingPresentRef.current = false;
+      bottomSheetModalRef.current.present();
+    }
+  }, [hasOpened]);
+
+  useImperativeHandle(ref, () => ({
+    open: (item: BaseItemDto) => {
+      setCurrentItem(item);
+      if (bottomSheetModalRef.current) {
+        bottomSheetModalRef.current.present();
+      } else {
+        pendingPresentRef.current = true;
+        setHasOpened(true);
+      }
+    },
+    close: () => {
       bottomSheetModalRef.current?.dismiss();
-    }, []);
+    },
+  }));
 
-    const renderBackdrop = useCallback(
-      (props: BottomSheetBackdropProps) => (
-        <BottomSheetBackdrop
-          {...props}
-          disappearsOnIndex={-1}
-          appearsOnIndex={0}
-          opacity={1}
-          style={[props.style, { backgroundColor: Scrims.modal }]}
-        />
-      ),
-      [],
-    );
+  const handleClose = useCallback(() => {
+    bottomSheetModalRef.current?.dismiss();
+  }, []);
 
-    return (
-      <BottomSheetModal
-        ref={bottomSheetModalRef}
-        enableDynamicSizing
-        maxDynamicContentSize={600}
-        backdropComponent={renderBackdrop}
-        handleIndicatorStyle={{ backgroundColor: "transparent" }}
-        backgroundStyle={{
-          backgroundColor: NeonBoard.card,
-          borderRadius: 0,
-          borderTopWidth: 1,
-          borderTopColor: NeonBoard.line2,
-        }}
-      >
-        <BottomSheetView style={{ paddingBottom: insets.bottom }}>
-          {currentItem && (
-            <WatchlistSheetContent item={currentItem} onClose={handleClose} />
-          )}
-        </BottomSheetView>
-      </BottomSheetModal>
-    );
-  },
-);
+  const renderBackdrop = useCallback(
+    (props: BottomSheetBackdropProps) => (
+      <BottomSheetBackdrop
+        {...props}
+        disappearsOnIndex={-1}
+        appearsOnIndex={0}
+        opacity={1}
+        style={[props.style, { backgroundColor: Scrims.modal }]}
+      />
+    ),
+    [],
+  );
+
+  if (!hasOpened) return null;
+
+  return (
+    <BottomSheetModal
+      ref={bottomSheetModalRef}
+      enableDynamicSizing
+      maxDynamicContentSize={600}
+      backdropComponent={renderBackdrop}
+      handleIndicatorStyle={{ backgroundColor: "transparent" }}
+      backgroundStyle={{
+        backgroundColor: NeonBoard.card,
+        borderRadius: 0,
+        borderTopWidth: 1,
+        borderTopColor: NeonBoard.line2,
+      }}
+    >
+      <BottomSheetView style={{ paddingBottom: insets.bottom }}>
+        {currentItem && (
+          <WatchlistSheetContent item={currentItem} onClose={handleClose} />
+        )}
+      </BottomSheetView>
+    </BottomSheetModal>
+  );
+});

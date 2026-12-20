@@ -125,7 +125,7 @@ async function readPreferences(profile: Parameters<typeof preferences>[0]) {
   return (
     await getDisplayPreferencesApi(profile.api).getDisplayPreferences(
       preferences(profile),
-      { timeout: 3_000 },
+      { timeout: 10_000 },
     )
   ).data;
 }
@@ -169,7 +169,7 @@ export async function preparePhoneProfile(
   const userPromise = hasUsableKnownUser
     ? Promise.resolve(knownUser)
     : getUserApi(api)
-        .getCurrentUser({ timeout: 5_000 })
+        .getCurrentUser({ timeout: 10_000 })
         .then((res) => res.data);
 
   // Fire adult PIN preferences in parallel with getCurrentUser (cutting 2 RTTs -> 1 RTT).

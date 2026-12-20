@@ -1,5 +1,5 @@
 import { ActivityIndicator, type ActivityIndicatorProps } from "react-native";
-import { usePageAccent } from "@/utils/atoms/pageAccent";
+import { useAccent } from "@/utils/atoms/pageAccent";
 
 interface Props extends ActivityIndicatorProps {}
 
@@ -8,7 +8,13 @@ interface Props extends ActivityIndicatorProps {}
  * use the 2pt accent loading line under the brand row (`NeonHeader loading`)
  * or a `LoadingLine`; this stays for buttons and small inline waits.
  */
-export const Loader: React.FC<Props> = ({ ...props }) => {
-  const accent = usePageAccent();
-  return <ActivityIndicator size={"small"} color={accent} {...props} />;
+export const Loader: React.FC<Props> = ({ color, ...props }) => {
+  const fallbackAccent = useAccent(color != null ? "" : null);
+  return (
+    <ActivityIndicator
+      size={"small"}
+      color={color ?? fallbackAccent}
+      {...props}
+    />
+  );
 };

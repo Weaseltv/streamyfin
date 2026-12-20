@@ -1,12 +1,12 @@
-import { Image } from "expo-image";
 import {
   createContext,
+  memo,
   type PropsWithChildren,
   useContext,
   useEffect,
   useState,
 } from "react";
-import { AppState, Platform, View } from "react-native";
+import { AppState, Image, Platform, View } from "react-native";
 import { isChristmas, untilCalendarCheck } from "@/utils/christmas";
 
 const supported =
@@ -51,23 +51,65 @@ const ornaments = {
   snow: require("@/assets/images/christmas/Snow.png"),
 };
 
+/** Exact rendered widths at height 26 (capped at 54) so `resizeMode='contain'` aligns flush right. */
+const ORNAMENT_MAX_WIDTH: Record<keyof typeof ornaments, number> = {
+  trees: 41,
+  holly: 40,
+  presents: 36,
+  snow: 54,
+};
+
+const LIGHTS_IMAGE = require("@/assets/images/christmas/Lights.png");
+const HAT_IMAGE = require("@/assets/images/christmas/Hat.png");
+
+const SPACER_VIEW_STYLE = { flex: 1, height: 0 } as const;
+const LIGHTS_STYLE = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  right: 0,
+  width: "auto",
+  height: 12,
+  pointerEvents: "none",
+} as const;
+const HAT_STYLE = {
+  position: "absolute",
+  top: -8,
+  left: 2,
+  width: 22,
+  height: 15,
+  pointerEvents: "none",
+} as const;
+const POSTER_SNOW_STYLE = {
+  position: "absolute",
+  top: -13,
+  left: 0,
+  width: 60,
+  height: 18,
+  pointerEvents: "none",
+} as const;
+
 // Absolute artwork inside a zero-basis spacer never takes width from the text.
-export function ChristmasSpacer({ art }: { art: keyof typeof ornaments }) {
+export const ChristmasSpacer = memo(function ChristmasSpacer({
+  art,
+}: {
+  art: keyof typeof ornaments;
+}) {
   if (!useChristmas()) return null;
   return (
     <View
       pointerEvents='none'
       accessibilityElementsHidden
-      style={{ flex: 1, height: 0 }}
+      style={SPACER_VIEW_STYLE}
     >
       <Image
         source={ornaments[art]}
-        contentFit='contain'
-        contentPosition='right'
+        fadeDuration={0}
+        resizeMode='contain'
         style={{
           position: "absolute",
           width: "100%",
-          maxWidth: 54,
+          maxWidth: ORNAMENT_MAX_WIDTH[art],
           height: 26,
           right: 0,
           bottom: -6,
@@ -75,41 +117,41 @@ export function ChristmasSpacer({ art }: { art: keyof typeof ornaments }) {
       />
     </View>
   );
-}
+});
 
-export function ChristmasLights() {
+export const ChristmasLights = memo(function ChristmasLights() {
   if (!useChristmas()) return null;
   return (
     <Image
       accessible={false}
-      pointerEvents='none'
-      source={require("@/assets/images/christmas/Lights.png")}
-      contentFit='fill'
-      style={{ position: "absolute", top: 0, left: 0, right: 0, height: 12 }}
+      fadeDuration={0}
+      source={LIGHTS_IMAGE}
+      resizeMode='stretch'
+      style={LIGHTS_STYLE}
     />
   );
-}
+});
 
-export function ChristmasHat() {
+export const ChristmasHat = memo(function ChristmasHat() {
   if (!useChristmas()) return null;
   return (
     <Image
       accessible={false}
-      pointerEvents='none'
-      source={require("@/assets/images/christmas/Hat.png")}
-      style={{ position: "absolute", top: -8, left: 2, width: 22, height: 15 }}
+      fadeDuration={0}
+      source={HAT_IMAGE}
+      style={HAT_STYLE}
     />
   );
-}
+});
 
-export function PosterSnow() {
+export const PosterSnow = memo(function PosterSnow() {
   if (!useChristmas()) return null;
   return (
     <Image
       accessible={false}
-      pointerEvents='none'
+      fadeDuration={0}
       source={ornaments.snow}
-      style={{ position: "absolute", top: -13, left: 0, width: 60, height: 18 }}
+      style={POSTER_SNOW_STYLE}
     />
   );
-}
+});

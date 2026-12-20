@@ -1,4 +1,4 @@
-import { PixelRatio } from "react-native";
+import * as ReactNative from "react-native";
 
 /**
  * Request widths we will ask the server for. Bucketing keeps the URL — and so
@@ -18,10 +18,18 @@ export const BACKDROP_QUALITY = 85;
  * The default everywhere used to be a flat 1000px regardless of display size,
  * so a 44pt channel logo pulled the same artwork as a full-bleed backdrop.
  * Modest oversampling is deliberate: it keeps images crisp on a 3× screen
- * without paying for the full source resolution.
+ * without paying for the full source resolution. On Android phones, cap DPR
+ * at 2.5× to cut JPEG transfer & decode 35–50% on 3×–3.75× panels while
+ * staying sharp.
  */
 export const imageWidthFor = (displayWidth: number): number => {
-  const physical = Math.ceil(displayWidth * PixelRatio.get());
+  const rawDpr = ReactNative.PixelRatio.get();
+  const platform = ReactNative.Platform;
+  const effectiveDpr =
+    platform?.OS === "android" && !platform?.isTV
+      ? Math.min(rawDpr, 2.5)
+      : rawDpr;
+  const physical = Math.ceil(displayWidth * effectiveDpr);
   return BUCKETS.find((bucket) => bucket >= physical) ?? BUCKETS.at(-1)!;
 };
 

@@ -1,5 +1,5 @@
-import { useNavigation } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useAtomValue } from "jotai";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Linking, View } from "react-native";
 import { toast } from "sonner-native";
@@ -26,35 +26,44 @@ import { useDismissKeyboardOnLeave } from "@/hooks/useDismissKeyboardOnLeave";
 import { useIntegrationHeaders } from "@/hooks/useIntegrationHeaders";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
 import { useServerUrlResolver } from "@/hooks/useServerUrlResolver";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  pluginSettingsAtom,
+  useSetting,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
+import { useStackHeaderRight } from "@/utils/customHeaderSlot";
 import { reachabilityProbe } from "@/utils/serverUrl/probes/reachability";
 
 export default function StreamystatsPage() {
   useDismissKeyboardOnLeave();
   const { t } = useTranslation();
-  const navigation = useNavigation();
 
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const savedServerUrl = useSetting("streamyStatsServerUrl");
+  const savedSearchEngine = useSetting("searchEngine");
+  const savedMovieRecs = useSetting("streamyStatsMovieRecommendations");
+  const savedSeriesRecs = useSetting("streamyStatsSeriesRecommendations");
+  const savedPromotedWatchlists = useSetting("streamyStatsPromotedWatchlists");
+  const savedHideWatchlistsTab = useSetting("hideWatchlistsTab");
+  const updateSettings = useUpdateSettings();
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
   const queryClient = useNetworkAwareQueryClient();
 
   // Local state for all editable fields
-  const [url, setUrl] = useState<string>(settings?.streamyStatsServerUrl || "");
+  const [url, setUrl] = useState<string>(savedServerUrl || "");
   const { resolveOptions } = useIntegrationHeaders("streamystats");
   const urlResolver = useServerUrlResolver(reachabilityProbe, resolveOptions);
   const [useForSearch, setUseForSearch] = useState<boolean>(
-    settings?.searchEngine === "Streamystats",
+    savedSearchEngine === "Streamystats",
   );
-  const [movieRecs, setMovieRecs] = useState<boolean>(
-    settings?.streamyStatsMovieRecommendations ?? false,
-  );
+  const [movieRecs, setMovieRecs] = useState<boolean>(savedMovieRecs ?? false);
   const [seriesRecs, setSeriesRecs] = useState<boolean>(
-    settings?.streamyStatsSeriesRecommendations ?? false,
+    savedSeriesRecs ?? false,
   );
   const [promotedWatchlists, setPromotedWatchlists] = useState<boolean>(
-    settings?.streamyStatsPromotedWatchlists ?? false,
+    savedPromotedWatchlists ?? false,
   );
   const [hideWatchlistsTab, setHideWatchlistsTab] = useState<boolean>(
-    settings?.hideWatchlistsTab ?? false,
+    savedHideWatchlistsTab ?? false,
   );
 
   const isUrlLocked = pluginSettings?.streamyStatsServerUrl?.locked === true;
@@ -69,9 +78,7 @@ export default function StreamystatsPage() {
     pluginSettings?.hideWatchlistsTab?.locked === true;
   // The input renders the locked admin URL; enablement must follow the same
   // effective value or every toggle stays disabled until local state syncs.
-  const effectiveUrl = isUrlLocked
-    ? (settings?.streamyStatsServerUrl ?? "")
-    : url;
+  const effectiveUrl = isUrlLocked ? (savedServerUrl ?? "") : url;
   const isStreamystatsEnabled = !!effectiveUrl;
 
   const onSave = useCallback(async () => {
@@ -110,18 +117,21 @@ export default function StreamystatsPage() {
     queryClient,
     t,
   ]);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
 
-  // Save, at the right of the Settings heading's back link.
-  useEffect(() => {
-    navigation.setOptions({
-      headerRight: () => (
-        <PluginHeaderSaveButton
-          label={t("home.settings.plugins.streamystats.save")}
-          onPress={onSave}
-        />
-      ),
-    });
-  }, [navigation, onSave, t]);
+  // Save, at the right of the Settings heading's back link via customHeaderSlot
+  // with a ref so editing fields never triggers navigation.setOptions or SettingsHeading re-renders.
+  useStackHeaderRight(
+    () => (
+      <PluginHeaderSaveButton
+        label={t("home.settings.plugins.streamystats.save")}
+        onPress={() => void onSaveRef.current()}
+      />
+    ),
+    [t],
+    { customHeader: true },
+  );
 
   const handleClearStreamystats = useCallback(() => {
     setUrl("");
@@ -146,8 +156,6 @@ export default function StreamystatsPage() {
   const handleOpenLink = () => {
     Linking.openURL("https://github.com/fredrikburmester/streamystats");
   };
-
-  if (!settings) return null;
 
   return (
     <SettingsScrollPage>
@@ -213,9 +221,7 @@ export default function StreamystatsPage() {
               drops the change. */}
           <SettingSwitch
             value={
-              searchLocked
-                ? settings?.searchEngine === "Streamystats"
-                : useForSearch
+              searchLocked ? savedSearchEngine === "Streamystats" : useForSearch
             }
             disabled={!isStreamystatsEnabled || searchLocked}
             onValueChange={setUseForSearch}
@@ -228,11 +234,7 @@ export default function StreamystatsPage() {
           disabledByAdmin={movieRecsLocked}
         >
           <SettingSwitch
-            value={
-              movieRecsLocked
-                ? (settings?.streamyStatsMovieRecommendations ?? false)
-                : movieRecs
-            }
+            value={movieRecsLocked ? (savedMovieRecs ?? false) : movieRecs}
             onValueChange={setMovieRecs}
             disabled={!isStreamystatsEnabled || movieRecsLocked}
           />
@@ -244,11 +246,7 @@ export default function StreamystatsPage() {
           disabledByAdmin={seriesRecsLocked}
         >
           <SettingSwitch
-            value={
-              seriesRecsLocked
-                ? (settings?.streamyStatsSeriesRecommendations ?? false)
-                : seriesRecs
-            }
+            value={seriesRecsLocked ? (savedSeriesRecs ?? false) : seriesRecs}
             onValueChange={setSeriesRecs}
             disabled={!isStreamystatsEnabled || seriesRecsLocked}
           />
@@ -262,7 +260,7 @@ export default function StreamystatsPage() {
           <SettingSwitch
             value={
               promotedWatchlistsLocked
-                ? (settings?.streamyStatsPromotedWatchlists ?? false)
+                ? (savedPromotedWatchlists ?? false)
                 : promotedWatchlists
             }
             onValueChange={setPromotedWatchlists}
@@ -276,7 +274,7 @@ export default function StreamystatsPage() {
           <SettingSwitch
             value={
               hideWatchlistsTabLocked
-                ? (settings?.hideWatchlistsTab ?? false)
+                ? (savedHideWatchlistsTab ?? false)
                 : hideWatchlistsTab
             }
             onValueChange={setHideWatchlistsTab}

@@ -1,5 +1,5 @@
-import { useNavigation } from "expo-router";
-import { useEffect, useState } from "react";
+import { useAtomValue } from "jotai";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Linking } from "react-native";
 import { toast } from "sonner-native";
@@ -25,17 +25,27 @@ import { useDismissKeyboardOnLeave } from "@/hooks/useDismissKeyboardOnLeave";
 import { useIntegrationHeaders } from "@/hooks/useIntegrationHeaders";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
 import { useServerUrlResolver } from "@/hooks/useServerUrlResolver";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  pluginSettingsAtom,
+  useSetting,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
+import { useStackHeaderRight } from "@/utils/customHeaderSlot";
 import { reachabilityProbe } from "@/utils/serverUrl/probes/reachability";
 
 export default function MarlinSearchPage() {
   useDismissKeyboardOnLeave();
-  const navigation = useNavigation();
   const { t } = useTranslation();
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const marlinServerUrl = useSetting("marlinServerUrl");
+  const searchEngine = useSetting("searchEngine");
+  const streamyStatsServerUrl = useSetting("streamyStatsServerUrl");
+  const updateSettings = useUpdateSettings();
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
   const queryClient = useNetworkAwareQueryClient();
 
-  const [value, setValue] = useState<string>(settings?.marlinServerUrl || "");
+  const [value, setValue] = useState<string>(marlinServerUrl || "");
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const { resolveOptions } = useIntegrationHeaders("marlin");
   const urlResolver = useServerUrlResolver(reachabilityProbe, resolveOptions);
 
@@ -43,7 +53,7 @@ export default function MarlinSearchPage() {
   const marlinUrlLocked = pluginSettings?.marlinServerUrl?.locked === true;
   // Effective (user/admin merged) URL, same source the search screen uses —
   // the raw plugin value misses a user-configured Streamystats.
-  const hasStreamystats = !!settings?.streamyStatsServerUrl;
+  const hasStreamystats = !!streamyStatsServerUrl;
 
   const onSave = async (val: string) => {
     // Persist the canonical resolved URL when the server answers; keep the
@@ -60,26 +70,27 @@ export default function MarlinSearchPage() {
     updateSettings({ marlinServerUrl: toPersist });
     toast.success(t("home.settings.plugins.marlin_search.toasts.saved"));
   };
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
 
   const handleOpenLink = () => {
     Linking.openURL("https://github.com/fredrikburmester/marlin-search");
   };
 
-  useEffect(() => {
-    if (!marlinUrlLocked) {
-      navigation.setOptions({
-        // Drawn at the right of the Settings heading's back link.
-        headerRight: () => (
+  // Drawn at the right of the Settings heading's back link via customHeaderSlot
+  // with refs so typing never triggers navigation.setOptions or SettingsHeading re-renders.
+  useStackHeaderRight(
+    marlinUrlLocked
+      ? undefined
+      : () => (
           <PluginHeaderSaveButton
             label={t("home.settings.plugins.marlin_search.save_button")}
-            onPress={() => onSave(value)}
+            onPress={() => void onSaveRef.current(valueRef.current)}
           />
         ),
-      });
-    }
-  }, [navigation, value, marlinUrlLocked, t]);
-
-  if (!settings) return null;
+    [marlinUrlLocked, t],
+    { customHeader: true },
+  );
 
   return (
     <SettingsScrollPage>
@@ -98,7 +109,7 @@ export default function MarlinSearchPage() {
           }}
         >
           <SettingSwitch
-            value={settings.searchEngine === "Marlin"}
+            value={searchEngine === "Marlin"}
             disabled={searchEngineLocked || hasStreamystats}
             onValueChange={(val) => {
               updateSettings({ searchEngine: val ? "Marlin" : "Jellyfin" });
@@ -117,7 +128,7 @@ export default function MarlinSearchPage() {
           locked={marlinUrlLocked}
         >
           <PluginTextInput
-            editable={!marlinUrlLocked && settings.searchEngine === "Marlin"}
+            editable={!marlinUrlLocked && searchEngine === "Marlin"}
             placeholder={t(
               "home.settings.plugins.marlin_search.server_url_placeholder",
             )}

@@ -11,7 +11,7 @@ import { type InfiniteData, useInfiniteQuery } from "@tanstack/react-query";
 import { t } from "i18next";
 import { useAtomValue } from "jotai";
 import React, { useCallback, useEffect, useMemo } from "react";
-import { View, type ViewStyle } from "react-native";
+import { Platform, View, type ViewStyle } from "react-native";
 import { RailSkeleton } from "@/components/home/RailSkeleton";
 import { Freshness } from "@/constants/queryFreshness";
 import {
@@ -23,6 +23,9 @@ import { Button } from "../Button";
 import { Text } from "./Text";
 
 const ITEM_STYLE = { marginRight: 10 };
+const RAIL_DRAW_DISTANCE = Platform.OS === "android" ? 120 : 250;
+const RAIL_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 
 const defaultKeyExtractor = (item: BaseItemDto, index: number) =>
   item.Id ?? String(index);
@@ -200,6 +203,8 @@ export function InfiniteHorizontalScroll({
         horizontal
         onEndReached={handleEndReached}
         onEndReachedThreshold={0.5}
+        drawDistance={RAIL_DRAW_DISTANCE}
+        overrideProps={RAIL_OVERRIDE_PROPS}
         contentContainerStyle={mergedContentContainerStyle}
         showsHorizontalScrollIndicator={false}
         ListEmptyComponent={

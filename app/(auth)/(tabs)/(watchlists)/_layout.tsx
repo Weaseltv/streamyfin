@@ -4,6 +4,7 @@ import { Platform } from "react-native";
 import { HeaderIconButton, NeonHeader } from "@/components/common/NeonHeader";
 import {
   nestedTabPageScreenOptions,
+  stackScreenListeners,
   stackScreenOptions,
 } from "@/components/stacks/NestedTabPageStack";
 import { NeonBoard } from "@/constants/Colors";
@@ -31,7 +32,10 @@ function TabStack() {
   const streamystatsEnabled = useStreamystatsEnabled();
 
   return (
-    <Stack screenOptions={stackScreenOptions}>
+    <Stack
+      screenOptions={stackScreenOptions}
+      screenListeners={stackScreenListeners}
+    >
       <Stack.Screen
         name='index'
         options={{

@@ -30,8 +30,8 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { AppState, Platform } from "react-native";
-import { getDeviceNameSync } from "react-native-device-info";
+import { AppState, InteractionManager, Platform } from "react-native";
+import { getDeviceName } from "react-native-device-info";
 import { toast } from "sonner-native";
 import { JELLYFIN_CLIENT_NAME } from "@/constants/Client";
 import { Freshness } from "@/constants/queryFreshness";
@@ -128,6 +128,7 @@ const sameServerUrl = (a: string | null | undefined, b: string) =>
 
 const PLUGIN_FOREGROUND_COOLDOWN_MS = 10 * 60 * 1000;
 const PLUGIN_STARTUP_FALLBACK_MS = 6_000;
+const CACHED_DEVICE_NAME_KEY = "cachedDeviceName";
 
 /**
  * Tracks when a live server call (e.g. `getCurrentUser`) last succeeded for a
@@ -149,6 +150,85 @@ export function wasServerRecentlyConfirmed(
   const at = lastServerConfirmedAt.get(basePath.replace(/\/+$/, ""));
   return at !== undefined && Date.now() - at < withinMs;
 }
+
+/**
+ * Tracks in-flight startup `getCurrentUser` validation promises per server URL
+ * so `NetworkStatusProvider` can await the live validation already in flight
+ * instead of firing a redundant `/System/Info/Public` cold probe. Resolves
+ * `true` on any HTTP response (server reachable) and `false` on network error
+ * so offline detection is never weakened.
+ */
+const inflightServerValidations = new Map<string, Promise<boolean>>();
+
+export function markServerValidationInFlight(
+  basePath: string | null | undefined,
+  promise: Promise<unknown>,
+): void {
+  if (!basePath) return;
+  const key = basePath.replace(/\/+$/, "");
+  const tracked = promise.then(
+    () => {
+      noteServerReachable(key);
+      return true;
+    },
+    (error) => {
+      if (axios.isAxiosError(error) && error.response) {
+        noteServerReachable(key);
+        return true;
+      }
+      return false;
+    },
+  );
+  inflightServerValidations.set(key, tracked);
+  void tracked.finally(() => {
+    if (inflightServerValidations.get(key) === tracked) {
+      inflightServerValidations.delete(key);
+    }
+  });
+}
+
+export function getInflightServerValidation(
+  basePath: string | null | undefined,
+): Promise<boolean> | undefined {
+  if (!basePath) return undefined;
+  return inflightServerValidations.get(basePath.replace(/\/+$/, ""));
+}
+
+function getCachedDeviceName(): string {
+  const cached = storage.getString(CACHED_DEVICE_NAME_KEY);
+  if (cached) return cached;
+  return Platform.OS === "android"
+    ? Platform.isTV
+      ? "Android TV"
+      : "Android"
+    : Platform.isTV
+      ? "Apple TV"
+      : "iOS";
+}
+
+const sharedDeviceId = (() => {
+  try {
+    return getOrSetDeviceId();
+  } catch {
+    return undefined;
+  }
+})();
+
+const sharedJellyfin = (() => {
+  try {
+    const id = sharedDeviceId ?? getOrSetDeviceId();
+    return new Jellyfin({
+      clientInfo: { name: JELLYFIN_CLIENT_NAME, version: APP_VERSION },
+      deviceInfo: {
+        name: getCachedDeviceName(),
+        id,
+      },
+    });
+  } catch (e) {
+    console.error("Failed to initialize Jellyfin synchronously:", e);
+    return undefined;
+  }
+})();
 
 /**
  * Profiles whose credential metadata and token already match what is saved in
@@ -213,20 +293,12 @@ function readOptimisticAdultColdBoot(): OptimisticAdultBoot | null {
 const optimisticAdultBoot = readOptimisticAdultColdBoot();
 
 const initialApi = (() => {
+  if (!sharedJellyfin) return null;
   if (phoneProfilesEnabled) {
     if (!optimisticAdultBoot) return null;
     try {
-      const id = getOrSetDeviceId();
-      const deviceName = getDeviceNameSync();
-      const jellyfinInstance = new Jellyfin({
-        clientInfo: { name: JELLYFIN_CLIENT_NAME, version: APP_VERSION },
-        deviceInfo: {
-          name: deviceName,
-          id,
-        },
-      });
       return createApiWithCustomHeaders(
-        jellyfinInstance,
+        sharedJellyfin,
         optimisticAdultBoot.serverUrl,
         optimisticAdultBoot.token,
       );
@@ -239,16 +311,7 @@ const initialApi = (() => {
     const token = storage.getString("token") || null;
     const serverUrl = storage.getString("serverUrl") || null;
     if (serverUrl && token) {
-      const id = getOrSetDeviceId();
-      const deviceName = getDeviceNameSync();
-      const jellyfinInstance = new Jellyfin({
-        clientInfo: { name: JELLYFIN_CLIENT_NAME, version: APP_VERSION },
-        deviceInfo: {
-          name: deviceName,
-          id,
-        },
-      });
-      return createApiWithCustomHeaders(jellyfinInstance, serverUrl, token);
+      return createApiWithCustomHeaders(sharedJellyfin, serverUrl, token);
     }
   } catch (e) {
     console.error("Failed to initialize API synchronously:", e);
@@ -404,6 +467,40 @@ function prefetchAdultHomeWave1(
 export const apiAtom = atom<Api | null>(initialApi);
 export const userAtom = atom<UserDto | null>(initialUser);
 export const wsAtom = atom<WebSocket | null>(null);
+
+function isUserEffectivelyEqual(
+  prev: UserDto | null | undefined,
+  next: UserDto,
+): boolean {
+  if (!prev) return false;
+  if (prev === next) return true;
+  return (
+    prev.Id === next.Id &&
+    prev.Name === next.Name &&
+    prev.ServerId === next.ServerId &&
+    (prev.PrimaryImageTag ?? null) === (next.PrimaryImageTag ?? null) &&
+    JSON.stringify(prev.Policy ?? null) ===
+      JSON.stringify(next.Policy ?? null) &&
+    JSON.stringify(prev.Configuration ?? null) ===
+      JSON.stringify(next.Configuration ?? null)
+  );
+}
+
+/**
+ * Updates `userAtom` and persists `"user"` in MMKV only when meaningful user
+ * fields changed (ignoring volatile timestamps like `LastActivityDate`).
+ * Prevents redundant root-wide re-renders during startup validation while
+ * callers still invoke `confirmRequestPolicy` unconditionally.
+ */
+export function setUserIfChanged(next: UserDto): boolean {
+  const prev = store.get(userAtom);
+  if (isUserEffectivelyEqual(prev, next)) {
+    return false;
+  }
+  storage.set("user", JSON.stringify(next));
+  store.set(userAtom, next);
+  return true;
+}
 export const pendingPhoneProfileAtom = atom<PreparedProfile | null>(null);
 export const cacheVersionAtom = atom<number>(0);
 // Set by a login flow that wants the account saved: the protection picker
@@ -472,29 +569,32 @@ export const JellyfinProvider: React.FC<{
   children: ReactNode;
   offlinePersister?: OfflinePersister;
 }> = ({ children, offlinePersister }) => {
-  const [jellyfin] = useState<Jellyfin | undefined>(() => {
-    try {
-      const id = getOrSetDeviceId();
-      const deviceName = getDeviceNameSync();
-      return new Jellyfin({
-        clientInfo: { name: JELLYFIN_CLIENT_NAME, version: APP_VERSION },
-        deviceInfo: {
-          name: deviceName,
-          id,
-        },
-      });
-    } catch (e) {
-      console.error("Failed to initialize Jellyfin synchronously in state:", e);
-      return undefined;
-    }
-  });
-  const [deviceId] = useState<string | undefined>(() => {
-    try {
-      return getOrSetDeviceId();
-    } catch {
-      return undefined;
-    }
-  });
+  const jellyfin = sharedJellyfin;
+  const deviceId = sharedDeviceId;
+
+  // Refresh the cached device name asynchronously after startup so cold boot
+  // never blocks on synchronous Binder IPC (`getDeviceNameSync`).
+  useEffect(() => {
+    let cancelled = false;
+    const interaction = InteractionManager.runAfterInteractions(() => {
+      if (cancelled) return;
+      void getDeviceName()
+        .then((name) => {
+          if (cancelled || !name) return;
+          if (storage.getString(CACHED_DEVICE_NAME_KEY) !== name) {
+            storage.set(CACHED_DEVICE_NAME_KEY, name);
+          }
+          if (sharedJellyfin) {
+            sharedJellyfin.deviceInfo.name = name;
+          }
+        })
+        .catch(() => {});
+    });
+    return () => {
+      cancelled = true;
+      interaction.cancel();
+    };
+  }, []);
 
   const { t } = useTranslation();
 
@@ -553,7 +653,7 @@ export const JellyfinProvider: React.FC<{
         queryClient.clear();
         if (persister && nextScope) {
           persister.setActiveScope(nextScope);
-          const restored = persister.restoreClientForScope(nextScope);
+          const restored = persister.restoreBootClientForScope(nextScope);
           if (restored?.clientState) {
             hydrate(queryClient, restored.clientState);
           }
@@ -587,6 +687,7 @@ export const JellyfinProvider: React.FC<{
         }
       }
       if (options?.wipeLegacy) {
+        persister?.removeScope(null);
         storage.remove(OFFLINE_CACHE_KEY);
       }
       storage.remove("token");
@@ -676,13 +777,18 @@ export const JellyfinProvider: React.FC<{
         keepCache,
       );
       noteServerReachable(nextApi.basePath);
-      storage.set("serverUrl", profile.account.serverUrl);
-      storage.set("token", accessToken);
-      storage.set("user", JSON.stringify(nextUser));
+      if (storage.getString("serverUrl") !== profile.account.serverUrl) {
+        storage.set("serverUrl", profile.account.serverUrl);
+      }
+      if (storage.getString("token") !== accessToken) {
+        storage.set("token", accessToken);
+      }
       confirmRequestPolicy(nextApi.basePath, accessToken, nextUser);
       if (store.get(apiAtom) !== nextApi) setApi(nextApi);
-      setUser(nextUser);
-      store.set(pendingPhoneProfileAtom, null);
+      setUserIfChanged(nextUser);
+      if (store.get(pendingPhoneProfileAtom) !== null) {
+        store.set(pendingPhoneProfileAtom, null);
+      }
       // Kick off Adult Home Wave-1 queries during the login/switch route
       // transition (never for kids, and skipped on optimistic boot where Home
       // is already mounted and fetching on frame 1).
@@ -1541,6 +1647,7 @@ export const JellyfinProvider: React.FC<{
         const kidScope = offlineCacheScope(serverUrl, userId, existing.ceiling);
         if (kidScope) persister.removeScope(kidScope);
       }
+      persister?.removeScope(null);
       storage.remove(OFFLINE_CACHE_KEY);
       clearUserViewsSnapshot(serverUrl, userId);
       await deleteAccountCredential(serverUrl, userId);
@@ -1602,6 +1709,7 @@ export const JellyfinProvider: React.FC<{
       optimisticAdultBoot.account,
       { knownToken: optimisticAdultBoot.token, tokenInKeychain: false },
     );
+    markServerValidationInFlight(optimisticAdultBoot.serverUrl, validation);
     optimisticValidationRef.current = validation;
     const key = policySessionKey(
       initialApi.basePath,
@@ -1653,10 +1761,7 @@ export const JellyfinProvider: React.FC<{
               getTokenFromStorage() === boot.token &&
               sameServerUrl(getServerUrlFromStorage(), boot.serverUrl);
             try {
-              const [profile, previousCredential] = await Promise.all([
-                optimisticValidationRef.current,
-                getAccountCredential(boot.serverUrl, boot.user.Id),
-              ]);
+              const profile = await optimisticValidationRef.current;
               if (!isSameBootSession()) return;
 
               if (
@@ -1676,15 +1781,17 @@ export const JellyfinProvider: React.FC<{
                 return;
               }
 
-              if (
-                previousCredential?.token === boot.token &&
+              const metadataUnchanged =
                 boot.account.username === profile.account.username &&
                 boot.account.ceiling === profile.account.ceiling &&
                 boot.account.hasAccountPin === profile.account.hasAccountPin &&
                 boot.account.primaryImageTag ===
                   profile.account.primaryImageTag &&
-                boot.account.securityType === "none"
-              ) {
+                boot.account.securityType === "none";
+
+              if (metadataUnchanged) {
+                // Skip blocking Keystore decrypt/write during cold boot; verify
+                // the Keystore token matches asynchronously after interactions.
                 unchangedProfileCredentials.add(profile);
               }
 
@@ -1694,6 +1801,23 @@ export const JellyfinProvider: React.FC<{
                 undefined,
                 true,
               );
+
+              if (metadataUnchanged) {
+                InteractionManager.runAfterInteractions(() => {
+                  if (!isSameBootSession()) return;
+                  void getAccountCredential(boot.serverUrl, boot.user.Id)
+                    .then((previousCredential) => {
+                      if (
+                        !isSameBootSession() ||
+                        previousCredential?.token === boot.token
+                      ) {
+                        return;
+                      }
+                      return savePhoneProfile(profile);
+                    })
+                    .catch(() => {});
+                });
+              }
             } catch (error) {
               if (!isSameBootSession()) return;
               // Keep optimistic single-adult session open on pure network
@@ -1811,6 +1935,7 @@ export const JellyfinProvider: React.FC<{
           // blocks splash dismissal. The cached storedUser (set above) is enough
           // to render; on success we just refresh it.
           const userRefresh = getUserApi(apiInstance).getCurrentUser();
+          markServerValidationInFlight(apiInstance.basePath, userRefresh);
           // The request access check (plan 5.3 rule 8) waits for this same
           // answer instead of asking again.
           registerPolicyRefresh(
@@ -1828,10 +1953,9 @@ export const JellyfinProvider: React.FC<{
               )
                 return;
               noteServerReachable(apiInstance.basePath);
-              setUser(response.data);
+              setUserIfChanged(response.data);
               // The confirmed policy decides request access, and is saved as
               // the next start's hint for the Requests tab (plan 5.3 rule 8).
-              storage.set("user", JSON.stringify(response.data));
               confirmRequestPolicy(apiInstance.basePath, token, response.data);
 
               // Migrate current session to secure storage if not already saved
@@ -1952,7 +2076,11 @@ export const JellyfinProvider: React.FC<{
 
   useEffect(() => {
     if (loaded) {
-      SplashScreen.hideAsync();
+      try {
+        SplashScreen.hide();
+      } catch {
+        void SplashScreen.hideAsync();
+      }
     }
   }, [loaded]);
 

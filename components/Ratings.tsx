@@ -3,7 +3,7 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { useAtomValue } from "jotai";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { Platform, View, type ViewProps } from "react-native";
 import {
   getJellyseerrMediaType,
@@ -67,6 +67,7 @@ export const Ratings: React.FC<Props> = ({ item, ...props }) => {
 };
 
 const RATINGS_STALE_MS = 30 * 60 * 1000;
+const ICON_STYLE = { width: 14, height: 14 } as const;
 
 export const JellyserrRatings: React.FC<{
   result:
@@ -81,7 +82,7 @@ export const JellyserrRatings: React.FC<{
         voteCount?: number;
       };
   mediaType?: MediaType;
-}> = ({ result, mediaType: explicitMediaType }) => {
+}> = memo(function JellyserrRatings({ result, mediaType: explicitMediaType }) {
   const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
 
   const mediaType = useMemo(
@@ -133,10 +134,7 @@ export const JellyserrRatings: React.FC<{
                     ? require("@/assets/images/rt_rotten.svg")
                     : require("@/assets/images/rt_fresh.svg")
                 }
-                style={{
-                  width: 14,
-                  height: 14,
-                }}
+                style={ICON_STYLE}
               />
             }
           />
@@ -153,10 +151,7 @@ export const JellyserrRatings: React.FC<{
                     ? require("@/assets/images/rt_aud_rotten.svg")
                     : require("@/assets/images/rt_aud_fresh.svg")
                 }
-                style={{
-                  width: 14,
-                  height: 14,
-                }}
+                style={ICON_STYLE}
               />
             }
           />
@@ -169,10 +164,7 @@ export const JellyserrRatings: React.FC<{
               <Image
                 className='mr-1'
                 source={require("@/assets/images/tmdb_logo.svg")}
-                style={{
-                  width: 14,
-                  height: 14,
-                }}
+                style={ICON_STYLE}
               />
             }
           />
@@ -180,4 +172,4 @@ export const JellyserrRatings: React.FC<{
       </View>
     )
   );
-};
+});

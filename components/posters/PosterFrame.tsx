@@ -1,17 +1,17 @@
 import { Feather, Ionicons } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { memo, type PropsWithChildren, useMemo } from "react";
-import { type StyleProp, View, type ViewStyle } from "react-native";
+import { Platform, type StyleProp, View, type ViewStyle } from "react-native";
 import { Badge } from "@/components/Badge";
 import { ProgressBar } from "@/components/common/ProgressBar";
 import { WatchedIndicator } from "@/components/WatchedIndicator";
 import { NeonBoard, typeAccent, typeLabel } from "@/constants/Colors";
-import { glowChip } from "@/constants/neon";
 import { useDownloadedItem } from "@/hooks/useDownloadedItem";
 import { STREAMING_COLLECTION_TAG } from "@/utils/streamingCollections";
 
 /** The TV's Watchlist heart (`ItemCardImage.kt`). */
 const HEART = "#FF4444";
+const CARD_BADGE_GLOW = Platform.OS !== "android";
 
 const BASE_FRAME_STYLE: ViewStyle = {
   borderWidth: 1,
@@ -94,10 +94,6 @@ export const PosterFrame = memo<PropsWithChildren<Props>>(function PosterFrame({
     () => [BASE_FRAME_STYLE, { width, height, borderColor }, style],
     [width, height, borderColor, style],
   );
-  const badgeStyle = useMemo(
-    () => [BADGE_POSITION_STYLE, glowChip(accent)],
-    [accent],
-  );
   const scaledIndicatorStyle = useMemo(
     () =>
       indicatorScale === 1
@@ -118,7 +114,12 @@ export const PosterFrame = memo<PropsWithChildren<Props>>(function PosterFrame({
     <View style={frameStyle}>
       {children}
       {label ? (
-        <Badge text={label} tint={accent} glow style={badgeStyle} />
+        <Badge
+          text={label}
+          tint={accent}
+          glow={CARD_BADGE_GLOW}
+          style={BADGE_POSITION_STYLE}
+        />
       ) : null}
       {watched ? (
         indicatorScale === 1 ? (

@@ -29,6 +29,8 @@ type ContinueWatchingPosterProps = {
 
 const IMAGE_STYLE = { width: "100%", height: "100%" } as const;
 const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
 
 /** 16:9 thumb with a 1pt border, type badge top-left, progress at the bottom. */
 const ContinueWatchingPoster = memo<ContinueWatchingPosterProps>(
@@ -137,6 +139,7 @@ const ContinueWatchingPoster = memo<ContinueWatchingPosterProps>(
             id={item.Id}
             source={source}
             cachePolicy='memory-disk'
+            decodeFormat={ANDROID_DECODE_FORMAT}
             transition={DEFAULT_TRANSITION}
             contentFit='cover'
             style={IMAGE_STYLE}

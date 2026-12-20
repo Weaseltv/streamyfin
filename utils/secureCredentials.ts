@@ -12,6 +12,35 @@ import { storage } from "./mmkv";
 const CREDENTIAL_KEY_PREFIX = "credential_";
 const MULTI_ACCOUNT_MIGRATED_KEY = "multiAccountMigrated";
 
+let cachedPreviousServers: SavedServer[] | null = null;
+let cachedPreviousServersRaw: string | undefined;
+let previousServersListenerAttached = false;
+
+function ensurePreviousServersListener(): boolean {
+  if (previousServersListenerAttached) return true;
+  if (typeof storage.addOnValueChangedListener === "function") {
+    storage.addOnValueChangedListener((key) => {
+      if (key === "previousServers") {
+        cachedPreviousServers = null;
+        cachedPreviousServersRaw = undefined;
+      }
+    });
+    previousServersListenerAttached = true;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Persist the `previousServers` list and refresh the in-memory cache in one step.
+ */
+export function savePreviousServers(servers: SavedServer[]): void {
+  const serialized = JSON.stringify(servers);
+  storage.set("previousServers", serialized);
+  cachedPreviousServers = servers;
+  cachedPreviousServersRaw = serialized;
+}
+
 /**
  * Security type for saved accounts.
  */
@@ -265,7 +294,7 @@ export function addAccountToServer(
     });
   }
 
-  storage.set("previousServers", JSON.stringify(updatedServers));
+  savePreviousServers(updatedServers);
 }
 
 /**
@@ -284,22 +313,39 @@ function removeAccountFromServer(serverUrl: string, userId: string): void {
     return server;
   });
 
-  storage.set("previousServers", JSON.stringify(updatedServers));
+  savePreviousServers(updatedServers);
 }
 
 /**
- * Get previous servers list from MMKV.
+ * Get previous servers list from MMKV (cached in memory and invalidated on write).
  */
 export function getPreviousServers(): SavedServer[] {
+  const hasListener = ensurePreviousServersListener();
+  if (hasListener && cachedPreviousServers !== null) {
+    return cachedPreviousServers;
+  }
   const stored = storage.getString("previousServers");
+  if (
+    !hasListener &&
+    cachedPreviousServers !== null &&
+    stored === cachedPreviousServersRaw
+  ) {
+    return cachedPreviousServers;
+  }
+  let parsed: SavedServer[] = [];
   if (stored) {
     try {
-      return JSON.parse(stored) as SavedServer[];
+      const candidate = JSON.parse(stored);
+      if (Array.isArray(candidate)) {
+        parsed = candidate as SavedServer[];
+      }
     } catch {
-      return [];
+      parsed = [];
     }
   }
-  return [];
+  cachedPreviousServers = parsed;
+  cachedPreviousServersRaw = stored;
+  return parsed;
 }
 
 /**
@@ -320,7 +366,7 @@ export async function removeServerFromList(serverUrl: string): Promise<void> {
 
   // Remove server from list
   const filtered = servers.filter((s) => s.address !== serverUrl);
-  storage.set("previousServers", JSON.stringify(filtered));
+  savePreviousServers(filtered);
   // The header values are gone; anything caching them has to re-read.
   bumpCustomHeadersVersion();
 }
@@ -338,7 +384,7 @@ export function addServerToList(serverUrl: string, serverName?: string): void {
       const updated = servers.map((s) =>
         s.address === serverUrl ? { ...s, name: serverName } : s,
       );
-      storage.set("previousServers", JSON.stringify(updated));
+      savePreviousServers(updated);
     }
     return;
   }
@@ -352,7 +398,7 @@ export function addServerToList(serverUrl: string, serverName?: string): void {
 
   // Keep max 10 servers
   const updatedServers = [newServer, ...servers].slice(0, 10);
-  storage.set("previousServers", JSON.stringify(updatedServers));
+  savePreviousServers(updatedServers);
 }
 
 /**
@@ -372,7 +418,7 @@ export function updateServerLocalConfig(
     }
     return server;
   });
-  storage.set("previousServers", JSON.stringify(updatedServers));
+  savePreviousServers(updatedServers);
 }
 
 /**
@@ -397,7 +443,7 @@ export function updateServerCustomHeaders(
   serverUrl: string,
   headers: CustomHeader[],
 ): void {
-  const servers = getPreviousServers();
+  const servers = [...getPreviousServers()];
   const existingIndex = servers.findIndex((s) => s.address === serverUrl);
   const previousHeaders =
     existingIndex >= 0 ? (servers[existingIndex].customHeaders ?? []) : [];
@@ -419,7 +465,7 @@ export function updateServerCustomHeaders(
     servers.splice(10);
   }
 
-  storage.set("previousServers", JSON.stringify(servers));
+  savePreviousServers(servers);
   bumpCustomHeadersVersion();
 }
 
@@ -513,11 +559,11 @@ export async function migrateToMultiAccount(): Promise<void> {
       migratedServers.push(newServer);
     }
 
-    storage.set("previousServers", JSON.stringify(migratedServers));
+    savePreviousServers(migratedServers);
     storage.set(MULTI_ACCOUNT_MIGRATED_KEY, true);
   } catch {
     // If parsing fails, reset to empty array
-    storage.set("previousServers", "[]");
+    savePreviousServers([]);
     storage.set(MULTI_ACCOUNT_MIGRATED_KEY, true);
   }
 }

@@ -1,8 +1,9 @@
 import { File, Paths } from "expo-file-system";
 import { useEffect } from "react";
 import { Platform } from "react-native";
-import type { ActiveDownload } from "@/modules";
-import { BackgroundDownloader } from "@/modules";
+import BackgroundDownloader, {
+  type ActiveDownload,
+} from "@/modules/background-downloader";
 import { getHeadersForUrl } from "@/utils/customHeaders";
 import {
   cleanupPendingRecordFiles,

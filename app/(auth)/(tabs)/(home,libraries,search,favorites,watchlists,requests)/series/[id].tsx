@@ -1,11 +1,11 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { getTvShowsApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Href, useLocalSearchParams, useNavigation } from "expo-router";
+import { type Href, useLocalSearchParams } from "expo-router";
 import { atom, useAtomValue } from "jotai";
 import { selectAtom } from "jotai/utils";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { toast } from "sonner-native";
@@ -44,6 +44,7 @@ import {
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import { useStackHeaderRight } from "@/utils/customHeaderSlot";
 import {
   buildOfflineSeriesFromEpisodes,
   getDownloadedEpisodesForSeries,
@@ -71,6 +72,8 @@ const BACKDROP_FALLBACK_STYLE = {
   backgroundColor: NeonBoard.card,
 } as const;
 const SIMILAR_STYLE = { marginTop: 16 } as const;
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
 
 const SeriesMissingDownloadIcon = ({ active }: { active: boolean }) => (
   <HeaderIcon
@@ -222,7 +225,6 @@ const Page: React.FC = () => {
 };
 
 const SeriesPage: React.FC = () => {
-  const navigation = useNavigation();
   const { t } = useTranslation();
   const params = useLocalSearchParams();
   const {
@@ -502,13 +504,9 @@ const SeriesPage: React.FC = () => {
     !!item &&
     (hasLoadedAllEpisodes || (episodeCount ?? 0) > 0);
 
-  const hadHeaderRef = useRef(false);
-  useEffect(() => {
-    if (Platform.isTV) return;
-    if (canDownloadSeries) {
-      hadHeaderRef.current = true;
-      navigation.setOptions({
-        headerRight: () => (
+  useStackHeaderRight(
+    canDownloadSeries
+      ? () => (
           // ADD TO WATCHLIST is one of the page's buttons now, as on the TV
           <HeaderButtonGroup>
             {hasLoadedAllEpisodes ? (
@@ -530,26 +528,22 @@ const SeriesPage: React.FC = () => {
               />
             )}
           </HeaderButtonGroup>
-        ),
-      });
-    } else if (hadHeaderRef.current) {
-      hadHeaderRef.current = false;
-      navigation.setOptions({ headerRight: () => null });
-    }
-  }, [
-    navigation,
-    canDownloadSeries,
-    hasLoadedAllEpisodes,
-    allEpisodes,
-    openDownloadSheetOnLoad,
-    handleCloseDownloadSeries,
-    seriesId,
-    episodeCount,
-    downloadSeriesRequested,
-    allEpisodesFetching,
-    handleRequestDownloadSeries,
-    t,
-  ]);
+        )
+      : undefined,
+    [
+      canDownloadSeries,
+      hasLoadedAllEpisodes,
+      allEpisodes,
+      openDownloadSheetOnLoad,
+      handleCloseDownloadSeries,
+      seriesId,
+      episodeCount,
+      downloadSeriesRequested,
+      allEpisodesFetching,
+      handleRequestDownloadSeries,
+      t,
+    ],
+  );
 
   useNavTimingStage(
     "series",
@@ -564,7 +558,9 @@ const SeriesPage: React.FC = () => {
         <Image
           source={backdropSource}
           placeholder={backdropPlaceholder}
+          decodeFormat={ANDROID_DECODE_FORMAT}
           cachePolicy='memory-disk'
+          priority='high'
           contentFit='cover'
           transition={0}
           style={BACKDROP_STYLE}
@@ -574,6 +570,8 @@ const SeriesPage: React.FC = () => {
       ),
     [backdropSource, backdropPlaceholder],
   );
+
+  const nextUpItem = nextUpItems?.[0] ?? null;
 
   const pageHeader = useMemo(
     () =>
@@ -596,7 +594,9 @@ const SeriesPage: React.FC = () => {
               <SeriesButtonsPending />
             ))}
           {!isOffline && item && <SeriesButtons item={item} />}
-          {!isOffline && !detailsFailed && <NextUp seriesId={seriesId} />}
+          {!isOffline && !detailsFailed && (
+            <NextUp seriesId={seriesId} item={nextUpItem} />
+          )}
         </View>
       ) : null,
     [
@@ -611,6 +611,7 @@ const SeriesPage: React.FC = () => {
       fetchStatus,
       isOffline,
       seriesId,
+      nextUpItem,
     ],
   );
 

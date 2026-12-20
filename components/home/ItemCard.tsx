@@ -1,5 +1,6 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import type React from "react";
+import { memo } from "react";
 import ContinueWatchingPoster from "@/components/ContinueWatchingPoster";
 import MoviePoster from "@/components/posters/MoviePoster";
 import SeriesPoster from "@/components/posters/SeriesPoster";
@@ -21,7 +22,7 @@ interface Props {
 }
 
 /** Picks the poster or thumb for an item by type and rail orientation. */
-export const ItemCard: React.FC<Props> = ({
+export const ItemCard: React.FC<Props> = memo(function ItemCard({
   item,
   orientation,
   useEpisodePoster,
@@ -30,7 +31,7 @@ export const ItemCard: React.FC<Props> = ({
   size = "normal",
   posterDimensions,
   unplayedCount,
-}) => {
+}) {
   if (orientation === "horizontal") {
     return (
       <ContinueWatchingPoster
@@ -64,7 +65,7 @@ export const ItemCard: React.FC<Props> = ({
       dimensions={posterDimensions}
     />
   );
-};
+});
 
 /** Card width for a rail, so snap offsets and skeletons agree with the cards. */
 export const railCardWidth = (

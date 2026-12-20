@@ -47,7 +47,10 @@ const buildMeta = {
 };
 
 export default ({ config }: ConfigContext): ExpoConfig => {
-  if (process.env.EXPO_TV !== "1") {
+  if (process.env.EXPO_TV === "1") {
+    config.plugins?.push("expo-audio");
+    config.plugins?.push("./plugins/withExcludeMedia3Dash.ts");
+  } else {
     config.plugins?.push("expo-background-task");
     config.plugins?.push([
       "expo-local-authentication",
@@ -64,6 +67,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           "Allow WeaselPlex to access the camera to scan QR codes for TV login.",
       },
     ]);
+
+    config.plugins?.push("./plugins/withAndroidPhoneAutolinkingExclude.ts");
+    config.plugins?.push("./plugins/withAndroidGlideCache.ts");
   }
 
   // Firebase (request notifications, plan 5.10): the committed google-services.json is the

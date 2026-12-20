@@ -1,7 +1,8 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useIsFocused } from "expo-router";
 import { useAtomValue } from "jotai";
 import { selectAtom } from "jotai/utils";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { InteractionManager, type LayoutChangeEvent, View } from "react-native";
 import { Button } from "@/components/Button";
@@ -36,6 +37,12 @@ import { ActivityEmptyState, SectionHeading } from "./ActivityParts";
 import { ActivityRow, requestTitleQuery } from "./ActivityRow";
 
 const ACCENT = sectionAccent("requests");
+const QUEUE_CONTAINER_STYLE = { paddingHorizontal: Sizes.gutter } as const;
+const STATE_LINE_STYLE = {
+  textAlign: "center",
+  paddingTop: 24,
+  paddingHorizontal: 32,
+} as const;
 
 const progressOverlayAtom = selectAtom(
   requestProgressAtom,
@@ -58,10 +65,16 @@ export function useActivityRows(
   client: JellyseerrApi | undefined,
 ): ActivityRowView[] {
   const queryClient = useQueryClient();
+  const isFocused = useIsFocused();
   const [now, setNow] = useState(() => Date.now());
+  const lastNowRef = useRef(now);
+  lastNowRef.current = now;
   const hasItems = queue.items.length > 0;
   useEffect(() => {
-    if (!hasItems) return;
+    if (!hasItems || !isFocused) return;
+    if (Date.now() - lastNowRef.current >= 60_000) {
+      setNow(Date.now());
+    }
     let interaction: ReturnType<
       typeof InteractionManager.runAfterInteractions
     > | null = null;
@@ -74,7 +87,7 @@ export function useActivityRows(
       clearInterval(timer);
       interaction?.cancel();
     };
-  }, [hasItems]);
+  }, [hasItems, isFocused]);
   const fmt = useMemo(() => createRowFormat(), []);
   const progress = useAtomValue(progressOverlayAtom);
   // Only movies still waiting for the library can turn into "Waiting for release".
@@ -149,7 +162,7 @@ interface Props {
 }
 
 /** The queue part of the Requests page: its states, then Active, Waiting and Ready. */
-export function ActivityQueue({
+export const ActivityQueue = memo(function ActivityQueue({
   queue,
   rows,
   client,
@@ -276,7 +289,7 @@ export function ActivityQueue({
   }
 
   return (
-    <View style={{ paddingHorizontal: Sizes.gutter }}>
+    <View style={QUEUE_CONTAINER_STYLE}>
       {message ? <Line text={message} color={NeonBoard.warn} live /> : null}
       {error ? <Line text={t(error)} color={NeonBoard.red} /> : null}
       {reconnecting ? (
@@ -288,7 +301,7 @@ export function ActivityQueue({
       {body}
     </View>
   );
-}
+});
 
 function Line({
   text,
@@ -312,11 +325,7 @@ function Line({
 
 function StateLine({ text }: { text: string }) {
   return (
-    <Text
-      variant='body'
-      muted
-      style={{ textAlign: "center", paddingTop: 24, paddingHorizontal: 32 }}
-    >
+    <Text variant='body' muted style={STATE_LINE_STYLE}>
       {text}
     </Text>
   );

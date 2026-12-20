@@ -1,4 +1,3 @@
-import { atomWithStorage, createJSONStorage } from "jotai/utils";
 import type React from "react";
 import {
   createContext,
@@ -21,13 +20,6 @@ export interface LogEntry {
   message: string;
   data?: any;
 }
-
-const mmkvStorage = createJSONStorage(() => ({
-  getItem: (key: string) => storage.getString(key) || null,
-  setItem: (key: string, value: string) => storage.set(key, value),
-  removeItem: (key: string) => storage.remove(key),
-}));
-const logsAtom = atomWithStorage("logs", [], mmkvStorage);
 
 const LogContext = createContext<boolean>(false);
 
@@ -88,8 +80,7 @@ export function useLog() {
       }
     };
     sync();
-    const interval = setInterval(sync, 1000);
-    return () => clearInterval(interval);
+    return logStore.subscribe(sync);
   }, []);
 
   const clearLogs = useCallback(() => {
@@ -114,5 +105,3 @@ export function LogProvider({ children }: { children: React.ReactNode }) {
 
   return <LogContext.Provider value={true}>{children}</LogContext.Provider>;
 }
-
-export default logsAtom;

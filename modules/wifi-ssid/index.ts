@@ -11,16 +11,29 @@ export interface WifiSsidResult {
   connectedToWifi: boolean;
 }
 
-// Load the native module on iOS and Android (not TV/web). Wrapped so a
+interface WifiSsidNativeModule {
+  getSSID: () => Promise<unknown>;
+  getSSIDSync: () => unknown;
+  openLocationSettings?: () => void;
+}
+
+// Lazily load the native module on iOS and Android (not TV/web) on first use so
+// cold boot skips JSI decoration until WiFi SSID is queried. Wrapped so a
 // missing/unlinked module degrades to null instead of crashing the bundle.
-const WifiSsidModule = (() => {
-  if (Platform.OS !== "ios" && Platform.OS !== "android") return null;
-  try {
-    return requireNativeModule("WifiSsid");
-  } catch {
+let cachedModule: WifiSsidNativeModule | null | undefined;
+function getWifiSsidModule(): WifiSsidNativeModule | null {
+  if (cachedModule !== undefined) return cachedModule;
+  if (Platform.OS !== "ios" && Platform.OS !== "android") {
+    cachedModule = null;
     return null;
   }
-})();
+  try {
+    cachedModule = requireNativeModule<WifiSsidNativeModule>("WifiSsid");
+  } catch {
+    cachedModule = null;
+  }
+  return cachedModule;
+}
 
 /**
  * Get the current WiFi SSID and whether the device is on a Wi-Fi network.
@@ -33,11 +46,12 @@ const WifiSsidModule = (() => {
  * - ACCESS_FINE_LOCATION granted at runtime, and device Location services on
  */
 export async function getSSID(): Promise<WifiSsidResult> {
-  if (!WifiSsidModule) {
+  const mod = getWifiSsidModule();
+  if (!mod) {
     return { ssid: null, connectedToWifi: false };
   }
   try {
-    return normalize(await WifiSsidModule.getSSID());
+    return normalize(await mod.getSSID());
   } catch (error) {
     console.error("[WifiSsid] Error getting SSID:", error);
     return { ssid: null, connectedToWifi: false };
@@ -46,11 +60,12 @@ export async function getSSID(): Promise<WifiSsidResult> {
 
 /** Synchronous version (uses the older CNCopyCurrentNetworkInfo API on iOS). */
 export function getSSIDSync(): WifiSsidResult {
-  if (!WifiSsidModule) {
+  const mod = getWifiSsidModule();
+  if (!mod) {
     return { ssid: null, connectedToWifi: false };
   }
   try {
-    return normalize(WifiSsidModule.getSSIDSync());
+    return normalize(mod.getSSIDSync());
   } catch (error) {
     console.error("[WifiSsid] Error getting SSID (sync):", error);
     return { ssid: null, connectedToWifi: false };
@@ -64,8 +79,9 @@ export function getSSIDSync(): WifiSsidResult {
  */
 export function openLocationSettings(): void {
   try {
-    if (WifiSsidModule?.openLocationSettings) {
-      WifiSsidModule.openLocationSettings();
+    const mod = getWifiSsidModule();
+    if (mod?.openLocationSettings) {
+      mod.openLocationSettings();
       return;
     }
   } catch (error) {

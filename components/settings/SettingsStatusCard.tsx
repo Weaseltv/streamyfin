@@ -1,6 +1,6 @@
 import { useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
-import { View, type ViewProps } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
 import { Text } from "@/components/common/Text";
 import {
   SettingsCard,
@@ -98,7 +98,8 @@ export const SettingsStatusCard: React.FC<ViewProps> = (props) => {
             allowFontScaling={false}
             accessibilityLabel='WeaselPlex'
             numberOfLines={1}
-            adjustsFontSizeToFit
+            ellipsizeMode='tail'
+            adjustsFontSizeToFit={Platform.OS === "ios"}
             minimumFontScale={0.6}
             style={[WORDMARK, { flexShrink: 1, textAlign: "right" }]}
           >
@@ -133,7 +134,8 @@ export const SettingsStatusCard: React.FC<ViewProps> = (props) => {
         </Text>
         <Text
           numberOfLines={1}
-          adjustsFontSizeToFit
+          ellipsizeMode='tail'
+          adjustsFontSizeToFit={Platform.OS === "ios"}
           minimumFontScale={0.7}
           style={[HOST, { marginTop: 4 }]}
         >

@@ -1,4 +1,4 @@
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import { HardwareAccelerationType } from "@jellyfin/sdk/lib/generated-client";
 import {
   GeneralCommandType,
@@ -11,7 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, TouchableOpacity, View } from "react-native";
+import { InteractionManager, Platform, Pressable, View } from "react-native";
 import { Slider } from "react-native-awesome-slider";
 import { useSharedValue } from "react-native-reanimated";
 import { Badge } from "@/components/Badge";
@@ -39,6 +39,15 @@ const SLIDER_THEME = {
 };
 
 const SLIDER_CONTAINER_STYLE = { borderRadius: 2 };
+const SLIDER_SLOT_STYLE = { height: 28, justifyContent: "center" as const };
+const CONTROLS_ROW_STYLE = {
+  flexDirection: "row" as const,
+  marginTop: 8,
+  gap: 16,
+  justifyContent: "center" as const,
+};
+const STREAM_ROW_FIRST_STYLE = { flexDirection: "column" as const };
+const STREAM_ROW_STYLE = { flexDirection: "column" as const, paddingTop: 8 };
 const SLIDER_THUMB_STYLE = {
   width: 14,
   height: 14,
@@ -185,33 +194,15 @@ interface SessionTimelineProps {
   canSeek: boolean;
 }
 
-/**
- * Isolated 1-second playback clock + seek scrubber so per-second ticks never
- * re-render `SessionCard`, `<Poster>`, or `<TranscodingView>`.
- */
-const SessionTimeline = memo(function SessionTimeline({
-  sessionId,
+const InteractiveSeekSlider = memo(function InteractiveSeekSlider({
   runTimeTicks,
-  positionTicks,
-  isPaused,
-  canSeek,
-}: SessionTimelineProps) {
-  const { t } = useTranslation();
-  const api = useAtomValue(apiAtom);
-  const [remainingTicks, setRemainingTicks] = useState<number>(() =>
-    computeRemainingTicks(runTimeTicks, positionTicks),
-  );
-
-  useEffect(() => {
-    setRemainingTicks(computeRemainingTicks(runTimeTicks, positionTicks));
-  }, [runTimeTicks, positionTicks]);
-
-  const tick = useCallback(() => {
-    setRemainingTicks((prev) => Math.max(0, prev - 10_000_000));
-  }, []);
-
-  useInterval(tick, isPaused ? null : 1000);
-
+  remainingTicks,
+  onSeek,
+}: {
+  runTimeTicks: number;
+  remainingTicks: number;
+  onSeek: (positionValue: number) => void;
+}) {
   // Scrubber: position in ticks on a slider over the item's runtime. While the
   // user drags, the server's position updates are ignored so the thumb does
   // not jump back; releasing sends a Seek to the device.
@@ -235,9 +226,66 @@ const SessionTimeline = memo(function SessionTimeline({
     scrubbing.current = true;
   }, []);
 
+  const handleSlidingComplete = useCallback(
+    (value: number) => {
+      scrubbing.current = false;
+      onSeek(value);
+    },
+    [onSeek],
+  );
+
+  return (
+    <Slider
+      theme={SLIDER_THEME}
+      progress={seekProgress}
+      minimumValue={seekMin}
+      maximumValue={seekMax}
+      onSlidingStart={handleSlidingStart}
+      onSlidingComplete={handleSlidingComplete}
+      sliderHeight={4}
+      containerStyle={SLIDER_CONTAINER_STYLE}
+      renderBubble={renderNullBubble}
+      renderThumb={renderSliderThumb}
+    />
+  );
+});
+
+/**
+ * Isolated 1-second playback clock + seek scrubber so per-second ticks never
+ * re-render `SessionCard`, `<Poster>`, or `<TranscodingView>`.
+ */
+const SessionTimeline = memo(function SessionTimeline({
+  sessionId,
+  runTimeTicks,
+  positionTicks,
+  isPaused,
+  canSeek,
+}: SessionTimelineProps) {
+  const { t } = useTranslation();
+  const api = useAtomValue(apiAtom);
+  const [remainingTicks, setRemainingTicks] = useState<number>(() =>
+    computeRemainingTicks(runTimeTicks, positionTicks),
+  );
+  const [sliderMounted, setSliderMounted] = useState(false);
+
+  useEffect(() => {
+    setRemainingTicks(computeRemainingTicks(runTimeTicks, positionTicks));
+  }, [runTimeTicks, positionTicks]);
+
+  useEffect(() => {
+    if (!canSeek || sliderMounted) return;
+    const rafId = requestAnimationFrame(() => setSliderMounted(true));
+    return () => cancelAnimationFrame(rafId);
+  }, [canSeek, sliderMounted]);
+
+  const tick = useCallback(() => {
+    setRemainingTicks((prev) => Math.max(0, prev - 10_000_000));
+  }, []);
+
+  useInterval(tick, isPaused ? null : 1000);
+
   const handleSeek = useCallback(
     async (positionValue: number) => {
-      scrubbing.current = false;
       if (!api || !sessionId) return;
       const ticks = Math.round(
         Math.min(Math.max(positionValue, 0), runTimeTicks),
@@ -288,19 +336,16 @@ const SessionTimeline = memo(function SessionTimeline({
         </Text>
       </View>
       {canSeek ? (
-        <View style={{ height: 28, justifyContent: "center" }}>
-          <Slider
-            theme={SLIDER_THEME}
-            progress={seekProgress}
-            minimumValue={seekMin}
-            maximumValue={seekMax}
-            onSlidingStart={handleSlidingStart}
-            onSlidingComplete={handleSlidingComplete}
-            sliderHeight={4}
-            containerStyle={SLIDER_CONTAINER_STYLE}
-            renderBubble={renderNullBubble}
-            renderThumb={renderSliderThumb}
-          />
+        <View style={SLIDER_SLOT_STYLE}>
+          {sliderMounted ? (
+            <InteractiveSeekSlider
+              runTimeTicks={runTimeTicks}
+              remainingTicks={remainingTicks}
+              onSeek={handleSlidingComplete}
+            />
+          ) : (
+            <NeonProgress progress={progressRatio} color={NeonBoard.volt} />
+          )}
         </View>
       ) : (
         <NeonProgress progress={progressRatio} color={NeonBoard.volt} />
@@ -331,6 +376,19 @@ const SessionCard = memo(function SessionCard({ session }: SessionCardProps) {
 
   const remoteIp = session.RemoteEndPoint;
   const canLookupIp = isPublicIp(remoteIp);
+  const [geoReady, setGeoReady] = useState(false);
+
+  useEffect(() => {
+    if (!canLookupIp || geoReady) return;
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (!cancelled) setGeoReady(true);
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
+  }, [canLookupIp, geoReady]);
 
   const { data: ipInfo } = useQuery<{
     cityName?: string;
@@ -362,7 +420,7 @@ const SessionCard = memo(function SessionCard({ session }: SessionCardProps) {
         signal?.removeEventListener("abort", onAbort);
       }
     },
-    enabled: canLookupIp,
+    enabled: canLookupIp && geoReady,
   });
 
   // Handle session controls
@@ -494,85 +552,99 @@ const SessionCard = memo(function SessionCard({ session }: SessionCardProps) {
             />
 
             {/* Session controls */}
-            <View className='flex flex-row mt-2 space-x-4 justify-center'>
-              <TouchableOpacity
+            <View style={CONTROLS_ROW_STYLE}>
+              <Pressable
                 onPress={handlePrevious}
                 disabled={isControlLoading[PlaystateCommand.PreviousTrack]}
-                style={{
+                style={({ pressed }) => ({
                   opacity: isControlLoading[PlaystateCommand.PreviousTrack]
                     ? 0.5
-                    : 1,
-                }}
+                    : pressed
+                      ? 0.6
+                      : 1,
+                })}
               >
-                <MaterialCommunityIcons
-                  name='skip-previous'
+                <Ionicons
+                  name='play-skip-back'
                   size={24}
                   color={NeonBoard.text}
                 />
-              </TouchableOpacity>
+              </Pressable>
 
-              <TouchableOpacity
+              <Pressable
                 onPress={handlePlayPause}
                 disabled={isControlLoading[PlaystateCommand.PlayPause]}
-                style={{
+                style={({ pressed }) => ({
                   opacity: isControlLoading[PlaystateCommand.PlayPause]
                     ? 0.5
-                    : 1,
-                }}
+                    : pressed
+                      ? 0.6
+                      : 1,
+                })}
               >
                 {isPaused ? (
                   <Ionicons name='play' size={24} color={NeonBoard.text} />
                 ) : (
                   <Ionicons name='pause' size={24} color={NeonBoard.text} />
                 )}
-              </TouchableOpacity>
+              </Pressable>
 
-              <TouchableOpacity
+              <Pressable
                 onPress={handleStop}
                 disabled={isControlLoading[PlaystateCommand.Stop]}
-                style={{
-                  opacity: isControlLoading[PlaystateCommand.Stop] ? 0.5 : 1,
-                }}
+                style={({ pressed }) => ({
+                  opacity: isControlLoading[PlaystateCommand.Stop]
+                    ? 0.5
+                    : pressed
+                      ? 0.6
+                      : 1,
+                })}
               >
                 <Ionicons name='stop' size={24} color={NeonBoard.text} />
-              </TouchableOpacity>
+              </Pressable>
 
-              <TouchableOpacity
+              <Pressable
                 onPress={handleNext}
                 disabled={isControlLoading[PlaystateCommand.NextTrack]}
-                style={{
+                style={({ pressed }) => ({
                   opacity: isControlLoading[PlaystateCommand.NextTrack]
                     ? 0.5
-                    : 1,
-                }}
+                    : pressed
+                      ? 0.6
+                      : 1,
+                })}
               >
-                <MaterialCommunityIcons
-                  name='skip-next'
+                <Ionicons
+                  name='play-skip-forward'
                   size={24}
                   color={NeonBoard.text}
                 />
-              </TouchableOpacity>
+              </Pressable>
 
-              <TouchableOpacity
+              <Pressable
                 onPress={handleVolumeDown}
                 disabled={isControlLoading[GeneralCommandType.VolumeDown]}
-                style={{
+                style={({ pressed }) => ({
                   opacity: isControlLoading[GeneralCommandType.VolumeDown]
                     ? 0.5
-                    : 1,
-                }}
+                    : pressed
+                      ? 0.6
+                      : 1,
+                })}
               >
                 <Ionicons name='volume-low' size={24} color={NeonBoard.text} />
-              </TouchableOpacity>
+              </Pressable>
 
-              <TouchableOpacity
+              <Pressable
                 onPress={handleToggleMute}
                 disabled={isControlLoading[GeneralCommandType.ToggleMute]}
-                style={{
+                style={({ pressed }) => ({
                   opacity: isControlLoading[GeneralCommandType.ToggleMute]
                     ? 0.5
-                    : 1,
-                }}
+                    : pressed
+                      ? 0.6
+                      : 1,
+                })}
               >
                 <Ionicons
                   name='volume-mute'
@@ -581,19 +653,21 @@ const SessionCard = memo(function SessionCard({ session }: SessionCardProps) {
                     session.PlayState?.IsMuted ? NeonBoard.red : NeonBoard.text
                   }
                 />
-              </TouchableOpacity>
+              </Pressable>
 
-              <TouchableOpacity
+              <Pressable
                 onPress={handleVolumeUp}
                 disabled={isControlLoading[GeneralCommandType.VolumeUp]}
-                style={{
+                style={({ pressed }) => ({
                   opacity: isControlLoading[GeneralCommandType.VolumeUp]
                     ? 0.5
-                    : 1,
-                }}
+                    : pressed
+                      ? 0.6
+                      : 1,
+                })}
               >
                 <Ionicons name='volume-high' size={24} color={NeonBoard.text} />
-              </TouchableOpacity>
+              </Pressable>
             </View>
           </View>
         </View>
@@ -656,6 +730,7 @@ interface TranscodingStreamViewProps {
   transcodeValue?: string | undefined | null;
   properties: StreamProps;
   transcodeProperties?: StreamProps;
+  first?: boolean;
 }
 
 const TranscodingStreamView = memo(function TranscodingStreamView({
@@ -663,9 +738,10 @@ const TranscodingStreamView = memo(function TranscodingStreamView({
   isTranscoding,
   properties,
   transcodeProperties,
+  first = false,
 }: TranscodingStreamViewProps) {
   return (
-    <View className='flex flex-col pt-2 first:pt-0'>
+    <View style={first ? STREAM_ROW_FIRST_STYLE : STREAM_ROW_STYLE}>
       <View className='flex flex-row'>
         <Text
           variant='eyebrow'
@@ -682,8 +758,8 @@ const TranscodingStreamView = memo(function TranscodingStreamView({
       {isTranscoding && transcodeProperties ? (
         <View className='flex flex-row'>
           <View className='w-20 items-end pr-4'>
-            <MaterialCommunityIcons
-              name='arrow-right-bottom'
+            <Ionicons
+              name='return-down-forward'
               size={14}
               color={NeonBoard.mid}
             />
@@ -798,6 +874,7 @@ const TranscodingView = memo(function TranscodingView({
       style={TRANSCODING_CONTAINER_STYLE}
     >
       <TranscodingStreamView
+        first
         title={t("common.video")}
         properties={videoProperties}
         transcodeProperties={videoTranscodeProperties}

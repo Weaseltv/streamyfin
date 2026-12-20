@@ -1,5 +1,6 @@
 import type { Api } from "@jellyfin/sdk";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import * as ReactNative from "react-native";
 import { episodeThumbUrl, getItemImage } from "@/utils/getItemImage";
 import {
   BACKDROP_QUALITY,
@@ -9,6 +10,15 @@ import {
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
 
 export { episodeThumbUrl };
+
+/**
+ * Canonical backdrop width shared across HeroBand, tap prefetch, and detail
+ * page headers so Android phones fetch 768px everywhere (100% URL parity).
+ */
+export const TITLE_BACKDROP_WIDTH =
+  ReactNative.Platform?.OS === "android" && !ReactNative.Platform?.isTV
+    ? 768
+    : 1000;
 
 /**
  * The artwork at the top of a title page, described in one place. The pages
@@ -22,7 +32,7 @@ export const titleHeaderArt = (item: Pick<BaseItemDto, "Type">) =>
   ({
     variant: item.Type === "Movie" ? "Backdrop" : "Primary",
     quality: BACKDROP_QUALITY,
-    width: 1000,
+    width: TITLE_BACKDROP_WIDTH,
   }) as const;
 
 /**
@@ -41,7 +51,13 @@ export const titlePosterArt = () =>
 export const seriesBackdropUrl = (
   api: Api | null | undefined,
   item: BaseItemDto | null | undefined,
-) => getBackdropUrl({ api, item, quality: BACKDROP_QUALITY, width: 1000 });
+) =>
+  getBackdropUrl({
+    api,
+    item,
+    quality: BACKDROP_QUALITY,
+    width: TITLE_BACKDROP_WIDTH,
+  });
 
 /**
  * The addresses the page opened by tapping `item`'s card will request for its

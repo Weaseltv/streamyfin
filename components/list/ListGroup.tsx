@@ -48,41 +48,55 @@ export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
     accentProp,
     resolvedAccent,
   );
-  const childrenArray = Children.toArray(children);
-
-  if (inSettingsPage && isSettingsLook(accent))
+  if (inSettingsPage && isSettingsLook(accent)) {
+    let visibleIndex = 0;
     return (
       <View {...props}>
         {title ? <SettingsSectionLabel title={title} /> : null}
         <SettingsCard>
-          {childrenArray.map((child, index) => {
+          {Children.map(children, (child) => {
+            if (
+              child === null ||
+              child === undefined ||
+              typeof child === "boolean"
+            ) {
+              return null;
+            }
+            const index = visibleIndex++;
             if (
               isValidElement<{ style?: ViewStyle; iconTint?: string }>(child)
             ) {
+              const nextIconTint = child.props.iconTint ?? accent;
+              const divider = index > 0 ? styles.settingsDivider : undefined;
+              if (
+                !divider &&
+                (child.props.iconTint === nextIconTint ||
+                  (!child.props.iconTint && accent === NeonBoard.settings))
+              ) {
+                return child;
+              }
               return cloneElement(child as any, {
-                iconTint: child.props.iconTint ?? accent,
-                style: StyleSheet.compose(
-                  child.props.style,
-                  index > 0 ? styles.settingsDivider : undefined,
-                ),
+                iconTint: nextIconTint,
+                style: divider
+                  ? StyleSheet.compose(child.props.style, divider)
+                  : child.props.style,
               });
             }
             return child;
           })}
         </SettingsCard>
         {description && (
-          <View style={{ paddingHorizontal: 5, paddingTop: 12 }}>
-            {description}
-          </View>
+          <View style={styles.settingsDescription}>{description}</View>
         )}
       </View>
     );
+  }
 
   return (
     <View {...props}>
       {title ? <SectionHeader title={title} accent={accent} /> : null}
-      <View className='flex flex-col'>
-        {Children.map(childrenArray, (child) => {
+      <View style={styles.defaultList}>
+        {Children.map(children, (child) => {
           if (isValidElement<{ style?: ViewStyle; iconTint?: string }>(child)) {
             return cloneElement(child as any, {
               iconTint: child.props.iconTint ?? accent,
@@ -92,7 +106,9 @@ export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
           return child;
         })}
       </View>
-      {description && <View className='px-4 mt-2'>{description}</View>}
+      {description && (
+        <View style={styles.defaultDescription}>{description}</View>
+      )}
     </View>
   );
 };
@@ -101,6 +117,17 @@ const styles = StyleSheet.create({
   settingsDivider: {
     borderTopWidth: 1,
     borderTopColor: NeonBoard.settingsDivider,
+  },
+  settingsDescription: {
+    paddingHorizontal: 5,
+    paddingTop: 12,
+  },
+  defaultList: {
+    flexDirection: "column",
+  },
+  defaultDescription: {
+    paddingHorizontal: 16,
+    marginTop: 8,
   },
   borderBottom: {
     borderBottomWidth: 1,

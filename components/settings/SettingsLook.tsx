@@ -1,6 +1,6 @@
-import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
+import type { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import { useRoute } from "expo-router";
 import i18next from "i18next";
 import {
   createContext,
@@ -8,10 +8,14 @@ import {
   type PropsWithChildren,
   type ReactNode,
   useContext,
+  useEffect,
   useMemo,
+  useState,
 } from "react";
 import {
   ActivityIndicator,
+  Image,
+  Platform,
   Pressable,
   ScrollView,
   type ScrollViewProps,
@@ -23,10 +27,16 @@ import {
   type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FastIonicons } from "@/components/common/FastIcon";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
 import { FontFace, glow, rgba, textGlow } from "@/constants/neon";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import {
+  CustomHeaderRightSlot,
+  type HeaderRightRenderer,
+  useCustomHeaderRight,
+} from "@/utils/customHeaderSlot";
 
 /*
  * The WeaselTV app's Settings look on WeaselPlex phones (owner, 2026-12-03:
@@ -228,7 +238,182 @@ interface HeadingProps {
   subpage?: boolean;
   /** Header actions (a screen's `headerRight`), at the right of the back link's row. */
   actions?: ReactNode;
+  /** Optional route key override for isolated `CustomHeaderRightSlot` subscriptions. */
+  routeKey?: string;
+  /** Optional `headerRight` renderer passed as fallback to `CustomHeaderRightSlot`. */
+  headerRight?: HeaderRightRenderer;
+  canGoBack?: boolean;
 }
+
+const SettingsHeadingRightOnlyRow = memo(function SettingsHeadingRightOnlyRow({
+  routeKey,
+  canGoBack,
+  fallback,
+}: {
+  routeKey: string;
+  canGoBack: boolean;
+  fallback?: HeaderRightRenderer;
+}) {
+  const renderer = useCustomHeaderRight(routeKey) ?? fallback;
+  if (!renderer) return null;
+  return (
+    <View style={styles.headingNavRow}>
+      <View />
+      <View style={styles.actionsRow}>
+        {renderer({ tintColor: INK, canGoBack })}
+      </View>
+    </View>
+  );
+});
+
+const StaticHeadingWash = memo(function StaticHeadingWash() {
+  return (
+    <LinearGradient
+      pointerEvents='none'
+      colors={HEADING_WASH_COLORS}
+      style={styles.headingWash}
+    />
+  );
+});
+
+const AndroidDeferredHeadingWash = memo(function AndroidDeferredHeadingWash() {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setVisible(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  if (!visible) return null;
+  return (
+    <LinearGradient
+      pointerEvents='none'
+      colors={HEADING_WASH_COLORS}
+      style={styles.headingWash}
+    />
+  );
+});
+
+const SettingsHeadingWash =
+  Platform.OS === "android" ? AndroidDeferredHeadingWash : StaticHeadingWash;
+
+const StaticHeadingRule = memo(function StaticHeadingRule() {
+  return <View style={[styles.headingRule, HEADING_RULE_GLOW]} />;
+});
+
+const AndroidDeferredHeadingRule = memo(function AndroidDeferredHeadingRule() {
+  const [glowEnabled, setGlowEnabled] = useState(false);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setGlowEnabled(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  return (
+    <View
+      style={
+        glowEnabled
+          ? [styles.headingRule, HEADING_RULE_GLOW]
+          : styles.headingRule
+      }
+    />
+  );
+});
+
+const SettingsHeadingRule =
+  Platform.OS === "android" ? AndroidDeferredHeadingRule : StaticHeadingRule;
+
+type SettingsHeadingInnerProps = Omit<HeadingProps, "routeKey"> & {
+  resolvedRouteKey: string;
+};
+
+const SettingsHeadingInner = memo(function SettingsHeadingInner({
+  title,
+  backLabel,
+  onBack,
+  subpage = false,
+  actions,
+  resolvedRouteKey,
+  headerRight,
+  canGoBack,
+}: SettingsHeadingInnerProps) {
+  const insets = useSafeAreaInsets();
+  const resolvedCanGoBack = canGoBack ?? Boolean(onBack);
+  const fallbackRenderer = useMemo<HeaderRightRenderer | undefined>(
+    () => headerRight ?? (actions ? () => actions : undefined),
+    [headerRight, actions],
+  );
+  const backText = backLabel || i18next.t("common.back");
+  return (
+    <View style={styles.headingRoot}>
+      <SettingsHeadingWash />
+      <View style={[styles.headingBody, { paddingTop: insets.top + 6 }]}>
+        {onBack ? (
+          <View style={styles.headingNavRow}>
+            <Pressable
+              onPress={onBack}
+              accessibilityRole='button'
+              accessibilityLabel={backText}
+              hitSlop={8}
+              style={styles.backButton}
+            >
+              <FastIonicons name='chevron-back' size={24} color={INK} />
+              <Text variant='settingsBack' accent={INK} numberOfLines={1}>
+                {backText}
+              </Text>
+            </Pressable>
+            <View style={styles.actionsRow}>
+              <CustomHeaderRightSlot
+                routeKey={resolvedRouteKey}
+                tintColor={INK}
+                canGoBack={resolvedCanGoBack}
+                fallback={fallbackRenderer}
+              />
+            </View>
+          </View>
+        ) : (
+          <SettingsHeadingRightOnlyRow
+            routeKey={resolvedRouteKey}
+            canGoBack={resolvedCanGoBack}
+            fallback={fallbackRenderer}
+          />
+        )}
+        <View style={styles.titleRow}>
+          <Text
+            variant='pageTitle'
+            accessibilityRole='header'
+            numberOfLines={1}
+            ellipsizeMode='tail'
+            adjustsFontSizeToFit={Platform.OS === "ios"}
+            minimumFontScale={0.6}
+            style={[
+              styles.titleText,
+              subpage ? styles.subpageTitle : null,
+              HEADING_TITLE_GLOW,
+            ]}
+          >
+            {title}
+          </Text>
+          <Image
+            source={MASCOT_SOURCE}
+            style={styles.mascot}
+            resizeMode='contain'
+            fadeDuration={0}
+            accessibilityIgnoresInvertColors
+          />
+        </View>
+      </View>
+      <SettingsHeadingRule />
+    </View>
+  );
+});
+
+const SettingsHeadingWithRoute = memo(function SettingsHeadingWithRoute(
+  props: Omit<HeadingProps, "routeKey">,
+) {
+  const route = useRoute();
+  return <SettingsHeadingInner {...props} resolvedRouteKey={route.key} />;
+});
 
 /**
  * The heading of every Settings page, as in the WeaselTV app: a yellow back
@@ -239,74 +424,11 @@ interface HeadingProps {
  * (`settingsScreenOptions`).
  */
 export const SettingsHeading: React.FC<HeadingProps> = memo(
-  function SettingsHeading({
-    title,
-    backLabel,
-    onBack,
-    subpage = false,
-    actions,
-  }) {
-    const insets = useSafeAreaInsets();
-    const backText = backLabel || i18next.t("common.back");
-    return (
-      <View style={styles.headingRoot}>
-        <LinearGradient
-          pointerEvents='none'
-          colors={HEADING_WASH_COLORS}
-          style={styles.headingWash}
-        />
-        <View style={[styles.headingBody, { paddingTop: insets.top + 6 }]}>
-          {onBack || actions ? (
-            <View style={styles.headingNavRow}>
-              {onBack ? (
-                <Pressable
-                  onPress={onBack}
-                  accessibilityRole='button'
-                  accessibilityLabel={backText}
-                  hitSlop={8}
-                  style={styles.backButton}
-                >
-                  <Ionicons name='chevron-back' size={24} color={INK} />
-                  <Text variant='settingsBack' accent={INK} numberOfLines={1}>
-                    {backText}
-                  </Text>
-                </Pressable>
-              ) : (
-                <View />
-              )}
-              {actions ? (
-                <View style={styles.actionsRow}>{actions}</View>
-              ) : null}
-            </View>
-          ) : null}
-          <View style={styles.titleRow}>
-            <Text
-              variant='pageTitle'
-              accessibilityRole='header'
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.6}
-              style={[
-                styles.titleText,
-                subpage ? styles.subpageTitle : null,
-                HEADING_TITLE_GLOW,
-              ]}
-            >
-              {title}
-            </Text>
-            <Image
-              source={MASCOT_SOURCE}
-              style={styles.mascot}
-              contentFit='contain'
-              cachePolicy='memory-disk'
-              transition={0}
-              accessibilityIgnoresInvertColors
-            />
-          </View>
-        </View>
-        <View style={[styles.headingRule, HEADING_RULE_GLOW]} />
-      </View>
-    );
+  function SettingsHeading({ routeKey, ...rest }) {
+    if (routeKey !== undefined) {
+      return <SettingsHeadingInner {...rest} resolvedRouteKey={routeKey} />;
+    }
+    return <SettingsHeadingWithRoute {...rest} />;
   },
 );
 
@@ -316,20 +438,22 @@ export const SettingsSectionLabel: React.FC<{
   /** Text at the right of the label (Storage: "204 GB of 255 GB used"). */
   trailing?: ReactNode;
   style?: StyleProp<ViewStyle>;
-}> = ({ title, trailing, style }) => (
-  <View style={[styles.sectionLabel, style]}>
-    <Text variant='settingsHeading' accent={INK} accessibilityRole='header'>
-      {title}
-    </Text>
-    {typeof trailing === "string" ? (
-      <Text variant='meta' muted style={styles.sectionTrailing}>
-        {trailing}
+}> = memo(function SettingsSectionLabel({ title, trailing, style }) {
+  return (
+    <View style={[styles.sectionLabel, style]}>
+      <Text variant='settingsHeading' accent={INK} accessibilityRole='header'>
+        {title}
       </Text>
-    ) : (
-      trailing
-    )}
-  </View>
-);
+      {typeof trailing === "string" ? (
+        <Text variant='meta' muted style={styles.sectionTrailing}>
+          {trailing}
+        </Text>
+      ) : (
+        trailing
+      )}
+    </View>
+  );
+});
 
 /**
  * A rounded Settings panel. `bright` is the Status card's full-strength
@@ -337,47 +461,55 @@ export const SettingsSectionLabel: React.FC<{
  */
 export const SettingsCard: React.FC<
   PropsWithChildren<ViewProps & { bright?: boolean }>
-> = ({ bright = false, style, children, ...props }) => (
-  <View
-    {...props}
-    style={[
-      bright ? styles.cardBright : styles.cardBase,
-      bright ? BRIGHT_CARD_GLOW : null,
-      style,
-    ]}
-  >
-    {children}
-  </View>
-);
+> = memo(function SettingsCard({ bright = false, style, children, ...props }) {
+  return (
+    <View
+      {...props}
+      style={[
+        bright ? styles.cardBright : styles.cardBase,
+        bright ? BRIGHT_CARD_GLOW : null,
+        style,
+      ]}
+    >
+      {children}
+    </View>
+  );
+});
 
 /** The 1pt yellow line between rows inside a panel. */
-export const SettingsDivider: React.FC<{ inset?: number }> = ({
-  inset = 0,
-}) => (
-  <View
-    style={inset ? [styles.divider, { marginLeft: inset }] : styles.divider}
-  />
+export const SettingsDivider: React.FC<{ inset?: number }> = memo(
+  function SettingsDivider({ inset = 0 }) {
+    return (
+      <View
+        style={inset ? [styles.divider, { marginLeft: inset }] : styles.divider}
+      />
+    );
+  },
 );
 
 /** The 32pt icon tile at the start of a Settings row (yellow; red for a destructive row). */
 export const SettingsIconTile: React.FC<{
   icon: keyof typeof Ionicons.glyphMap;
   color?: string;
-}> = ({ icon, color = INK }) => (
-  <View
-    style={[
-      styles.iconTileBase,
-      color === INK
-        ? styles.iconTileDefault
-        : {
-            borderColor: rgba(color, 0.45),
-            backgroundColor: rgba(color, 0.12),
-          },
-    ]}
-  >
-    <Ionicons name={icon} size={19} color={color} />
-  </View>
-);
+  style?: StyleProp<ViewStyle>;
+}> = memo(function SettingsIconTile({ icon, color = INK, style }) {
+  return (
+    <View
+      style={[
+        styles.iconTileBase,
+        color === INK
+          ? styles.iconTileDefault
+          : {
+              borderColor: rgba(color, 0.45),
+              backgroundColor: rgba(color, 0.12),
+            },
+        style,
+      ]}
+    >
+      <FastIonicons name={icon} size={19} color={color} />
+    </View>
+  );
+});
 
 /**
  * The big yellow action, as WeaselTV's "Change playlists": filled yellow,
@@ -392,7 +524,7 @@ export const SettingsPrimaryButton: React.FC<{
   /** Working (signing in…): a spinner in place of the chevron, and no taps. */
   loading?: boolean;
   accessibilityHint?: string;
-}> = ({
+}> = memo(function SettingsPrimaryButton({
   label,
   icon,
   onPress,
@@ -400,37 +532,43 @@ export const SettingsPrimaryButton: React.FC<{
   chevron = true,
   loading = false,
   accessibilityHint,
-}) => (
-  <Pressable
-    onPress={onPress}
-    disabled={disabled || loading}
-    accessibilityRole='button'
-    accessibilityLabel={label}
-    accessibilityHint={accessibilityHint}
-    accessibilityState={{ disabled: !!disabled, busy: loading }}
-    style={({ pressed }) => [
-      styles.primaryButtonBase,
-      { opacity: disabled ? 0.5 : pressed ? 0.85 : 1 },
-      PRIMARY_BUTTON_GLOW,
-    ]}
-  >
-    {icon ? (
-      <Ionicons name={icon} size={24} color={NeonBoard.onAccent} />
-    ) : null}
-    <Text
-      variant='settingsButton'
-      accent={NeonBoard.onAccent}
-      style={styles.primaryButtonLabel}
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled || loading}
+      accessibilityRole='button'
+      accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: !!disabled, busy: loading }}
+      style={({ pressed }) => [
+        styles.primaryButtonBase,
+        { opacity: disabled ? 0.5 : pressed ? 0.85 : 1 },
+        PRIMARY_BUTTON_GLOW,
+      ]}
     >
-      {label}
-    </Text>
-    {loading ? (
-      <ActivityIndicator color={NeonBoard.onAccent} />
-    ) : chevron ? (
-      <Ionicons name='chevron-forward' size={22} color={NeonBoard.onAccent} />
-    ) : null}
-  </Pressable>
-);
+      {icon ? (
+        <FastIonicons name={icon} size={24} color={NeonBoard.onAccent} />
+      ) : null}
+      <Text
+        variant='settingsButton'
+        accent={NeonBoard.onAccent}
+        style={styles.primaryButtonLabel}
+      >
+        {label}
+      </Text>
+      {loading ? (
+        <ActivityIndicator color={NeonBoard.onAccent} />
+      ) : chevron ? (
+        <FastIonicons
+          name='chevron-forward'
+          size={22}
+          color={NeonBoard.onAccent}
+        />
+      ) : null}
+    </Pressable>
+  );
+});
 
 /**
  * A destructive action on its own, as WeaselTV's "Disconnect this phone": a
@@ -440,68 +578,78 @@ export const SettingsDangerButton: React.FC<{
   label: string;
   onPress?: () => void;
   disabled?: boolean;
-}> = ({ label, onPress, disabled }) => (
-  <Pressable
-    onPress={onPress}
-    disabled={disabled}
-    accessibilityRole='button'
-    accessibilityLabel={label}
-    style={({ pressed }) => [
-      styles.dangerButtonBase,
-      { opacity: disabled ? 0.5 : pressed ? 0.8 : 1 },
-    ]}
-  >
-    <Text variant='settingsDanger' accent={NeonBoard.red}>
-      {label}
-    </Text>
-  </Pressable>
-);
+}> = memo(function SettingsDangerButton({ label, onPress, disabled }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole='button'
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        styles.dangerButtonBase,
+        { opacity: disabled ? 0.5 : pressed ? 0.8 : 1 },
+      ]}
+    >
+      <Text variant='settingsDanger' accent={NeonBoard.red}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+});
 
 /**
  * The scrolling body of a Settings page: the dark Settings stage with the
  * panels 20pt from the screen edges. Each section label brings its own top
  * space, so the first one sits 28pt under the heading's rule.
  */
-export const SettingsScrollPage: React.FC<
-  PropsWithChildren<ScrollViewProps>
-> = ({ children, contentContainerStyle, style, ...props }) => {
-  const insets = useSafeAreaInsets();
-  // A Settings page is yellow however it was opened (Watchlists opens the
-  // Streamystats page directly). The controls don't wait for this focus
-  // effect: they take the yellow from the first frame (`settingsAwareAccent`).
-  useSetPageAccent(INK);
-  const containerStyle = useMemo(
-    () => [
-      {
-        paddingLeft: insets.left + SETTINGS_PAGE_PADDING,
-        paddingRight: insets.right + SETTINGS_PAGE_PADDING,
-        paddingBottom: insets.bottom + 36,
-      },
-      contentContainerStyle,
-    ],
-    [insets.left, insets.right, insets.bottom, contentContainerStyle],
-  );
-  const scrollStyle = useMemo(
-    () => (style ? [styles.scrollPage, style] : styles.scrollPage),
-    [style],
-  );
-  return (
-    <ScrollView
-      contentInsetAdjustmentBehavior='automatic'
-      {...props}
-      style={scrollStyle}
-      contentContainerStyle={containerStyle}
-    >
-      <SettingsPageContext.Provider value={true}>
-        {children}
-      </SettingsPageContext.Provider>
-    </ScrollView>
-  );
-};
+export const SettingsScrollPage: React.FC<PropsWithChildren<ScrollViewProps>> =
+  memo(function SettingsScrollPage({
+    children,
+    contentContainerStyle,
+    style,
+    ...props
+  }) {
+    const insets = useSafeAreaInsets();
+    // A Settings page is yellow however it was opened (Watchlists opens the
+    // Streamystats page directly). The controls don't wait for this focus
+    // effect: they take the yellow from the first frame (`settingsAwareAccent`).
+    useSetPageAccent(INK);
+    const containerStyle = useMemo(
+      () => [
+        {
+          paddingLeft: insets.left + SETTINGS_PAGE_PADDING,
+          paddingRight: insets.right + SETTINGS_PAGE_PADDING,
+          paddingBottom: insets.bottom + 36,
+        },
+        contentContainerStyle,
+      ],
+      [insets.left, insets.right, insets.bottom, contentContainerStyle],
+    );
+    const scrollStyle = useMemo(
+      () => (style ? [styles.scrollPage, style] : styles.scrollPage),
+      [style],
+    );
+    return (
+      <ScrollView
+        contentInsetAdjustmentBehavior='automatic'
+        {...props}
+        style={scrollStyle}
+        contentContainerStyle={containerStyle}
+      >
+        <SettingsPageContext.Provider value={true}>
+          {children}
+        </SettingsPageContext.Provider>
+      </ScrollView>
+    );
+  });
 
 /** Grey note text under a panel (the Video player explanation). */
-export const SettingsNote: React.FC<PropsWithChildren> = ({ children }) => (
-  <Text variant='meta' muted style={styles.note}>
-    {children}
-  </Text>
+export const SettingsNote: React.FC<PropsWithChildren> = memo(
+  function SettingsNote({ children }) {
+    return (
+      <Text variant='meta' muted style={styles.note}>
+        {children}
+      </Text>
+    );
+  },
 );

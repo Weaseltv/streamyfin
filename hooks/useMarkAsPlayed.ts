@@ -5,7 +5,7 @@ import { useStore } from "jotai";
 import { useCallback } from "react";
 import { useDownloadActions } from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { useDismissedNextUp } from "@/utils/atoms/dismissedNextUp";
+import { useUndismissNextUp } from "@/utils/atoms/dismissedNextUp";
 import { useHaptic } from "./useHaptic";
 import { useNetworkStatus } from "./useNetworkStatus";
 import { useInvalidatePlaybackProgressCache } from "./useRevalidatePlaybackProgressCache";
@@ -17,7 +17,7 @@ export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
   const { isConnected } = useNetworkStatus();
   const { getDownloadedItemById, updateDownloadedItem } = useDownloadActions();
   const invalidatePlaybackProgressCache = useInvalidatePlaybackProgressCache();
-  const { undismiss: undismissSeriesFromNextUp } = useDismissedNextUp();
+  const undismissSeriesFromNextUp = useUndismissNextUp();
 
   const toggle = useCallback(
     async (played: boolean) => {

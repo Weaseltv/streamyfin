@@ -65,6 +65,7 @@ const WebSocketSubscribeContext = createContext<WebSocketSubscribeFn | null>(
 );
 
 const CAPABILITIES_STARTUP_FALLBACK_MS = 6_000;
+const WS_STARTUP_FALLBACK_MS = 4_000;
 
 /**
  * Isolated leaf that posts Jellyfin session capabilities after Home settles
@@ -142,6 +143,17 @@ type RNWebSocketConstructor = new (
 
 export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
   const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const startupReady = useAtomValue(startupReadySessionAtom);
+  const sessionKey = startupSessionKey(api?.basePath, user?.Id);
+  const [fallbackReadySession, setFallbackReadySession] = useState<
+    string | null
+  >(null);
+  const wsStartupReady =
+    Platform.isTV ||
+    !sessionKey ||
+    startupReady === sessionKey ||
+    fallbackReadySession === sessionKey;
   const { isConnected: isNetworkConnected } = useNetworkStatus();
   const [ws, setWs] = useState<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -353,17 +365,29 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
   // NativePlayerProvider (mounted below this provider): it presents the
   // native player when active, and falls back to the JS player route.
 
+  // On phones, defer initial WebSocket handshake until Home paints
+  // (`startupReadySessionAtom === sessionKey`, with a 4s fallback) so WS TLS
+  // upgrade and message dispatch never compete with home-cold.
   useEffect(() => {
+    if (wsStartupReady || !sessionKey) return;
+    const timer = setTimeout(() => {
+      setFallbackReadySession(sessionKey);
+    }, WS_STARTUP_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [wsStartupReady, sessionKey]);
+
+  useEffect(() => {
+    if (!wsStartupReady) return;
     const cleanup = connectWebSocket();
     return cleanup;
-  }, [connectWebSocket]);
+  }, [wsStartupReady, connectWebSocket]);
 
   useEffect(() => {
     const handleAppStateChange = (state: AppStateStatus) => {
       if (state === "background" || state === "inactive") {
         console.log("App moving to background, closing WebSocket...");
         ws?.close();
-      } else if (state === "active") {
+      } else if (state === "active" && wsStartupReady) {
         console.log("App coming to foreground, reconnecting WebSocket...");
         connectWebSocket();
       }
@@ -378,7 +402,7 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
       subscription.remove();
       ws?.close();
     };
-  }, [ws, connectWebSocket]);
+  }, [ws, wsStartupReady, connectWebSocket]);
   const sendMessage = useCallback(
     (message: any) => {
       if (ws && isConnected) {

@@ -1,10 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
-import { Image } from "expo-image";
 import { useAtomValue, useStore } from "jotai";
 import { memo, type ReactNode, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { StyleSheet, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChristmasLights, useChristmas } from "@/components/common/Christmas";
@@ -35,8 +34,17 @@ const WHITE_MASCOT = require("@/assets/images/weaselplex-mascot-white.png");
 const styles = StyleSheet.create({
   headerRoot: {
     backgroundColor: NeonBoard.stage,
-    borderBottomWidth: 1,
-    borderBottomColor: NeonBoard.line,
+  },
+  // Positioned inside the 56dp brand row so total measured height is strictly
+  // `Sizes.brandRow + insets.top` (matching NativeStackView's Android default
+  // `56 + topInset` and avoiding a Frame-2 `setHeaderHeight` re-render).
+  bottomRule: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 1,
+    backgroundColor: NeonBoard.line,
   },
   brandRow: {
     height: Sizes.brandRow,
@@ -113,7 +121,9 @@ export const BrandLockup: React.FC<{ size?: number; dim?: boolean }> = memo(
             height: size,
             borderRadius: christmas ? size * 0.22 : 0,
           }}
-          contentFit='contain'
+          resizeMode='contain'
+          fadeDuration={0}
+          accessibilityIgnoresInvertColors
         />
         <Text
           variant='section'
@@ -317,6 +327,7 @@ export const NeonHeader: React.FC<Props> = memo(function NeonHeader({
           {profile && phoneProfilesEnabled ? <ProfileHeaderButton /> : null}
         </View>
       </View>
+      <View pointerEvents='none' style={styles.bottomRule} />
       {loading ? <HeaderLoadingBar /> : null}
     </View>
   );

@@ -6,6 +6,12 @@ const config = getDefaultConfig(__dirname);
 
 // Add Hermes parser
 config.transformer.hermesParser = true;
+config.transformer.getTransformOptions = async () => ({
+  transform: {
+    experimentalImportSupport: true,
+    inlineRequires: true,
+  },
+});
 
 // When enabled, the optional code below will allow Metro to resolve
 // and bundle source files with TV-specific extensions

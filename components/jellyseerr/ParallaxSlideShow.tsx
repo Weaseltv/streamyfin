@@ -1,6 +1,5 @@
 import { FlashList, type ListRenderItem } from "@shopify/flash-list";
 import { LinearGradient } from "expo-linear-gradient";
-import { useHeaderHeight } from "expo-router/react-navigation";
 import type React from "react";
 import { type PropsWithChildren, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +13,10 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import { Text } from "@/components/common/Text";
-import { ParallaxScrollView } from "@/components/ParallaxPage";
+import {
+  ParallaxScrollView,
+  useParallaxHeaderHeight,
+} from "@/components/ParallaxPage";
 import { NeonBoard } from "@/constants/Colors";
 import { Scrims } from "@/constants/neon";
 import { GridSkeleton } from "./GridSkeleton";
@@ -62,7 +64,7 @@ const ParallaxSlideShow = <T,>({
   onRetry,
 }: PropsWithChildren<Props<T> & ViewProps>) => {
   const insets = useSafeAreaInsets();
-  const navigationHeight = useHeaderHeight();
+  const navigationHeight = useParallaxHeaderHeight(insets.top);
   const protectedHeight = Math.max(navigationHeight, insets.top);
   const { t } = useTranslation();
 

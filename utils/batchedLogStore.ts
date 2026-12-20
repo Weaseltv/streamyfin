@@ -16,25 +16,37 @@ export function createBatchedLogStore<T>({
   schedule = (callback, delay) => setTimeout(callback, delay),
   cancel = (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }: LogStoreOptions) {
+  let hydrated = false;
   let entries: string[] = [];
   let parsed: (T | undefined)[] = [];
-  try {
-    const stored = read();
-    const initial: unknown = stored ? JSON.parse(stored) : [];
-    if (Array.isArray(initial)) {
-      const bounded = initial.slice(-capacity) as T[];
-      parsed = bounded;
-      entries = bounded.map((entry) => JSON.stringify(entry));
+
+  const hydrate = () => {
+    if (hydrated) return;
+    hydrated = true;
+    try {
+      const stored = read();
+      const initial: unknown = stored ? JSON.parse(stored) : [];
+      if (Array.isArray(initial)) {
+        const bounded = initial.slice(-capacity) as T[];
+        parsed = bounded;
+        entries = bounded.map((entry) => JSON.stringify(entry));
+      }
+    } catch {
+      // Corrupt diagnostics must not prevent app startup or error reporting.
     }
-  } catch {
-    // Corrupt diagnostics must not prevent app startup or error reporting.
-  }
+  };
 
   let timer: unknown;
   let dirty = false;
   let currentVersion = 0;
   let cached: T[] | undefined;
   let cachedVersion = -1;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
   const serialized = () => `[${entries.join(",")}]`;
   const queueSave = () => {
     if (timer !== undefined) return;
@@ -60,8 +72,10 @@ export function createBatchedLogStore<T>({
 
   return {
     append(entry: T, urgent = false) {
-      // Snapshot now so later caller mutations cannot alter an earlier log.
+      // Snapshot now so later caller mutations cannot alter an earlier log
+      // and unserializable payloads throw before mutating store state.
       const serializedEntry = JSON.stringify(entry);
+      hydrate();
       entries.push(serializedEntry);
       parsed.push(undefined);
       if (entries.length > capacity) {
@@ -74,8 +88,10 @@ export function createBatchedLogStore<T>({
       dirty = true;
       if (urgent) flush();
       else queueSave();
+      notify();
     },
     clear(urgent = false) {
+      hydrated = true;
       entries = [];
       parsed = [];
       currentVersion++;
@@ -83,8 +99,10 @@ export function createBatchedLogStore<T>({
       dirty = true;
       if (urgent) flush();
       else queueSave();
+      notify();
     },
     read(): T[] {
+      hydrate();
       if (cached !== undefined && cachedVersion === currentVersion) {
         return cached;
       }
@@ -99,6 +117,12 @@ export function createBatchedLogStore<T>({
     },
     version(): number {
       return currentVersion;
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     flush,
   };

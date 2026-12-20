@@ -10,15 +10,23 @@ import {
 } from "@jellyfin/sdk/lib/utils/api";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import {
+  onlineManager,
   type QueryFunction,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useIsFocused, useNavigation, useSegments } from "expo-router";
+import { useIsFocused, useNavigation } from "expo-router";
 import { useAtomValue, useSetAtom } from "jotai";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, RefreshControl, ScrollView, View } from "react-native";
+import {
+  Dimensions,
+  InteractionManager,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import { LoadingLine } from "@/components/common/LoadingLine";
@@ -62,7 +70,10 @@ import {
   pendingAccountSaveAtom,
   userAtom,
 } from "@/providers/JellyfinProvider";
-import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
+import {
+  OfflineModeProvider,
+  useOfflineMode,
+} from "@/providers/OfflineModeProvider";
 import {
   useDismissedNextUp,
   useRefreshDismissedNextUp,
@@ -87,6 +98,13 @@ import {
   useFocusNavTimingStage,
   useNavTimingStage,
 } from "@/utils/navTiming";
+import {
+  isRecommendedLibrary,
+  libraryGridPageSize,
+  libraryGridQueryOptions,
+  prefetchLibraryLanding,
+  resolveInitialMobileFilters,
+} from "@/utils/query/libraryQueries";
 import { userViewsQuery } from "@/utils/query/userViews";
 import { serverHost } from "@/utils/serverHost";
 
@@ -99,12 +117,15 @@ import { serverHost } from "@/utils/serverHost";
 const PRIORITY_GATE_DEADLINE_MS = 8000;
 
 /**
- * Android phones share OkHttp's 5-connection-per-host pool, so Wave-2 rows stay
- * staggered behind Wave-1 Continue Watching / Next Up. iOS URLSession
- * multiplexes HTTP/2 without a 5-request cap, so Wave-1 and Wave-2 run in
- * parallel.
+ * TV platforms keep Wave-2 rows staggered behind Wave-1 Continue Watching /
+ * Next Up. Mobile phones (both iOS and Android) run Wave-1 and Recently Added
+ * Movies/TV concurrently to eliminate the extra RTT gap before Home settles.
  */
-const staggerLowPriority = Platform.OS !== "ios";
+const staggerLowPriority = Platform.isTV;
+
+const OUTER_DRAW_DISTANCE = Platform.OS === "android" ? 120 : 250;
+const OUTER_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 
 const HomeTV = Platform.isTV ? require("./Home.tv").Home : null;
 
@@ -377,6 +398,7 @@ const HomeMobile = () => {
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
+  const isOffline = useOfflineMode();
   const { excludeItem: excludeDismissedSeries } = useDismissedNextUp();
   const insets = useSafeAreaInsets();
   const { refreshStreamyfinPluginSettings } = useSettingsActions();
@@ -487,15 +509,8 @@ const HomeMobile = () => {
   }, [navigation]);
 
   useEffect(() => {
-    cleanCacheDirectory().catch((_e) =>
-      console.error("Something went wrong cleaning cache directory"),
-    );
-  }, [cleanCacheDirectory]);
-
-  const segments = useSegments();
-  useEffect(() => {
     const unsubscribe = eventBus.on("scrollToTop", () => {
-      if ((segments as string[])[2] === "(home)") {
+      if (navigation.isFocused()) {
         resetHomeRows();
         scrollRef.current?.scrollToOffset({
           offset: Platform.isTV ? -152 : -100,
@@ -507,7 +522,7 @@ const HomeMobile = () => {
     return () => {
       unsubscribe();
     };
-  }, [segments, resetHomeRows]);
+  }, [navigation, resetHomeRows]);
 
   const {
     data,
@@ -920,14 +935,18 @@ const HomeMobile = () => {
     defaultSections,
   ]);
 
-  // Get all high priority section keys and check if all have loaded
-  const highPrioritySectionKeys = useMemo(() => {
-    return sections
-      .filter((s) => "priority" in s && s.priority === 1)
-      .map((s) => s.queryKey.join("-"));
-  }, [sections]);
+  // Get all high priority & recently-added section keys and check if settled
+  // (either via child `onSettled` callback OR already synchronously hydrated
+  // in `queryClient` from `:boot` MMKV persistence).
+  const highPrioritySections = useMemo(
+    () =>
+      sections
+        .filter((s) => "priority" in s && s.priority === 1)
+        .map((s) => ({ key: s.queryKey.join("-"), queryKey: s.queryKey })),
+    [sections],
+  );
 
-  const expectedRecentKeys = useMemo(
+  const expectedRecentSections = useMemo(
     () =>
       sections
         .filter(
@@ -935,23 +954,58 @@ const HomeMobile = () => {
             s.type === "InfiniteScrollingCollectionList" &&
             s.recentlyAdded === true,
         )
-        .map((s) => s.queryKey.join("-")),
+        .map((s) => ({ key: s.queryKey.join("-"), queryKey: s.queryKey })),
     [sections],
   );
 
-  const allHighPrioritySettled = useMemo(() => {
-    if (priorityDeadlinePassed) return true;
-    return highPrioritySectionKeys.every((key) => settledSections.has(key));
-  }, [highPrioritySectionKeys, settledSections, priorityDeadlinePassed]);
+  const isSectionHydrated = (queryKey: readonly unknown[]) => {
+    const state = queryClient.getQueryState(queryKey);
+    return state?.status === "success" && state.data !== undefined;
+  };
 
-  const allRecentSettled = useMemo(() => {
-    if (priorityDeadlinePassed) return true;
-    return expectedRecentKeys.every((key) => settledRecentKeys.has(key));
-  }, [expectedRecentKeys, settledRecentKeys, priorityDeadlinePassed]);
+  const highPrioritySectionsSettled = highPrioritySections.every(
+    ({ key, queryKey }) =>
+      settledSections.has(key) || isSectionHydrated(queryKey),
+  );
+  const allHighPrioritySettled =
+    priorityDeadlinePassed || highPrioritySectionsSettled;
+
+  const recentSectionsSettled = expectedRecentSections.every(
+    ({ key, queryKey }) =>
+      settledRecentKeys.has(key) || isSectionHydrated(queryKey),
+  );
+  const allRecentSettled = priorityDeadlinePassed || recentSectionsSettled;
+
+  const hasAnyRecentSettled = expectedRecentSections.some(
+    ({ key, queryKey }) =>
+      settledRecentKeys.has(key) || isSectionHydrated(queryKey),
+  );
 
   const aboveFoldSettled =
     priorityDeadlinePassed ||
     (!l1 && allHighPrioritySettled && allRecentSettled);
+
+  const allHighPrioritySettledRef = useRef(highPrioritySectionsSettled);
+  allHighPrioritySettledRef.current = highPrioritySectionsSettled;
+  const allRecentSettledRef = useRef(recentSectionsSettled);
+  allRecentSettledRef.current = recentSectionsSettled;
+
+  // Defer cache-directory cleanup off cold boot until above-the-fold Home has
+  // settled and active interactions complete (runs at most once per mount).
+  const hasCleanedCacheRef = useRef(false);
+  useEffect(() => {
+    if (!aboveFoldSettled || hasCleanedCacheRef.current) return;
+    const handle = InteractionManager.runAfterInteractions(() => {
+      if (hasCleanedCacheRef.current) return;
+      hasCleanedCacheRef.current = true;
+      cleanCacheDirectory().catch((_e) =>
+        console.error("Something went wrong cleaning cache directory"),
+      );
+    });
+    return () => {
+      handle.cancel();
+    };
+  }, [aboveFoldSettled, cleanCacheDirectory]);
 
   useEffect(() => {
     if (aboveFoldSettled) return;
@@ -979,6 +1033,7 @@ const HomeMobile = () => {
 
   const markSectionSettled = useCallback(
     (queryKey: (string | undefined | null)[]) => {
+      if (allHighPrioritySettledRef.current) return;
       const key = queryKey.join("-");
       setSettledSections((prev) =>
         prev.has(key) ? prev : new Set(prev).add(key),
@@ -989,6 +1044,7 @@ const HomeMobile = () => {
 
   const markRecentSettled = useCallback(
     (queryKey: (string | undefined | null)[]) => {
+      if (allRecentSettledRef.current) return;
       const key = queryKey.join("-");
       setSettledRecentKeys((prev) =>
         prev.has(key) ? prev : new Set(prev).add(key),
@@ -1010,9 +1066,58 @@ const HomeMobile = () => {
         },
       };
       markNavTap(nav);
+      if (
+        !isOffline &&
+        !Platform.isTV &&
+        onlineManager.isOnline() &&
+        api &&
+        user?.Id
+      ) {
+        const library = userViews?.find((view) => view.Id === parentId);
+        const screenWidth = Dimensions.get("window").width;
+        if (library && isRecommendedLibrary(library)) {
+          void prefetchLibraryLanding(
+            queryClient,
+            api,
+            user.Id,
+            library,
+            screenWidth,
+            { storage },
+          ).catch(() => undefined);
+        } else {
+          const filters = resolveInitialMobileFilters(
+            {
+              libraryId: parentId,
+              sortBy: SortByOption.DateCreated,
+              sortOrder: SortOrderOption.Descending,
+            },
+            storage,
+          );
+          void queryClient
+            .prefetchInfiniteQuery(
+              libraryGridQueryOptions({
+                api,
+                userId: user.Id,
+                libraryId: parentId,
+                collectionType: library?.CollectionType,
+                selectedGenres: filters.selectedGenres,
+                selectedYears: filters.selectedYears,
+                selectedTags: filters.selectedTags,
+                sortBy: [SortByOption.DateCreated],
+                sortOrder: [SortOrderOption.Descending],
+                filterBy: filters.filterBy,
+                searchTerm: "",
+                jumpStart: 0,
+                pageSize: libraryGridPageSize(screenWidth),
+                group: null,
+              }),
+            )
+            .catch(() => undefined);
+        }
+      }
       router.push(nav as any);
     },
-    [router],
+    [router, isOffline, api, user?.Id, userViews, queryClient],
   );
 
   const homeHasContent = showSections && !l1 && sections.length > 0;
@@ -1020,7 +1125,7 @@ const HomeMobile = () => {
     homeHasContent &&
     !isUserViewsPlaceholder &&
     allHighPrioritySettled &&
-    (expectedRecentKeys.length === 0 || settledRecentKeys.size > 0);
+    (expectedRecentSections.length === 0 || hasAnyRecentSettled);
   useNavTimingStage("home-cold", "cold", "content", homeHasContent);
   useNavTimingStage("home-cold", "cold", "full", homeFullReady);
   useNavTimingStage("home-switch", user?.Id, "content", homeHasContent);
@@ -1256,6 +1361,8 @@ const HomeMobile = () => {
         ItemSeparatorComponent={SectionGap}
         ListHeaderComponent={listHeader}
         renderItem={renderSection}
+        drawDistance={OUTER_DRAW_DISTANCE}
+        overrideProps={OUTER_OVERRIDE_PROPS}
       />
     </View>
   );

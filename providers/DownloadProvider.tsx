@@ -1,6 +1,6 @@
 import * as Application from "expo-application";
 import { Directory, Paths } from "expo-file-system";
-import { atom, useAtom, useAtomValue } from "jotai";
+import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
   createContext,
   useCallback,
@@ -49,7 +49,7 @@ const DownloadContext = createContext<ReturnType<
 function useDownloadProvider() {
   const [api] = useAtom(apiAtom);
   const [processes, setProcesses] = useAtom<JobStatus[]>(processesAtom);
-  const [refreshKey, setRefreshKey] = useAtom(downloadsRefreshAtom);
+  const setRefreshKey = useSetAtom(downloadsRefreshAtom);
   const successHapticFeedback = useHaptic("success");
   const showDownloadLiveActivity = useSetting("showDownloadLiveActivity");
 
@@ -59,11 +59,6 @@ function useDownloadProvider() {
   useEffect(() => {
     setDownloadLiveActivityEnabled(liveActivityEnabled);
   }, [liveActivityEnabled]);
-
-  // Reactive downloaded items that updates when refreshKey changes
-  const downloadedItems = useMemo(() => {
-    return getAllDownloadedItems();
-  }, [refreshKey]);
 
   // Trigger refresh of download lists
   const triggerRefresh = useCallback(() => {
@@ -166,7 +161,6 @@ function useDownloadProvider() {
   return {
     processes,
     startBackgroundDownload,
-    downloadedItems, // Reactive value that auto-updates
     getDownloadedItems: getAllDownloadedItems, // Keep for backward compatibility
     getDownloadsDatabase,
     deleteAllFiles,
@@ -213,8 +207,11 @@ const TV_DOWNLOADS = {
 
 type DownloadActions = Omit<
   ReturnType<typeof useDownloadProvider>,
-  "processes" | "downloadedItems"
+  "processes"
 >;
+type DownloadContextWithItems = ReturnType<typeof useDownloadProvider> & {
+  downloadedItems: ReturnType<typeof getAllDownloadedItems>;
+};
 const DownloadActionsContext = createContext<DownloadActions | null>(null);
 export function useDownloadActions() {
   const context = useContext(DownloadActionsContext);
@@ -226,28 +223,48 @@ export function useDownloadActions() {
   return context;
 }
 
-const CompletedDownloadsContext = createContext<ReturnType<
-  typeof getAllDownloadedItems
-> | null>(null);
 export function useCompletedDownloads() {
   const user = useAtomValue(userAtom);
-  const items = useContext(CompletedDownloadsContext);
+  const refreshKey = useAtomValue(downloadsRefreshAtom);
+  const actions = useContext(DownloadActionsContext);
+  // Lazily read & memoize downloaded items only when a consumer mounts (e.g.
+  // Downloads tab or offline Home) so cold online boot never parses
+  // `downloads.v2.json`.
+  const items = useMemo(() => {
+    void refreshKey;
+    if (Platform.isTV || isPhoneKid(user) || !actions) {
+      return TV_DOWNLOADS.downloadedItems;
+    }
+    return getAllDownloadedItems();
+  }, [user, refreshKey, actions]);
   if (Platform.isTV || isPhoneKid(user)) return TV_DOWNLOADS.downloadedItems;
-  if (!items)
+  if (!actions)
     throw new Error(
       "useCompletedDownloads must be used within a DownloadProvider",
     );
   return items;
 }
 
-export function useDownload() {
+export function useDownload(): DownloadContextWithItems {
   const context = useContext(DownloadContext);
+  const refreshKey = useAtomValue(downloadsRefreshAtom);
+  const withLazyItems = useMemo<DownloadContextWithItems | null>(() => {
+    if (!context) return null;
+    void refreshKey;
+    const result = { ...context } as DownloadContextWithItems;
+    Object.defineProperty(result, "downloadedItems", {
+      enumerable: true,
+      configurable: true,
+      get: () => getAllDownloadedItems(),
+    });
+    return result;
+  }, [context, refreshKey]);
   if (Platform.isTV) return TV_DOWNLOADS;
-  if (context === null) {
+  if (withLazyItems === null) {
     throw new Error("useDownload must be used within a DownloadProvider");
   }
 
-  return context;
+  return withLazyItems;
 }
 
 export function DownloadProvider({ children }: { children: React.ReactNode }) {
@@ -262,7 +279,7 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
     () =>
       Object.fromEntries(
         Object.entries(downloadUtils)
-          .filter(([key]) => key !== "processes" && key !== "downloadedItems")
+          .filter(([key]) => key !== "processes")
           .map(([key, value]) => [
             key,
             typeof value === "function"
@@ -281,11 +298,9 @@ export function DownloadProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <DownloadActionsContext.Provider value={actions}>
-      <CompletedDownloadsContext.Provider value={downloadUtils.downloadedItems}>
-        <DownloadContext.Provider value={downloadUtils}>
-          {children}
-        </DownloadContext.Provider>
-      </CompletedDownloadsContext.Provider>
+      <DownloadContext.Provider value={downloadUtils}>
+        {children}
+      </DownloadContext.Provider>
     </DownloadActionsContext.Provider>
   );
 }

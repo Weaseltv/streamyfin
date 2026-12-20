@@ -172,19 +172,33 @@ export function libraryGridPageSize(screenWidth: number): number {
   return Math.ceil(LIBRARY_GRID_TARGET_PAGE_ITEMS / cols) * cols;
 }
 
+const EMPTY_PREF_MAP: Record<string, never> = {};
+const prefMapCache = new Map<
+  string,
+  { raw: string; parsed: Record<string, unknown> }
+>();
+
 function readPreferenceMap<T>(
   prefStorage: LibraryFilterStorage | undefined,
   key: string,
 ): Record<string, T> {
   const raw = prefStorage?.getString(key);
-  if (!raw) return {};
+  if (!raw) return EMPTY_PREF_MAP as Record<string, T>;
+  const cached = prefMapCache.get(key);
+  if (cached && cached.raw === raw) {
+    return cached.parsed as Record<string, T>;
+  }
   try {
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object"
-      ? (parsed as Record<string, T>)
-      : {};
+    const map =
+      parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>)
+        : EMPTY_PREF_MAP;
+    prefMapCache.set(key, { raw, parsed: map });
+    return map as Record<string, T>;
   } catch {
-    return {};
+    prefMapCache.set(key, { raw, parsed: EMPTY_PREF_MAP });
+    return EMPTY_PREF_MAP as Record<string, T>;
   }
 }
 

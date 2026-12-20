@@ -27,6 +27,7 @@ function serializeHeadersKey(headers?: Record<string, string>): string {
 const ServerImage = memo(function ServerImage({
   source,
   cachePolicy,
+  placeholder,
   ...props
 }: ImageProps) {
   const objectSource =
@@ -89,10 +90,23 @@ const ServerImage = memo(function ServerImage({
     ? cachePolicy
     : (cachePolicy ?? "memory-disk");
 
+  // On Android, skip BlurHash placeholder objects so Glide does not spawn a
+  // second concurrent BlurHash decode request + `mainHandler.postAtFrontOfQueue`
+  // view swap on top of our solid `NeonBoard.card2` card backgrounds.
+  const effectivePlaceholder =
+    Platform.OS === "android" &&
+    placeholder != null &&
+    typeof placeholder === "object" &&
+    !Array.isArray(placeholder) &&
+    "blurhash" in placeholder
+      ? undefined
+      : placeholder;
+
   return (
     <ExpoImage
       source={sourceWithHeaders}
       cachePolicy={effectiveCachePolicy}
+      placeholder={effectivePlaceholder}
       {...props}
     />
   );

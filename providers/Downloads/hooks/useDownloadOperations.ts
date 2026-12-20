@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import DeviceInfo from "react-native-device-info";
 import { toast } from "sonner-native";
 import type { Bitrate } from "@/components/BitrateSelector";
-import { BackgroundDownloader } from "@/modules";
+import BackgroundDownloader from "@/modules/background-downloader";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { getJellyfinHeadersForUrl } from "@/utils/customHeaders";
 import { getOrSetDeviceId } from "@/utils/device";

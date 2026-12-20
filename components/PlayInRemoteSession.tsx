@@ -6,7 +6,7 @@ import {
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { getSessionApi } from "@jellyfin/sdk/lib/utils/api/session-api";
 import { useAtomValue } from "jotai";
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   FlatList,
@@ -30,21 +30,26 @@ interface Props extends React.ComponentProps<typeof View> {
   size?: "default" | "large";
   /** The version and tracks the user picked on the item page, sent along so the other device plays the same thing. */
   selectedOptions?: SelectedOptions;
+  /** Stable getter for the latest selected options so headerRight does not churn on track changes. */
+  getSelectedOptions?: () => SelectedOptions | undefined;
 }
 
-export const PlayInRemoteSessionButton: React.FC<Props> = ({
-  item,
-  selectedOptions,
-  ...props
-}) => {
-  const [modalVisible, setModalVisible] = useState(false);
+const RemoteSessionModal: React.FC<{
+  item: BaseItemDto;
+  selectedOptions?: SelectedOptions;
+  getSelectedOptions?: () => SelectedOptions | undefined;
+  onClose: () => void;
+}> = ({ item, selectedOptions, getSelectedOptions, onClose }) => {
   const api = useAtomValue(apiAtom);
-  // Only the open chooser polls.
-  const { sessions, isLoading } = useAllSessions({ enabled: modalVisible });
+  const { sessions, isLoading } = useAllSessions({ enabled: true });
   const { t } = useTranslation();
+
   const handlePlayInSession = async (session: SessionInfoDto) => {
     if (!api || !item.Id || !session.Id) return;
     const device = session.DeviceName || session.Client || "";
+    const resolvedOptions = getSelectedOptions
+      ? getSelectedOptions()
+      : selectedOptions;
 
     try {
       console.log(`Playing ${item.Name} on ${device} (session ${session.Id})`);
@@ -54,13 +59,13 @@ export const PlayInRemoteSessionButton: React.FC<Props> = ({
         playCommand: PlayCommand.PlayNow,
         // Resume where the user left off, as pressing Play on that device would.
         startPositionTicks: item.UserData?.PlaybackPositionTicks || undefined,
-        mediaSourceId: selectedOptions?.mediaSource?.Id ?? undefined,
-        audioStreamIndex: selectedOptions?.audioIndex ?? undefined,
+        mediaSourceId: resolvedOptions?.mediaSource?.Id ?? undefined,
+        audioStreamIndex: resolvedOptions?.audioIndex ?? undefined,
         // -1 means "no subtitles" to the server and to WeaselPlex TV.
-        subtitleStreamIndex: selectedOptions?.subtitleIndex ?? undefined,
+        subtitleStreamIndex: resolvedOptions?.subtitleIndex ?? undefined,
       });
 
-      setModalVisible(false);
+      onClose();
       toast.success(t("home.sessions.playing_on", { device }));
     } catch (error) {
       console.error("Error playing in remote session:", error);
@@ -69,8 +74,84 @@ export const PlayInRemoteSessionButton: React.FC<Props> = ({
   };
 
   return (
+    <Modal
+      animationType='slide'
+      transparent={true}
+      visible={true}
+      onRequestClose={onClose}
+    >
+      <View style={styles.centeredView}>
+        <View style={styles.modalView}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>
+              {t("home.sessions.select_session")}
+            </Text>
+            <TouchableOpacity onPress={onClose}>
+              <Ionicons name='close' size={24} color='white' />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.modalContent}>
+            {isLoading ? (
+              <View style={styles.loadingContainer}>
+                <Loader />
+              </View>
+            ) : !sessions || sessions.length === 0 ? (
+              <Text style={styles.noSessionsText}>
+                {t("home.sessions.no_remote_targets")}
+              </Text>
+            ) : (
+              <FlatList
+                data={sessions}
+                keyExtractor={(session) => session.Id || "unknown"}
+                renderItem={({ item: session }) => (
+                  <TouchableOpacity
+                    style={styles.sessionItem}
+                    onPress={() => handlePlayInSession(session)}
+                  >
+                    <View style={styles.sessionInfo}>
+                      <Text style={styles.sessionName}>
+                        {session.DeviceName}
+                      </Text>
+                      <Text style={styles.sessionDetails}>
+                        {session.UserName} • {session.Client}
+                      </Text>
+                      {session.NowPlayingItem && (
+                        <Text style={styles.nowPlaying} numberOfLines={1}>
+                          {t("home.sessions.now_playing")}{" "}
+                          {session.NowPlayingItem.SeriesName
+                            ? `${session.NowPlayingItem.SeriesName} :`
+                            : ""}
+                          {session.NowPlayingItem.Name}
+                        </Text>
+                      )}
+                    </View>
+                    <Ionicons name='play-sharp' size={20} color='#888' />
+                  </TouchableOpacity>
+                )}
+                contentContainerStyle={styles.listContent}
+              />
+            )}
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+export const PlayInRemoteSessionButton: React.FC<Props> = ({
+  item,
+  selectedOptions,
+  getSelectedOptions,
+  ...props
+}) => {
+  const [modalVisible, setModalVisible] = useState(false);
+  const handleOpen = useCallback(() => setModalVisible(true), []);
+  const handleClose = useCallback(() => setModalVisible(false), []);
+
+  return (
     <View {...props}>
-      <SquareButton onPress={() => setModalVisible(true)} size={props.size}>
+      <SquareButton onPress={handleOpen} size={props.size}>
         {/* The cast glyph, white like the header icons (owner, 2026-10-16). */}
         <HeaderIcon
           name='remoteSession'
@@ -79,68 +160,14 @@ export const PlayInRemoteSessionButton: React.FC<Props> = ({
         />
       </SquareButton>
 
-      <Modal
-        animationType='slide'
-        transparent={true}
-        visible={modalVisible}
-        onRequestClose={() => setModalVisible(false)}
-      >
-        <View style={styles.centeredView}>
-          <View style={styles.modalView}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {t("home.sessions.select_session")}
-              </Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
-                <Ionicons name='close' size={24} color='white' />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.modalContent}>
-              {isLoading ? (
-                <View style={styles.loadingContainer}>
-                  <Loader />
-                </View>
-              ) : !sessions || sessions.length === 0 ? (
-                <Text style={styles.noSessionsText}>
-                  {t("home.sessions.no_remote_targets")}
-                </Text>
-              ) : (
-                <FlatList
-                  data={sessions}
-                  keyExtractor={(session) => session.Id || "unknown"}
-                  renderItem={({ item: session }) => (
-                    <TouchableOpacity
-                      style={styles.sessionItem}
-                      onPress={() => handlePlayInSession(session)}
-                    >
-                      <View style={styles.sessionInfo}>
-                        <Text style={styles.sessionName}>
-                          {session.DeviceName}
-                        </Text>
-                        <Text style={styles.sessionDetails}>
-                          {session.UserName} • {session.Client}
-                        </Text>
-                        {session.NowPlayingItem && (
-                          <Text style={styles.nowPlaying} numberOfLines={1}>
-                            {t("home.sessions.now_playing")}{" "}
-                            {session.NowPlayingItem.SeriesName
-                              ? `${session.NowPlayingItem.SeriesName} :`
-                              : ""}
-                            {session.NowPlayingItem.Name}
-                          </Text>
-                        )}
-                      </View>
-                      <Ionicons name='play-sharp' size={20} color='#888' />
-                    </TouchableOpacity>
-                  )}
-                  contentContainerStyle={styles.listContent}
-                />
-              )}
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {modalVisible && (
+        <RemoteSessionModal
+          item={item}
+          selectedOptions={selectedOptions}
+          getSelectedOptions={getSelectedOptions}
+          onClose={handleClose}
+        />
+      )}
     </View>
   );
 };

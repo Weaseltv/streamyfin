@@ -1,4 +1,3 @@
-import { Feather } from "@expo/vector-icons";
 import i18next from "i18next";
 import React, {
   useCallback,
@@ -8,11 +7,11 @@ import React, {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, StyleSheet, TouchableOpacity, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { FastFeather } from "@/components/common/FastIcon";
 import {
   type MenuAnchor,
   type MenuIconName,
-  type MenuRow,
   useMenuPopover,
 } from "@/components/common/MenuPopover";
 import {
@@ -32,7 +31,10 @@ import {
 } from "@/components/settings/SettingsLook";
 import { isSettingsLook, NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
-import { useGlobalModal } from "@/providers/GlobalModalProvider";
+import {
+  useGlobalModal,
+  useGlobalModalActions,
+} from "@/providers/GlobalModalProvider";
 import { useAccent } from "@/utils/atoms/pageAccent";
 import { buildMenuRows } from "@/utils/menuLayout";
 
@@ -56,7 +58,49 @@ const useAndroidMenu = Platform.OS === "android" && !Platform.isTV;
 const fixedOrder = useSwiftUI ? [menuOrder("fixed")] : [];
 
 const noop = () => {};
-const EMPTY_MENU_ROWS: MenuRow[] = [];
+
+const styles = StyleSheet.create({
+  triggerPressed: {
+    opacity: 0.7,
+  },
+  settingsTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 44,
+  },
+  settingsTriggerText: {
+    flexShrink: 1,
+    textAlign: "right",
+  },
+  defaultTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 6,
+    paddingLeft: 12,
+    paddingRight: 10,
+    backgroundColor: NeonBoard.card2,
+    borderWidth: 1,
+    borderColor: NeonBoard.line2,
+  },
+  defaultTriggerCompact: {
+    minHeight: Sizes.buttonCompact,
+  },
+  defaultTriggerOutline: {
+    minHeight: Sizes.outline,
+  },
+  disabledOpacity: {
+    opacity: 0.5,
+  },
+  defaultTriggerText: {
+    fontSize: 13,
+    maxWidth: 200,
+  },
+});
+
+const pressableTriggerStyle = ({ pressed }: { pressed: boolean }) =>
+  pressed ? styles.triggerPressed : undefined;
 
 // Option types
 export type RadioOption<T = any> = {
@@ -173,49 +217,39 @@ export const DropdownTrigger: React.FC<{
     const ink = onFilledRow ? NeonBoard.onAccent : accent;
     return (
       <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          minHeight: 44,
-          opacity: disabled ? 0.5 : 1,
-        }}
+        style={
+          disabled
+            ? [styles.settingsTrigger, styles.disabledOpacity]
+            : styles.settingsTrigger
+        }
       >
         <Text
           variant='settingsValue'
           accent={ink}
           numberOfLines={2}
-          style={{ flexShrink: 1, textAlign: "right" }}
+          style={styles.settingsTriggerText}
         >
           {value}
         </Text>
-        <Feather name='chevron-down' size={20} color={ink} />
+        <FastFeather name='chevron-down' size={20} color={ink} />
       </View>
     );
   }
   return (
     <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        minHeight: compact ? Sizes.buttonCompact : Sizes.outline,
-        paddingVertical: 6,
-        paddingLeft: 12,
-        paddingRight: 10,
-        backgroundColor: NeonBoard.card2,
-        borderWidth: 1,
-        borderColor: NeonBoard.line2,
-        opacity: disabled ? 0.5 : 1,
-      }}
+      style={[
+        styles.defaultTrigger,
+        compact ? styles.defaultTriggerCompact : styles.defaultTriggerOutline,
+        disabled ? styles.disabledOpacity : null,
+      ]}
     >
       <Text
         variant='chip'
-        style={{ color: accent, fontSize: 13, maxWidth: 200 }}
+        style={[styles.defaultTriggerText, { color: accent }]}
       >
         {value}
       </Text>
-      <Feather name='chevron-down' size={19} color={NeonBoard.mid} />
+      <FastFeather name='chevron-down' size={19} color={NeonBoard.mid} />
     </View>
   );
 });
@@ -388,6 +422,42 @@ const BottomSheetContent: React.FC<{
 };
 
 /**
+ * Mounted ONLY while an `AndroidMenuDropdown` is open so closed dropdowns run
+ * zero `useEffect`s and zero Jotai `menuRequestAtom` writes on mount.
+ */
+const AndroidMenuPopoverBridge = ({
+  triggerRef,
+  groups,
+  getGroups,
+  onOptionSelect,
+  onClose,
+}: {
+  triggerRef: React.RefObject<View | null>;
+  groups?: OptionGroup[];
+  getGroups?: () => OptionGroup[];
+  onOptionSelect?: (value?: any) => void;
+  onClose: () => void;
+}) => {
+  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
+
+  // Measure the trigger each time the menu opens, so it follows scrolling.
+  useEffect(() => {
+    triggerRef.current?.measureInWindow((x, y, width, height) =>
+      setAnchor({ x, y, width, height }),
+    );
+  }, [triggerRef]);
+
+  const rows = useMemo(() => {
+    const resolvedGroups = groups ?? getGroups?.() ?? [];
+    return buildMenuRows(resolvedGroups, onOptionSelect);
+  }, [groups, getGroups, onOptionSelect]);
+
+  // Drawn by MenuPopoverHost at the app root, above sheets and the player.
+  useMenuPopover(true, anchor, rows, onClose);
+  return null;
+};
+
+/**
  * Android phone: the trigger opens the iPhone-style menu card next to it.
  * `open` / `onOpenChange` work as on iOS; a trigger with its own press
  * handler (one that sets `open`) keeps working because the innermost
@@ -410,7 +480,6 @@ const AndroidMenuDropdown = ({
   const [internalOpen, setInternalOpen] = useState(false);
   const visible = isControlled ? !!controlledOpen : internalOpen;
   const triggerRef = useRef<View>(null);
-  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -419,26 +488,8 @@ const AndroidMenuDropdown = ({
     },
     [isControlled, onOpenChange],
   );
+  const open = useCallback(() => setOpen(true), [setOpen]);
   const close = useCallback(() => setOpen(false), [setOpen]);
-
-  // Measure the trigger each time the menu opens, so it follows scrolling.
-  useEffect(() => {
-    if (!visible) {
-      setAnchor(null);
-      return;
-    }
-    triggerRef.current?.measureInWindow((x, y, width, height) =>
-      setAnchor({ x, y, width, height }),
-    );
-  }, [visible]);
-
-  const rows = useMemo(() => {
-    if (!visible) return EMPTY_MENU_ROWS;
-    const resolvedGroups = groups ?? getGroups?.() ?? [];
-    return buildMenuRows(resolvedGroups, onOptionSelect);
-  }, [visible, groups, getGroups, onOptionSelect]);
-  // Drawn by MenuPopoverHost at the app root, above sheets and the player.
-  useMenuPopover(visible, anchor, rows, close);
 
   const resolvedTrigger =
     trigger ??
@@ -454,12 +505,47 @@ const AndroidMenuDropdown = ({
     ));
 
   return (
-    <View ref={triggerRef} collapsable={false}>
-      <TouchableOpacity onPress={() => setOpen(true)} activeOpacity={0.7}>
+    <>
+      <Pressable
+        ref={triggerRef}
+        collapsable={false}
+        onPress={open}
+        style={pressableTriggerStyle}
+      >
         {resolvedTrigger}
-      </TouchableOpacity>
-    </View>
+      </Pressable>
+      {visible ? (
+        <AndroidMenuPopoverBridge
+          triggerRef={triggerRef}
+          groups={groups}
+          getGroups={getGroups}
+          onOptionSelect={onOptionSelect}
+          onClose={close}
+        />
+      ) : null}
+    </>
   );
+};
+
+/**
+ * Mounted ONLY when a controlled sheet dropdown is open so uncontrolled
+ * pickers (Audio/Subtitle language pickers, etc.) never subscribe to
+ * `GlobalModalContext` or re-render whenever any bottom sheet opens/closes.
+ */
+const ControlledSheetDismissWatcher = ({
+  onDismiss,
+}: {
+  onDismiss?: (open: boolean) => void;
+}) => {
+  const { isVisible } = useGlobalModal();
+  const wasVisibleRef = useRef(false);
+  useEffect(() => {
+    if (wasVisibleRef.current && !isVisible) {
+      onDismiss?.(false);
+    }
+    wasVisibleRef.current = isVisible;
+  }, [isVisible, onDismiss]);
+  return null;
 };
 
 const PlatformDropdownComponent = (props: PlatformDropdownProps) =>
@@ -493,7 +579,7 @@ const SheetOrNativeDropdown = ({
       ? NeonBoard.settings
       : (accentProp ?? (inSettingsPage ? NeonBoard.settings : null)),
   );
-  const { showModal, hideModal, isVisible } = useGlobalModal();
+  const { showModal, hideModal } = useGlobalModalActions();
   const [mountNativeMenu, setMountNativeMenu] = useState(
     () => controlledOpen === true,
   );
@@ -545,21 +631,6 @@ const SheetOrNativeDropdown = ({
       );
     }
   }, [controlledOpen]);
-
-  // Watch for sheet dismissal (e.g., swipe down, backdrop tap) and sync the
-  // controlled open state only after the modal has genuinely become visible.
-  const wasVisibleRef = useRef(false);
-  useEffect(() => {
-    if (
-      useSheet &&
-      controlledOpen === true &&
-      wasVisibleRef.current &&
-      !isVisible
-    ) {
-      controlledOnOpenChange?.(false);
-    }
-    wasVisibleRef.current = isVisible;
-  }, [useSheet, isVisible, controlledOpen, controlledOnOpenChange]);
 
   if (isNativeIOS) {
     if (!shouldMountNativeMenu) {
@@ -710,9 +781,14 @@ const SheetOrNativeDropdown = ({
   };
 
   return (
-    <TouchableOpacity onPress={handlePress} activeOpacity={0.7}>
-      {resolvedTrigger}
-    </TouchableOpacity>
+    <>
+      <Pressable onPress={handlePress} style={pressableTriggerStyle}>
+        {resolvedTrigger}
+      </Pressable>
+      {useSheet && controlledOpen === true ? (
+        <ControlledSheetDismissWatcher onDismiss={controlledOnOpenChange} />
+      ) : null}
+    </>
   );
 };
 

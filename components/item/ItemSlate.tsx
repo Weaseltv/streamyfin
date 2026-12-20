@@ -120,6 +120,7 @@ export const ItemSlate: React.FC<Props> = ({
             item={item}
             // Shared with the tap that opens the page; no fade on phones
             {...titlePosterArt()}
+            priority='high'
             transition={Platform.isTV ? 300 : 0}
             style={{ width: "100%", height: "100%" }}
           />

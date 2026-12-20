@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Platform } from "react-native";
+import { InteractionManager, Platform } from "react-native";
 import { GestureControls } from "@/components/settings/GestureControls";
 import { MediaToggles } from "@/components/settings/MediaToggles";
 import { MpvBufferSettings } from "@/components/settings/MpvBufferSettings";
@@ -8,6 +8,8 @@ import { PlaybackControlsSettings } from "@/components/settings/PlaybackControls
 import { SettingsScrollPage } from "@/components/settings/SettingsLook";
 import { VideoPlayerSelector } from "@/components/settings/VideoPlayerSelector";
 import { useNavTimingStage } from "@/utils/navTiming";
+
+const IS_ANDROID_PHONE = Platform.OS === "android" && !Platform.isTV;
 
 /**
  * Settings → Playback & controls, laid out as the WeaselTV app's Settings:
@@ -21,6 +23,16 @@ export default function PlaybackControlsPage() {
 
   useEffect(() => {
     if (showBelowFold) return;
+    if (Platform.OS === "android") {
+      let cancelled = false;
+      const task = InteractionManager.runAfterInteractions(() => {
+        if (!cancelled) setShowBelowFold(true);
+      });
+      return () => {
+        cancelled = true;
+        task.cancel();
+      };
+    }
     const raf = requestAnimationFrame(() => setShowBelowFold(true));
     return () => cancelAnimationFrame(raf);
   }, [showBelowFold]);
@@ -29,7 +41,7 @@ export default function PlaybackControlsPage() {
     <SettingsScrollPage>
       <VideoPlayerSelector />
       <MediaToggles />
-      <GestureControls />
+      <GestureControls showExtended={!IS_ANDROID_PHONE || showBelowFold} />
       {showBelowFold && (
         <>
           <PlaybackControlsSettings />

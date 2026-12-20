@@ -5,8 +5,15 @@ import { Platform } from "react-native";
 
 import { MpvPlayerViewProps, MpvPlayerViewRef } from "./MpvPlayer.types";
 
-const NativeView: React.ComponentType<MpvPlayerViewProps & { ref?: any }> =
-  requireNativeView("MpvPlayer");
+type NativeMpvView = React.ComponentType<MpvPlayerViewProps & { ref?: any }>;
+
+let cachedNativeView: NativeMpvView | null = null;
+function getNativeView(): NativeMpvView {
+  if (!cachedNativeView) {
+    cachedNativeView = requireNativeView("MpvPlayer");
+  }
+  return cachedNativeView;
+}
 
 const PIP_LOG = "[PiP] MpvPlayerView.tsx:";
 
@@ -167,6 +174,7 @@ export default React.forwardRef<MpvPlayerViewRef, MpvPlayerViewProps>(
       },
     }));
 
+    const NativeView = getNativeView();
     return <NativeView ref={nativeRef} {...props} />;
   },
 );

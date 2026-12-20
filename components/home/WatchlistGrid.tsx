@@ -13,7 +13,12 @@ import { useFocusEffect } from "expo-router";
 import { useAtomValue } from "jotai";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshControl, useWindowDimensions, View } from "react-native";
+import {
+  Platform,
+  RefreshControl,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import {
@@ -60,8 +65,27 @@ import { titlePageArtworkUris } from "@/utils/titlePageArtwork";
 
 const ACCENT = sectionAccent("watchlist");
 const GRID_GAP = 10;
+const GRID_DRAW_DISTANCE = Platform.OS === "android" ? 140 : 250;
+const GRID_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 5 } : undefined;
+const EMPTY_ITEMS: BaseItemDto[] = [];
 
 const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.stage };
+const CELL_START_STYLE = {
+  width: "100%" as const,
+  marginBottom: 6,
+  alignItems: "flex-start" as const,
+};
+const CELL_CENTER_STYLE = {
+  width: "100%" as const,
+  marginBottom: 6,
+  alignItems: "center" as const,
+};
+const CELL_END_STYLE = {
+  width: "100%" as const,
+  marginBottom: 6,
+  alignItems: "flex-end" as const,
+};
 const FILTER_ROW_STYLE = {
   flexDirection: "row" as const,
   paddingHorizontal: Sizes.gutter,
@@ -239,7 +263,7 @@ export function WatchlistGrid() {
   const baseQuery = useInfiniteQuery(baseOptions);
 
   const baseItems = useMemo(
-    () => baseQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    () => baseQuery.data?.pages.flatMap((page) => page.items) ?? EMPTY_ITEMS,
     [baseQuery.data],
   );
   const baseTotal = baseQuery.data?.pages[0]?.total;
@@ -253,7 +277,7 @@ export function WatchlistGrid() {
 
   const derivedItems = useMemo(() => {
     if (isDefaultQuery) return baseItems;
-    if (!baseQuery.data) return [];
+    if (!baseQuery.data) return EMPTY_ITEMS;
     return filterAndSortLocal(baseItems, type, activeSortBy, activeSortOrder);
   }, [
     isDefaultQuery,
@@ -301,7 +325,9 @@ export function WatchlistGrid() {
   const items = useMemo(() => {
     if (isDefaultQuery) return baseItems;
     if (useLocalDerivation) return derivedItems;
-    return filteredQuery.data?.pages.flatMap((page) => page.items) ?? [];
+    return (
+      filteredQuery.data?.pages.flatMap((page) => page.items) ?? EMPTY_ITEMS
+    );
   }, [
     isDefaultQuery,
     useLocalDerivation,
@@ -509,16 +535,13 @@ export function WatchlistGrid() {
     ({ item, index }: { item: BaseItemDto; index: number }) => (
       <TouchableItemRouter
         item={item}
-        style={{
-          width: "100%",
-          marginBottom: 6,
-          alignItems:
-            index % columns === 0
-              ? "flex-start"
-              : (index + 1) % columns === 0
-                ? "flex-end"
-                : "center",
-        }}
+        style={
+          index % columns === 0
+            ? CELL_START_STYLE
+            : (index + 1) % columns === 0
+              ? CELL_END_STYLE
+              : CELL_CENTER_STYLE
+        }
       >
         <View style={cardInnerStyle}>
           <ItemPoster item={item} width={cardWidth} />
@@ -548,7 +571,9 @@ export function WatchlistGrid() {
           />
         }
         onEndReached={handleEndReached}
-        onEndReachedThreshold={1}
+        onEndReachedThreshold={0.5}
+        drawDistance={GRID_DRAW_DISTANCE}
+        overrideProps={GRID_OVERRIDE_PROPS}
         contentContainerStyle={contentContainerStyle}
         renderItem={renderItem}
       />

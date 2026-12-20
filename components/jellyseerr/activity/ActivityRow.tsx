@@ -1,12 +1,15 @@
 import {
+  onlineManager,
   type QueryClient,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { getLocales } from "expo-localization";
-import { memo } from "react";
+import { useStore } from "jotai";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  type AccessibilityActionEvent,
   type LayoutChangeEvent,
   Platform,
   Pressable,
@@ -17,7 +20,12 @@ import { Image } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
 import { type JellyseerrApi, SEERR_IMAGE_SIZES } from "@/hooks/useJellyseerr";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
+import { seasonIndexAtom } from "@/utils/atoms/seasonIndex";
 import { storage } from "@/utils/mmkv";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
+import { prefetchJellyseerrDetail } from "@/utils/query/jellyseerrDetail";
 import { phoneSignal } from "@/utils/query/phoneSignal";
 import {
   type ActivityProgress,
@@ -33,6 +41,7 @@ import {
   getCachedRowMetadataEntry,
   setCachedRowMetadata,
 } from "@/utils/requestStatus/rowMetadataCache";
+import { libraryItemId } from "@/utils/requestStatus/stage";
 import type {
   OwnRequest,
   Text as RequestText,
@@ -190,6 +199,8 @@ export const ActivityRow = memo(function ActivityRow({
 }: Props) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const isOffline = useOfflineMode();
+  const store = useStore();
   const request = view.item.request;
   const { data: metadata } = useQuery(
     requestTitleQuery(client, scopeKey, request, queryClient),
@@ -215,8 +226,6 @@ export const ActivityRow = memo(function ActivityRow({
     .join(" · ");
   const status = t(view.status.key, view.status.params);
   const detail = detailLine(view, (k, p) => t(k, p));
-  const statusColor =
-    view.section === "ACTIVE" ? NeonBoard.text : sectionColor(view.section);
   const progressNote =
     !view.watchable && view.progress.kind === "note"
       ? t(view.progress.text.key, view.progress.text.params)
@@ -239,37 +248,135 @@ export const ActivityRow = memo(function ActivityRow({
         SEERR_IMAGE_SIZES.poster.width,
       )
     : null;
+  const posterSource = useMemo(
+    () => (poster ? { uri: poster } : undefined),
+    [poster],
+  );
+
+  const accessibilityState = useMemo(
+    () => ({ disabled: disabled || inert }),
+    [disabled, inert],
+  );
+  const accessibilityActions = useMemo(
+    () =>
+      cancellable
+        ? [{ name: "cancel", label: t("request_status.cancel.confirm") }]
+        : undefined,
+    [cancellable, t],
+  );
+  const handleAccessibilityAction = useCallback(
+    (e: AccessibilityActionEvent) => {
+      if (e.nativeEvent.actionName === "cancel") onCancel?.(view, metadata);
+    },
+    [onCancel, view, metadata],
+  );
+  const handlePress = useCallback(
+    () => onOpen(view, metadata),
+    [onOpen, view, metadata],
+  );
+  const handleLongPress = useCallback(
+    () => onCancel?.(view, metadata),
+    [onCancel, view, metadata],
+  );
+  const handleLayout = useCallback(
+    (e: LayoutChangeEvent) => onLayout?.(request.id, e),
+    [onLayout, request.id],
+  );
+  const handlePressIn = useCallback(() => {
+    if (isOffline || Platform.isTV || !onlineManager.isOnline()) return;
+    if (!view.watchable) {
+      const tmdbId = request.media?.tmdbId;
+      const detailMediaType =
+        request.type === "movie" || request.type === "tv"
+          ? request.type
+          : undefined;
+      if (tmdbId != null && detailMediaType && client) {
+        void prefetchJellyseerrDetail(
+          queryClient,
+          client,
+          detailMediaType,
+          Number(tmdbId),
+          { isTV: false },
+        );
+      }
+      return;
+    }
+    const jellyfinId = libraryItemId(request);
+    if (!jellyfinId) return;
+    const api = store.get(apiAtom);
+    const user = store.get(userAtom);
+    if (!api || !user?.Id) return;
+    let rememberedSeasonIndex: number | undefined;
+    if (request.type === "tv") {
+      const raw = store.get(seasonIndexAtom)?.[jellyfinId];
+      if (raw !== null && raw !== undefined && raw !== "") {
+        const parsed = Number(raw);
+        if (!Number.isNaN(parsed)) rememberedSeasonIndex = parsed;
+      }
+    }
+    void prefetchItemRoute(
+      queryClient,
+      api,
+      user,
+      {
+        Id: jellyfinId,
+        Type: request.type === "tv" ? "Series" : "Movie",
+        Name: metadata?.title ?? undefined,
+      },
+      {
+        isOffline: false,
+        isTV: false,
+        rememberedSeasonIndex,
+      },
+    );
+  }, [
+    isOffline,
+    view.watchable,
+    request,
+    client,
+    queryClient,
+    store,
+    metadata?.title,
+  ]);
+
+  const highlightBorderStyle = highlighted
+    ? HIGHLIGHT_BORDER_STYLES[view.section]
+    : undefined;
+  const isDisabled = Boolean(disabled || inert);
+  const pressableStyle = useCallback(
+    ({ pressed }: { pressed: boolean }) => [
+      styles.row,
+      highlightBorderStyle,
+      isDisabled
+        ? styles.disabledOpacity
+        : pressed
+          ? styles.pressedOpacity
+          : undefined,
+    ],
+    [highlightBorderStyle, isDisabled],
+  );
+  const statusStyle = STATUS_STYLES[view.section];
 
   return (
     <Pressable
       accessibilityRole='button'
       accessibilityLabel={label}
-      accessibilityState={{ disabled: disabled || inert }}
-      accessibilityActions={
-        cancellable
-          ? [{ name: "cancel", label: t("request_status.cancel.confirm") }]
-          : undefined
-      }
-      onAccessibilityAction={(e) => {
-        if (e.nativeEvent.actionName === "cancel") onCancel?.(view, metadata);
-      }}
-      disabled={disabled || inert}
-      onPress={() => onOpen(view, metadata)}
-      onLongPress={cancellable ? () => onCancel?.(view, metadata) : undefined}
-      onLayout={onLayout ? (e) => onLayout(request.id, e) : undefined}
-      style={({ pressed }) => [
-        styles.row,
-        highlighted && { borderColor: sectionColor(view.section) },
-        (pressed || disabled || inert) && {
-          opacity: disabled || inert ? 0.55 : 0.8,
-        },
-      ]}
+      accessibilityState={accessibilityState}
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={handleAccessibilityAction}
+      disabled={isDisabled}
+      unstable_pressDelay={60}
+      onPressIn={handlePressIn}
+      onPress={handlePress}
+      onLongPress={cancellable ? handleLongPress : undefined}
+      onLayout={onLayout ? handleLayout : undefined}
+      style={pressableStyle}
     >
       <View style={styles.poster}>
-        {poster ? (
+        {posterSource ? (
           <Image
-            source={{ uri: poster }}
-            recyclingKey={poster}
+            source={posterSource}
+            recyclingKey={poster!}
             transition={0}
             style={styles.posterImage}
             contentFit='cover'
@@ -277,21 +384,17 @@ export const ActivityRow = memo(function ActivityRow({
         ) : null}
       </View>
       <View style={styles.middle}>
-        <Text variant='body' numberOfLines={1} style={{ fontWeight: "700" }}>
+        <Text variant='body' numberOfLines={1} style={styles.title}>
           {title}
         </Text>
         <Text
           variant='caption'
           numberOfLines={1}
-          style={{ color: typeColor, fontWeight: "700" }}
+          style={isTv ? styles.metaSeries : styles.metaMovie}
         >
           {meta}
         </Text>
-        <Text
-          variant='caption'
-          numberOfLines={1}
-          style={{ color: statusColor, fontWeight: "700", marginTop: 2 }}
-        >
+        <Text variant='caption' numberOfLines={1} style={statusStyle}>
           {status}
         </Text>
         {detail ? (
@@ -311,6 +414,12 @@ export const ActivityRow = memo(function ActivityRow({
   );
 }, sameProps);
 
+const HIGHLIGHT_BORDER_STYLES = {
+  ACTIVE: { borderColor: sectionColor("ACTIVE") },
+  WAITING: { borderColor: sectionColor("WAITING") },
+  READY: { borderColor: sectionColor("READY") },
+} as const;
+
 const styles = StyleSheet.create({
   row: {
     flexDirection: "row",
@@ -324,6 +433,8 @@ const styles = StyleSheet.create({
     borderColor: NeonBoard.line,
     backgroundColor: NeonBoard.card,
   },
+  disabledOpacity: { opacity: 0.55 },
+  pressedOpacity: { opacity: 0.8 },
   poster: {
     width: 40,
     height: 60,
@@ -333,5 +444,25 @@ const styles = StyleSheet.create({
   },
   posterImage: { width: 40, height: 60 },
   middle: { flex: 1, minWidth: 0 },
+  title: { fontWeight: "700" },
+  metaSeries: { color: ActivityPalette.series, fontWeight: "700" },
+  metaMovie: { color: ActivityPalette.movie, fontWeight: "700" },
+  statusActive: { color: NeonBoard.text, fontWeight: "700", marginTop: 2 },
+  statusWaiting: {
+    color: sectionColor("WAITING"),
+    fontWeight: "700",
+    marginTop: 2,
+  },
+  statusReady: {
+    color: sectionColor("READY"),
+    fontWeight: "700",
+    marginTop: 2,
+  },
   right: { maxWidth: 120, alignItems: "flex-end" },
 });
+
+const STATUS_STYLES = {
+  ACTIVE: styles.statusActive,
+  WAITING: styles.statusWaiting,
+  READY: styles.statusReady,
+} as const;

@@ -3,17 +3,14 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { Image } from "expo-image";
 import type React from "react";
 import { memo, useCallback, useMemo } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { DownloadSize } from "@/components/downloads/DownloadSize";
 import { NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
-import { useConfirmDelete } from "@/hooks/useConfirmDelete";
-import { useDownloadActions } from "@/providers/DownloadProvider";
 import { resolveDownloadedThumbnailUri } from "@/providers/Downloads/fileOperations";
 import { formatEpisodeNumber } from "@/utils/episodes";
 import { runtimeTicksToMinutes } from "@/utils/time";
 import { Text } from "../common/Text";
-import { TouchableItemRouter } from "../common/TouchableItemRouter";
 
 const POSTER = { w: 40, h: 58 };
 /** Episode stills are 16:9; same height as the poster, wider box. */
@@ -30,10 +27,34 @@ const ROW_STYLE = {
   borderBottomWidth: 1,
   borderBottomColor: NeonBoard.line,
 };
+const ROW_PRESSED_STYLE = [ROW_STYLE, { opacity: 0.7 }];
+const pressableRowStyle = ({ pressed }: { pressed: boolean }) =>
+  pressed ? ROW_PRESSED_STYLE : ROW_STYLE;
+
+const ART_BOX_BASE = {
+  backgroundColor: NeonBoard.card2,
+  borderWidth: 1,
+  borderColor: NeonBoard.line,
+  overflow: "hidden" as const,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const POSTER_BOX_STYLE = { ...ART_BOX_BASE, width: POSTER.w, height: POSTER.h };
+const STILL_BOX_STYLE = { ...ART_BOX_BASE, width: STILL.w, height: STILL.h };
+const BODY_STYLE = { flex: 1, marginLeft: 12, marginRight: 8 };
+const TITLE_STYLE = { fontSize: 16 };
+const META_ROW_STYLE = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  marginTop: 3,
+};
+const CHEVRON_STYLE = { marginLeft: 12 };
 
 interface MovieCardProps {
   item: BaseItemDto;
   sizeBytes?: number;
+  onPress?: (item: BaseItemDto) => void;
+  onLongPress?: (item: BaseItemDto) => void;
 }
 
 /**
@@ -45,12 +66,10 @@ interface MovieCardProps {
 export const MovieCard: React.FC<MovieCardProps> = memo(function MovieCard({
   item,
   sizeBytes,
+  onPress,
+  onLongPress,
 }: MovieCardProps) {
-  const { deleteFile } = useDownloadActions();
-  const confirmDelete = useConfirmDelete();
-
   const isEpisode = item.Type === "Episode";
-  const art = isEpisode ? STILL : POSTER;
   const thumbnailUri = useMemo(
     () => resolveDownloadedThumbnailUri(item?.Id),
     [item?.Id],
@@ -64,39 +83,22 @@ export const MovieCard: React.FC<MovieCardProps> = memo(function MovieCard({
     [item, sizeBytes],
   );
 
-  const handleDeleteFile = useCallback(() => {
-    if (item.Id) {
-      deleteFile(item.Id);
-    }
-  }, [deleteFile, item.Id]);
+  const handlePress = useCallback(() => {
+    onPress?.(item);
+  }, [onPress, item]);
 
-  const showActionSheet = useCallback(
-    () =>
-      confirmDelete({
-        title: item.Name ?? undefined,
-        onConfirm: handleDeleteFile,
-      }),
-    [confirmDelete, handleDeleteFile, item.Name],
-  );
+  const handleLongPress = useCallback(() => {
+    onLongPress?.(item);
+  }, [onLongPress, item]);
 
   return (
-    <TouchableItemRouter
-      onLongPress={showActionSheet}
-      item={item}
-      style={ROW_STYLE}
+    <Pressable
+      onPress={onPress ? handlePress : undefined}
+      onLongPress={onLongPress ? handleLongPress : undefined}
+      unstable_pressDelay={150}
+      style={pressableRowStyle}
     >
-      <View
-        style={{
-          width: art.w,
-          height: art.h,
-          backgroundColor: NeonBoard.card2,
-          borderWidth: 1,
-          borderColor: NeonBoard.line,
-          overflow: "hidden",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
+      <View style={isEpisode ? STILL_BOX_STYLE : POSTER_BOX_STYLE}>
         {imageSource ? (
           <Image
             source={imageSource}
@@ -114,13 +116,11 @@ export const MovieCard: React.FC<MovieCardProps> = memo(function MovieCard({
           />
         )}
       </View>
-      <View style={{ flex: 1, marginLeft: 12, marginRight: 8 }}>
-        <Text variant='rowTitle' numberOfLines={1} style={{ fontSize: 16 }}>
+      <View style={BODY_STYLE}>
+        <Text variant='rowTitle' numberOfLines={1} style={TITLE_STYLE}>
           {item.Name}
         </Text>
-        <View
-          style={{ flexDirection: "row", alignItems: "center", marginTop: 3 }}
-        >
+        <View style={META_ROW_STYLE}>
           <Text variant='meta' muted numberOfLines={1}>
             {[
               isEpisode
@@ -148,8 +148,8 @@ export const MovieCard: React.FC<MovieCardProps> = memo(function MovieCard({
         name='chevron-right'
         size={18}
         color={NeonBoard.low}
-        style={{ marginLeft: 12 }}
+        style={CHEVRON_STYLE}
       />
-    </TouchableItemRouter>
+    </Pressable>
   );
 });

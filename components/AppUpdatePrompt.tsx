@@ -4,21 +4,37 @@ import { useAtom, useAtomValue } from "jotai";
 import type React from "react";
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { AppState, Platform, ScrollView, View } from "react-native";
+import {
+  AppState,
+  InteractionManager,
+  Platform,
+  ScrollView,
+  View,
+} from "react-native";
 import { toast } from "sonner-native";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { Text } from "@/components/common/Text";
 import { useAppUpdate } from "@/hooks/useAppUpdate";
 import AppUpdater, { errorCode } from "@/modules/app-updater";
-import { pendingAccountSaveAtom, userAtom } from "@/providers/JellyfinProvider";
+import {
+  apiAtom,
+  pendingAccountSaveAtom,
+  userAtom,
+} from "@/providers/JellyfinProvider";
 import {
   downloadPercent,
   splitReleaseNotes,
   UPDATE_PROMPT_SHOWN_AT_KEY,
 } from "@/utils/appUpdate";
 import { appUpdatePromptAtom, playerOpenAtom } from "@/utils/atoms/appUpdate";
+import {
+  startupReadySessionAtom,
+  startupSessionKey,
+} from "@/utils/atoms/startupReady";
 import { writeErrorLog } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
+
+const UPDATE_CHECK_STARTUP_FALLBACK_MS = 6_000;
 
 /**
  * "WeaselPlex 1.8 is available." with Update and Not now (Android phone only).
@@ -30,12 +46,17 @@ import { storage } from "@/utils/mmkv";
  */
 export const AppUpdatePrompt: React.FC = () => {
   const { t } = useTranslation();
-  const signedIn = !!useAtomValue(userAtom);
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const signedIn = !!user;
+  const startupReady = useAtomValue(startupReadySessionAtom);
+  const sessionKey = startupSessionKey(api?.basePath, user?.Id);
   const pendingAccountSave = useAtomValue(pendingAccountSaveAtom);
   const playerOpen = useAtomValue(playerOpenAtom);
   const [prompt, setPrompt] = useAtom(appUpdatePromptAtom);
   const { checkOnOpen } = useAppUpdate();
   const awaitingPermission = useRef(false);
+  const initialCheckSessionRef = useRef<string | null>(null);
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
   const downloading = prompt?.percent != null;
@@ -114,9 +135,50 @@ export const AppUpdatePrompt: React.FC = () => {
   const startUpdateRef = useRef(startUpdate);
   startUpdateRef.current = startUpdate;
 
+  // Initial per-session update check: gate behind startupReady (or 6s fallback)
+  // + InteractionManager.runAfterInteractions so PackageManager/TLS/RSA never
+  // contend with home-cold.
+  useEffect(() => {
+    if (!AppUpdater || Platform.isTV) return;
+    if (!signedIn || !sessionKey) {
+      initialCheckSessionRef.current = null;
+      return;
+    }
+    if (initialCheckSessionRef.current === sessionKey) return;
+
+    let cancelled = false;
+    let interaction:
+      | ReturnType<typeof InteractionManager.runAfterInteractions>
+      | undefined;
+
+    const scheduleCheck = () => {
+      if (cancelled || initialCheckSessionRef.current === sessionKey) return;
+      interaction = InteractionManager.runAfterInteractions(() => {
+        if (cancelled || initialCheckSessionRef.current === sessionKey) return;
+        initialCheckSessionRef.current = sessionKey;
+        if (!promptRef.current) void checkOnOpen();
+      });
+    };
+
+    if (startupReady === sessionKey) {
+      scheduleCheck();
+      return () => {
+        cancelled = true;
+        interaction?.cancel();
+      };
+    }
+
+    const timer = setTimeout(scheduleCheck, UPDATE_CHECK_STARTUP_FALLBACK_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      interaction?.cancel();
+    };
+  }, [signedIn, sessionKey, startupReady, checkOnOpen]);
+
+  // Foreground returns continue to check immediately.
   useEffect(() => {
     if (!AppUpdater || Platform.isTV || !signedIn) return;
-    if (!promptRef.current) checkOnOpen();
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
       if (awaitingPermission.current) {
@@ -125,7 +187,7 @@ export const AppUpdatePrompt: React.FC = () => {
         if (AppUpdater?.canInstallPackages()) startUpdateRef.current();
         return;
       }
-      if (!promptRef.current) checkOnOpen();
+      if (!promptRef.current) void checkOnOpen();
     });
     return () => subscription.remove();
   }, [signedIn, checkOnOpen]);

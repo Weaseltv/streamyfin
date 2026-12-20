@@ -1,5 +1,5 @@
 import { useAtomValue } from "jotai";
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
@@ -21,7 +21,9 @@ const AUDIO_TRANSCODE_MODE_KEYS: Record<AudioTranscodeMode, string> = {
 
 interface Props extends ViewProps {}
 
-export const AudioToggles: React.FC<Props> = ({ ...props }) => {
+export const AudioToggles: React.FC<Props> = memo(function AudioToggles({
+  ...props
+}) {
   const isTv = Platform.isTV;
 
   const media = useMedia();
@@ -232,4 +234,4 @@ export const AudioToggles: React.FC<Props> = ({ ...props }) => {
       </SettingsNote>
     </View>
   );
-};
+});

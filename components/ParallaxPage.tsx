@@ -24,8 +24,30 @@ import {
   NearScreenProvider,
   useNearScreenScroll,
 } from "@/components/common/NearScreen";
+import { PHONE_HEADER_BAR_HEIGHT } from "@/components/stacks/PhoneStackHeader";
 import { NeonBoard } from "@/constants/Colors";
 import { Scrims } from "@/constants/neon";
+
+const IS_ANDROID_PHONE = Platform.OS === "android" && !Platform.isTV;
+
+function useAndroidPhoneHeaderHeight(topInset: number): number {
+  return topInset + PHONE_HEADER_BAR_HEIGHT;
+}
+
+function useNativeHeaderHeight(_topInset: number): number {
+  return useHeaderHeight();
+}
+
+/**
+ * Header height for the scroll-protection band behind transparent stack headers.
+ * On Android phones `PhoneStackHeader` is always `PHONE_HEADER_BAR_HEIGHT + insets.top`;
+ * skipping `useHeaderHeight()` avoids subscribing to `HeaderHeightContext` and
+ * eliminates a Frame-2 full-screen re-render when `NativeStackView` updates from
+ * its initial 56dp estimate to 44dp.
+ */
+export const useParallaxHeaderHeight = IS_ANDROID_PHONE
+  ? useAndroidPhoneHeaderHeight
+  : useNativeHeaderHeight;
 
 interface Props extends ViewProps {
   headerImage: ReactElement;
@@ -68,8 +90,9 @@ export const ParallaxScrollView: React.FC<PropsWithChildren<Props>> = ({
     }
   }, [scrollResetKey, scrollRef]);
   const insets = useSafeAreaInsets();
-  // Expo Router's native-stack measurement already includes the status inset.
-  const navigationHeight = useHeaderHeight();
+  // Expo Router's native-stack measurement already includes the status inset
+  // (and Android phones use the fixed PhoneStackHeader bar height directly).
+  const navigationHeight = useParallaxHeaderHeight(insets.top);
   const protectedHeight = Math.max(navigationHeight, insets.top);
   const protectionStyle = useAnimatedStyle(() => {
     const boundary = Math.max(1, headerHeight - overlap - protectedHeight);

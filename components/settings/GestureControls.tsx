@@ -1,6 +1,6 @@
 import { useAtomValue } from "jotai";
 import type React from "react";
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
@@ -15,9 +15,15 @@ import {
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
-interface Props extends ViewProps {}
+interface Props extends ViewProps {
+  /** Mount below-fold gesture rows (5–9) when true; defaults to true. */
+  showExtended?: boolean;
+}
 
-export const GestureControls: React.FC<Props> = ({ ...props }) => {
+export const GestureControls: React.FC<Props> = memo(function GestureControls({
+  showExtended = true,
+  ...props
+}) {
   const { t } = useTranslation();
 
   const settings = useAtomValue(effectiveSettingsAtom);
@@ -133,7 +139,7 @@ export const GestureControls: React.FC<Props> = ({ ...props }) => {
           </ListItem>
         )}
 
-        {!Platform.isTV && (
+        {showExtended && !Platform.isTV && (
           <DisabledSetting
             disabled={
               !settings.enableHoldToSpeed ||
@@ -157,7 +163,7 @@ export const GestureControls: React.FC<Props> = ({ ...props }) => {
 
         {/* Pinch-to-zoom and double-tap-to-seek: the iOS native player and
             the Android phone player. */}
-        {!Platform.isTV && (
+        {showExtended && !Platform.isTV && (
           <ListItem
             title={t("home.settings.gesture_controls.pinch_to_zoom")}
             subtitle={t(
@@ -175,7 +181,7 @@ export const GestureControls: React.FC<Props> = ({ ...props }) => {
           </ListItem>
         )}
 
-        {!Platform.isTV && (
+        {showExtended && !Platform.isTV && (
           <ListItem
             title={t("home.settings.gesture_controls.double_tap_to_seek")}
             subtitle={t(
@@ -193,38 +199,42 @@ export const GestureControls: React.FC<Props> = ({ ...props }) => {
           </ListItem>
         )}
 
-        <ListItem
-          title={t("home.settings.gesture_controls.hide_volume_slider")}
-          subtitle={t(
-            "home.settings.gesture_controls.hide_volume_slider_description",
-          )}
-          disabled={pluginSettings?.hideVolumeSlider?.locked}
-        >
-          <SettingSwitch
-            value={settings.hideVolumeSlider}
+        {showExtended && (
+          <ListItem
+            title={t("home.settings.gesture_controls.hide_volume_slider")}
+            subtitle={t(
+              "home.settings.gesture_controls.hide_volume_slider_description",
+            )}
             disabled={pluginSettings?.hideVolumeSlider?.locked}
-            onValueChange={(hideVolumeSlider) =>
-              updateSettings({ hideVolumeSlider })
-            }
-          />
-        </ListItem>
+          >
+            <SettingSwitch
+              value={settings.hideVolumeSlider}
+              disabled={pluginSettings?.hideVolumeSlider?.locked}
+              onValueChange={(hideVolumeSlider) =>
+                updateSettings({ hideVolumeSlider })
+              }
+            />
+          </ListItem>
+        )}
 
-        <ListItem
-          title={t("home.settings.gesture_controls.hide_brightness_slider")}
-          subtitle={t(
-            "home.settings.gesture_controls.hide_brightness_slider_description",
-          )}
-          disabled={pluginSettings?.hideBrightnessSlider?.locked}
-        >
-          <SettingSwitch
-            value={settings.hideBrightnessSlider}
+        {showExtended && (
+          <ListItem
+            title={t("home.settings.gesture_controls.hide_brightness_slider")}
+            subtitle={t(
+              "home.settings.gesture_controls.hide_brightness_slider_description",
+            )}
             disabled={pluginSettings?.hideBrightnessSlider?.locked}
-            onValueChange={(hideBrightnessSlider) =>
-              updateSettings({ hideBrightnessSlider })
-            }
-          />
-        </ListItem>
+          >
+            <SettingSwitch
+              value={settings.hideBrightnessSlider}
+              disabled={pluginSettings?.hideBrightnessSlider?.locked}
+              onValueChange={(hideBrightnessSlider) =>
+                updateSettings({ hideBrightnessSlider })
+              }
+            />
+          </ListItem>
+        )}
       </ListGroup>
     </DisabledSetting>
   );
-};
+});

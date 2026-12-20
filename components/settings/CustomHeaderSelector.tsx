@@ -9,7 +9,6 @@ import { SectionHeader } from "@/components/common/SectionHeader";
 import { Text } from "@/components/common/Text";
 import { ListItem } from "@/components/list/ListItem";
 import {
-  DropdownTrigger,
   type OptionGroup,
   PlatformDropdown,
 } from "@/components/PlatformDropdown";
@@ -101,20 +100,28 @@ export function CustomHeaderSelector({
     custom: t("custom_headers.source_custom"),
     none: t("custom_headers.source_none"),
   };
-  const sourceGroups: OptionGroup[] = [
-    {
-      options: (["jellyfin", "custom", "none"] as HeaderSource[]).map(
-        (source) => ({
-          type: "radio" as const,
-          label: sourceLabels[source],
-          value: source,
-          selected: config.source === source,
-          onPress: () => setSource(source),
-          disabled: source === "jellyfin" && !serverUrl,
-        }),
-      ),
-    },
-  ];
+  const getSourceGroups = useCallback<() => OptionGroup[]>(
+    () => [
+      {
+        options: (["jellyfin", "custom", "none"] as HeaderSource[]).map(
+          (source) => ({
+            type: "radio" as const,
+            label:
+              source === "jellyfin"
+                ? t("custom_headers.source_jellyfin")
+                : source === "custom"
+                  ? t("custom_headers.source_custom")
+                  : t("custom_headers.source_none"),
+            value: source,
+            selected: config.source === source,
+            onPress: () => setSource(source),
+            disabled: source === "jellyfin" && !serverUrl,
+          }),
+        ),
+      },
+    ],
+    [config.source, serverUrl, setSource, t],
+  );
 
   // In Settings: the section label, one panel with a picker for where the
   // headers come from (in place of the three chips) and what that source
@@ -126,8 +133,8 @@ export function CustomHeaderSelector({
         <SettingsCard>
           <ListItem title={t("home.settings.network.header_source")}>
             <PlatformDropdown
-              groups={sourceGroups}
-              trigger={<DropdownTrigger value={sourceLabels[config.source]} />}
+              getGroups={getSourceGroups}
+              triggerLabel={sourceLabels[config.source]}
               title={t("home.settings.network.header_source")}
             />
           </ListItem>

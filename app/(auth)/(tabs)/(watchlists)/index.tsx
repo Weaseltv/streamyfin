@@ -27,7 +27,7 @@ import type { StreamystatsWatchlist } from "@/utils/streamystats/types";
 interface WatchlistCardProps {
   watchlist: StreamystatsWatchlist;
   isOwner: boolean;
-  onPress: () => void;
+  onPress: (watchlistId: number) => void;
 }
 
 type WatchlistListItem =
@@ -57,7 +57,7 @@ const TVWatchlistCard: React.FC<WatchlistCardProps> = ({
 
   return (
     <TouchableOpacity
-      onPress={onPress}
+      onPress={() => onPress(watchlist.id)}
       className='bg-neutral-900 p-4 mx-4 mb-3'
       activeOpacity={0.7}
     >
@@ -123,11 +123,16 @@ const WatchlistRow: React.FC<WatchlistCardProps> = memo(function WatchlistRow({
     .filter(Boolean)
     .join(" · ");
 
+  const handlePress = useCallback(
+    () => onPress(watchlist.id),
+    [onPress, watchlist.id],
+  );
+
   return (
     <ListItem
       title={watchlist.name}
       subtitle={meta}
-      onPress={onPress}
+      onPress={handlePress}
       style={ROW_BORDER_STYLE}
       iconAfter={
         <View
@@ -302,7 +307,7 @@ export default function WatchlistsScreen() {
         <WatchlistRow
           watchlist={item.data}
           isOwner={item.isOwner}
-          onPress={() => handleWatchlistPress(item.data.id)}
+          onPress={handleWatchlistPress}
         />
       );
     },
@@ -320,7 +325,7 @@ export default function WatchlistsScreen() {
         <TVWatchlistCard
           watchlist={item.data}
           isOwner={item.isOwner}
-          onPress={() => handleWatchlistPress(item.data.id)}
+          onPress={handleWatchlistPress}
         />
       );
     },

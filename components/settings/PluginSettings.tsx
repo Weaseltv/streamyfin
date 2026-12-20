@@ -8,7 +8,7 @@ import { NeonBoard } from "@/constants/Colors";
 import { MAX_FONT_SCALE } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
 import { jellyseerrUserAtom } from "@/hooks/useJellyseerr";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting, useUpdateSettings } from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 import { settingsFieldStyle } from "./SettingsLook";
@@ -18,14 +18,17 @@ import { settingsFieldStyle } from "./SettingsLook";
  * status, yellow chevron) and one of the lookups this device makes itself.
  */
 export const PluginSettings = () => {
-  const { settings, updateSettings } = useSettings();
+  const streamyStatsServerUrl = useSetting("streamyStatsServerUrl");
+  const searchEngine = useSetting("searchEngine");
+  const useKefinTweaks = useSetting("useKefinTweaks");
+  const wikidataAwardsEnabled = useSetting("wikidataAwardsEnabled");
+  const openSubtitlesEnabled = useSetting("openSubtitlesEnabled");
+  const updateSettings = useUpdateSettings();
   const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
 
   const router = useRouter();
 
   const { t } = useTranslation();
-
-  if (!settings) return null;
 
   const onOff = (on: boolean) =>
     on
@@ -50,21 +53,21 @@ export const PluginSettings = () => {
           onPress={() => router.push("/settings/plugins/streamystats/page")}
           icon='stats-chart-outline'
           title='Streamystats'
-          value={onOff(!!settings.streamyStatsServerUrl)}
+          value={onOff(!!streamyStatsServerUrl)}
           showArrow
         />
         <ListItem
           onPress={() => router.push("/settings/plugins/marlin-search/page")}
           icon='search-outline'
           title='Marlin Search'
-          value={onOff(settings.searchEngine === "Marlin")}
+          value={onOff(searchEngine === "Marlin")}
           showArrow
         />
         <ListItem
           onPress={() => router.push("/settings/plugins/kefinTweaks/page")}
           icon='bookmark-outline'
           title='KefinTweaks'
-          value={onOff(!!settings.useKefinTweaks)}
+          value={onOff(!!useKefinTweaks)}
           showArrow
         />
       </ListGroup>
@@ -75,7 +78,7 @@ export const PluginSettings = () => {
           subtitle={t("home.settings.plugins.wikidata_awards_hint")}
         >
           <SettingSwitch
-            value={settings.wikidataAwardsEnabled}
+            value={wikidataAwardsEnabled}
             onValueChange={(value) =>
               updateSettings({ wikidataAwardsEnabled: value })
             }
@@ -86,7 +89,7 @@ export const PluginSettings = () => {
           subtitle={t("home.settings.plugins.opensubtitles_enabled_hint")}
         >
           <SettingSwitch
-            value={settings.openSubtitlesEnabled}
+            value={openSubtitlesEnabled}
             onValueChange={(value) =>
               updateSettings({ openSubtitlesEnabled: value })
             }

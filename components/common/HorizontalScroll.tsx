@@ -5,7 +5,7 @@ import React, {
   useMemo,
   useRef,
 } from "react";
-import { View, type ViewStyle } from "react-native";
+import { Platform, View, type ViewStyle } from "react-native";
 import { NeonBoard } from "@/constants/Colors";
 import { Text } from "./Text";
 
@@ -28,6 +28,9 @@ interface HorizontalScrollProps<T>
 
 const ITEM_WRAPPER_STYLE = { marginRight: 10 } as const;
 const DEFAULT_CONTENT_CONTAINER_STYLE = { paddingHorizontal: 16 } as const;
+const RAIL_DRAW_DISTANCE = Platform.OS === "android" ? 120 : 250;
+const RAIL_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 
 export const HorizontalScroll = <T,>(
   props: HorizontalScrollProps<T> & {
@@ -128,6 +131,8 @@ export const HorizontalScroll = <T,>(
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={mergedContentContainerStyle}
         keyExtractor={keyExtractor}
+        drawDistance={RAIL_DRAW_DISTANCE}
+        overrideProps={RAIL_OVERRIDE_PROPS}
         ListEmptyComponent={emptyComponent}
         {...restProps}
       />

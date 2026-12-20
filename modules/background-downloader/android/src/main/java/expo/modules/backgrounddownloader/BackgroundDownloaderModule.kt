@@ -33,7 +33,13 @@ class BackgroundDownloaderModule : Module() {
   private val context
     get() = requireNotNull(appContext.reactContext)
 
-  private val downloadManager = OkHttpDownloadManager()
+  @Volatile
+  private var _downloadManager: OkHttpDownloadManager? = null
+
+  private fun getDownloadManager(): OkHttpDownloadManager =
+    _downloadManager ?: synchronized(this) {
+      _downloadManager ?: OkHttpDownloadManager().also { _downloadManager = it }
+    }
 
   /// Guards all mutable download state below. The module is entered from the JS thread (function
   /// bodies) and from OkHttp dispatcher threads (download callbacks); the collections must never
@@ -79,7 +85,7 @@ class BackgroundDownloaderModule : Module() {
 
     OnDestroy {
       Log.d(TAG, "Module destroyed")
-      downloadManager.cancelAllDownloads()
+      _downloadManager?.cancelAllDownloads()
       if (serviceBound) {
         try {
           context.unbindService(serviceConnection)
@@ -137,7 +143,7 @@ class BackgroundDownloaderModule : Module() {
 
     Function("cancelDownload") { taskId: Int ->
       Log.d(TAG, "Cancelling download: taskId=$taskId")
-      downloadManager.cancelDownload(taskId)
+      _downloadManager?.cancelDownload(taskId)
       downloadService?.stopDownload()
 
       synchronized(stateLock) {
@@ -159,7 +165,7 @@ class BackgroundDownloaderModule : Module() {
 
     Function("cancelAllDownloads") {
       Log.d(TAG, "Cancelling all downloads")
-      downloadManager.cancelAllDownloads()
+      _downloadManager?.cancelAllDownloads()
       synchronized(stateLock) {
         downloadTasks.clear()
         downloadQueue.clear()
@@ -235,7 +241,7 @@ class BackgroundDownloaderModule : Module() {
     sendEvent("onDownloadStarted", payload)
 
     // Start the download with OkHttp
-    downloadManager.startDownload(
+    getDownloadManager().startDownload(
       taskId = taskId,
       url = urlString,
       destinationPath = destinationPath,

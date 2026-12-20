@@ -30,7 +30,7 @@ import Reanimated, {
 import { NeonBoard } from "@/constants/Colors";
 import { glow, glowButton, Sizes } from "@/constants/neon";
 import { useHaptic } from "@/hooks/useHaptic";
-import { usePageAccent } from "@/utils/atoms/pageAccent";
+import { useAccent } from "@/utils/atoms/pageAccent";
 import { scaleSize } from "@/utils/scaleSize";
 import { Text } from "./common/Text";
 import { Loader } from "./Loader";
@@ -172,14 +172,78 @@ export interface ButtonProps
   pulse?: boolean;
 }
 
-/**
- * Neon Board button, styled after WeaselPlex TV. Primary: 56 high, filled
- * accent, `onAccent` Exo 2 700 uppercase label, glow `0 0 18` at 0.45.
- * Outline: 52 high, 1pt `line2` border and white label (accent, red or white
- * when asked). Pressed = 0.85 opacity, disabled = `line2` border with a
- * `low` label.
- */
-export const Button: React.FC<PropsWithChildren<ButtonProps>> = ({
+const TVButton: React.FC<PropsWithChildren<ButtonProps>> = ({
+  onPress,
+  className = "",
+  color = "primary",
+  variant = "solid",
+  children,
+}) => {
+  const [focused, setFocused] = useState(false);
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const animateTo = (v: number) =>
+    Animated.timing(scale, {
+      toValue: v,
+      duration: 130,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start();
+
+  const colorClasses = getColorClasses(color, variant, focused);
+  const textColorClass =
+    variant === "solid" && (color === "white" || color === "primary")
+      ? "text-stage"
+      : "text-white";
+
+  return (
+    <Pressable
+      className='w-full'
+      onPress={onPress}
+      onFocus={() => {
+        setFocused(true);
+        animateTo(1.03);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        animateTo(1);
+      }}
+    >
+      <Animated.View
+        style={{
+          transform: [{ scale }],
+          shadowColor: "#ffffff",
+          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: focused ? 0.5 : 0,
+          shadowRadius: focused ? scaleSize(10) : 0,
+          elevation: focused ? 12 : 0, // Android glow
+        }}
+      >
+        <View
+          style={{
+            borderRadius: scaleSize(16),
+            paddingVertical: scaleSize(14),
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          className={`${colorClasses} ${className}`}
+        >
+          <RNText
+            style={{
+              fontSize: scaleSize(20),
+              fontWeight: "bold",
+            }}
+            className={textColorClass}
+          >
+            {children}
+          </RNText>
+        </View>
+      </Animated.View>
+    </Pressable>
+  );
+};
+
+const PhoneButton: React.FC<PropsWithChildren<ButtonProps>> = ({
   onPress,
   className = "",
   textClassName = "",
@@ -197,83 +261,9 @@ export const Button: React.FC<PropsWithChildren<ButtonProps>> = ({
   style,
   ...props
 }) => {
-  const pageAccent = usePageAccent();
-  const [focused, setFocused] = useState(false);
-  const scale = useRef(new Animated.Value(1)).current;
-
-  const animateTo = (v: number) =>
-    Animated.timing(scale, {
-      toValue: v,
-      duration: 130,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    }).start();
-
   const lightHapticFeedback = useHaptic("light");
 
-  if (Platform.isTV) {
-    const colorClasses = getColorClasses(color, variant, focused);
-    const textColorClass =
-      variant === "solid" && (color === "white" || color === "primary")
-        ? "text-stage"
-        : "text-white";
-    return (
-      <Pressable
-        className='w-full'
-        onPress={onPress}
-        onFocus={() => {
-          setFocused(true);
-          animateTo(1.03);
-        }}
-        onBlur={() => {
-          setFocused(false);
-          animateTo(1);
-        }}
-      >
-        <Animated.View
-          style={{
-            transform: [{ scale }],
-            shadowColor: "#ffffff",
-            shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: focused ? 0.5 : 0,
-            shadowRadius: focused ? scaleSize(10) : 0,
-            elevation: focused ? 12 : 0, // Android glow
-          }}
-        >
-          <View
-            style={{
-              borderRadius: scaleSize(16),
-              paddingVertical: scaleSize(14),
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-            className={`${colorClasses} ${className}`}
-          >
-            <RNText
-              style={{
-                fontSize: scaleSize(20),
-                fontWeight: "bold",
-              }}
-              className={textColorClass}
-            >
-              {children}
-            </RNText>
-          </View>
-        </Animated.View>
-      </Pressable>
-    );
-  }
-
   const isInactive = disabled || loading;
-  const tone =
-    accent ??
-    (color === "red"
-      ? NeonBoard.red
-      : color === "white"
-        ? NeonBoard.text
-        : color === "black" || color === "transparent"
-          ? NeonBoard.line2
-          : pageAccent);
   const isOutline =
     variant === "border" || color === "black" || color === "transparent";
   // As on the TV, a plain outline button rests on a grey `line2` border with
@@ -282,6 +272,18 @@ export const Button: React.FC<PropsWithChildren<ButtonProps>> = ({
     color === "black" ||
     color === "transparent" ||
     (color === "primary" && !accent);
+  const explicitTone =
+    accent ??
+    (color === "red"
+      ? NeonBoard.red
+      : color === "white"
+        ? NeonBoard.text
+        : color === "black" || color === "transparent"
+          ? NeonBoard.line2
+          : isOutline && quiet
+            ? NeonBoard.line2
+            : null);
+  const tone = useAccent(explicitTone);
 
   const pulsing = pulse && !isOutline && !isInactive;
   const box: ViewStyle = isOutline
@@ -357,4 +359,16 @@ export const Button: React.FC<PropsWithChildren<ButtonProps>> = ({
       )}
     </TouchableOpacity>
   );
+};
+
+/**
+ * Neon Board button, styled after WeaselPlex TV. Primary: 56 high, filled
+ * accent, `onAccent` Exo 2 700 uppercase label, glow `0 0 18` at 0.45.
+ * Outline: 52 high, 1pt `line2` border and white label (accent, red or white
+ * when asked). Pressed = 0.85 opacity, disabled = `line2` border with a
+ * `low` label.
+ */
+export const Button: React.FC<PropsWithChildren<ButtonProps>> = (props) => {
+  if (Platform.isTV) return <TVButton {...props} />;
+  return <PhoneButton {...props} />;
 };

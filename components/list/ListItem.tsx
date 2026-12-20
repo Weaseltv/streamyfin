@@ -1,10 +1,14 @@
-import { Ionicons } from "@expo/vector-icons";
+import type { Ionicons } from "@expo/vector-icons";
 import i18next from "i18next";
 import {
   createContext,
+  memo,
   type PropsWithChildren,
   type ReactNode,
+  useCallback,
   useContext,
+  useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -19,6 +23,7 @@ import {
   type ViewProps,
   type ViewStyle,
 } from "react-native";
+import { FastIonicons } from "@/components/common/FastIcon";
 import {
   SettingsIconTile,
   useInSettingsPage,
@@ -40,10 +45,11 @@ export const useRowFilled = () => useContext(RowFilledContext);
  * long, and a quick tap still shows it for the press's minimum duration.
  */
 const FILL_PRESS_DELAY_MS = 100;
+const USE_MANUAL_PRESS_DELAY = Platform.OS === "android" && !Platform.isTV;
+const USE_TALLY_GLOW = Platform.OS !== "android";
 
 type WindowMetrics = { width: number; fontScale: number };
 
-const DEFAULT_WINDOW_METRICS: WindowMetrics = { width: 400, fontScale: 1 };
 let cachedWindowMetrics: WindowMetrics = (() => {
   const { width, fontScale } = Dimensions.get("window");
   return { width, fontScale };
@@ -54,6 +60,13 @@ let dimensionsSubscription: { remove: () => void } | null = null;
 function subscribeWindowMetrics(listener: () => void): () => void {
   windowMetricsListeners.add(listener);
   if (!dimensionsSubscription) {
+    const { width, fontScale } = Dimensions.get("window");
+    if (
+      width !== cachedWindowMetrics.width ||
+      fontScale !== cachedWindowMetrics.fontScale
+    ) {
+      cachedWindowMetrics = { width, fontScale };
+    }
     dimensionsSubscription = Dimensions.addEventListener(
       "change",
       ({ window }) => {
@@ -80,24 +93,20 @@ function subscribeWindowMetrics(listener: () => void): () => void {
 }
 
 function getWindowMetrics(): WindowMetrics {
-  const { width, fontScale } = Dimensions.get("window");
-  if (
-    width !== cachedWindowMetrics.width ||
-    fontScale !== cachedWindowMetrics.fontScale
-  ) {
-    cachedWindowMetrics = { width, fontScale };
-  }
   return cachedWindowMetrics;
 }
 
-const subscribeNoop = () => () => {};
-const getDefaultWindowMetrics = () => DEFAULT_WINDOW_METRICS;
-
-const SETTINGS_FILLED_STYLE: ViewStyle = {
-  backgroundColor: NeonBoard.settings,
-  borderBottomColor: NeonBoard.settings,
-  ...glowFilledRow(NeonBoard.settings),
-};
+const SETTINGS_FILLED_STYLE: ViewStyle =
+  Platform.OS === "android"
+    ? {
+        backgroundColor: NeonBoard.settings,
+        borderBottomColor: NeonBoard.settings,
+      }
+    : {
+        backgroundColor: NeonBoard.settings,
+        borderBottomColor: NeonBoard.settings,
+        ...glowFilledRow(NeonBoard.settings),
+      };
 
 const styles = StyleSheet.create({
   rowBase: {
@@ -125,11 +134,6 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     width: Sizes.tally,
-  },
-  innerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    width: "100%",
   },
   innerStacked: {
     flexDirection: "column",
@@ -254,111 +258,228 @@ interface Props extends ViewProps {
  * glyph in a 32pt tile, an Exo 2 500 title, a grey value and a yellow
  * chevron, inside the rounded panel `ListGroup` draws.
  */
-export const ListItem: React.FC<PropsWithChildren<Props>> = ({
-  title,
-  subtitle,
-  value,
-  iconAfter,
-  children,
-  showArrow = false,
-  icon,
-  iconTint,
-  textColor = "default",
-  tally,
-  onPress,
-  disabled = false,
-  disabledByAdmin = false,
-  stackControlOnCompact = false,
-  style,
-  ...viewProps
-}) => {
-  const effectiveSubtitle = disabledByAdmin
-    ? i18next.t("home.settings.disabled_by_admin")
-    : subtitle;
-  const isDisabled = disabled || disabledByAdmin;
-  const inSettingsPage = useInSettingsPage();
-  const accent = useAccent(
-    iconTint ?? (inSettingsPage ? NeonBoard.settings : null),
-  );
-  const settingsLook = inSettingsPage && isSettingsLook(accent);
-  const rowStyle: StyleProp<ViewStyle> = [
-    styles.rowBase,
-    settingsLook ? styles.rowSettings : styles.rowDefault,
-    isDisabled ? styles.disabled : null,
+export const ListItem: React.FC<PropsWithChildren<Props>> = memo(
+  function ListItem({
+    title,
+    subtitle,
+    value,
+    iconAfter,
+    children,
+    showArrow = false,
+    icon,
+    iconTint,
+    textColor = "default",
+    tally,
+    onPress,
+    disabled = false,
+    disabledByAdmin = false,
+    stackControlOnCompact = false,
     style,
-  ];
-  const content = (filled = false) => (
-    <ListItemContent
-      title={title}
-      subtitle={effectiveSubtitle}
-      subtitleColor={disabledByAdmin ? "red" : undefined}
-      value={value}
-      icon={icon}
-      textColor={textColor}
-      showArrow={showArrow}
-      iconAfter={iconAfter}
-      tally={tally}
-      stackControlOnCompact={stackControlOnCompact}
-      accent={accent}
-      settingsLook={settingsLook}
-      filled={filled}
-    >
-      {children}
-    </ListItemContent>
-  );
-  if (onPress && isSettingsLook(accent))
-    return (
-      <FilledPressableRow
-        {...viewProps}
+    ...viewProps
+  }) {
+    const effectiveSubtitle = disabledByAdmin
+      ? i18next.t("home.settings.disabled_by_admin")
+      : subtitle;
+    const isDisabled = disabled || disabledByAdmin;
+    const inSettingsPage = useInSettingsPage();
+    const accent = useAccent(
+      iconTint ?? (inSettingsPage ? NeonBoard.settings : null),
+    );
+    const settingsLook = inSettingsPage && isSettingsLook(accent);
+    const rowStyle: StyleProp<ViewStyle> = [
+      styles.rowBase,
+      settingsLook ? styles.rowSettings : styles.rowDefault,
+      isDisabled ? styles.disabled : null,
+      style,
+    ];
+    if (onPress && isSettingsLook(accent)) {
+      const renderContent = (filled = false) => (
+        <ListItemContent
+          title={title}
+          subtitle={effectiveSubtitle}
+          subtitleColor={disabledByAdmin ? "red" : undefined}
+          value={value}
+          icon={icon}
+          textColor={textColor}
+          showArrow={showArrow}
+          iconAfter={iconAfter}
+          tally={tally}
+          stackControlOnCompact={stackControlOnCompact}
+          accent={accent}
+          settingsLook={settingsLook}
+          filled={filled}
+        >
+          {children}
+        </ListItemContent>
+      );
+      return (
+        <FilledPressableRow
+          {...viewProps}
+          accent={accent}
+          disabled={isDisabled}
+          hasChildren={Boolean(children)}
+          onPress={onPress}
+          style={rowStyle}
+          renderContent={renderContent}
+        />
+      );
+    }
+    const contentElement = (
+      <ListItemContent
+        title={title}
+        subtitle={effectiveSubtitle}
+        subtitleColor={disabledByAdmin ? "red" : undefined}
+        value={value}
+        icon={icon}
+        textColor={textColor}
+        showArrow={showArrow}
+        iconAfter={iconAfter}
+        tally={tally}
+        stackControlOnCompact={stackControlOnCompact}
         accent={accent}
-        disabled={isDisabled}
-        onPress={onPress}
-        style={rowStyle}
-        renderContent={content}
-      />
-    );
-  if (onPress)
-    return (
-      <TouchableOpacity
-        disabled={isDisabled}
-        onPress={onPress}
-        activeOpacity={0.7}
-        style={rowStyle}
-        {...(viewProps as any)}
+        settingsLook={settingsLook}
+        filled={false}
       >
-        {content()}
-      </TouchableOpacity>
+        {children}
+      </ListItemContent>
     );
-  return (
-    <View style={rowStyle} {...viewProps}>
-      {content()}
-    </View>
-  );
-};
+    if (onPress)
+      return (
+        <TouchableOpacity
+          disabled={isDisabled}
+          onPress={onPress}
+          activeOpacity={0.7}
+          style={rowStyle}
+          {...(viewProps as any)}
+        >
+          {contentElement}
+        </TouchableOpacity>
+      );
+    return (
+      <View style={rowStyle} {...viewProps}>
+        {contentElement}
+      </View>
+    );
+  },
+);
 
-const FilledPressableRow = ({
-  accent,
-  disabled,
-  onPress,
-  style,
-  renderContent,
-  ...viewProps
-}: ViewProps & {
+type FilledPressableRowProps = ViewProps & {
   accent: string;
   disabled: boolean;
+  hasChildren: boolean;
   onPress: () => void;
   style: StyleProp<ViewStyle>;
   renderContent: (filled: boolean) => ReactNode;
-}) => {
-  const [focused, setFocused] = useState(false);
-  const filledStyle: ViewStyle =
-    accent === NeonBoard.settings
-      ? SETTINGS_FILLED_STYLE
+};
+
+const getFilledStyle = (accent: string): ViewStyle =>
+  accent === NeonBoard.settings
+    ? SETTINGS_FILLED_STYLE
+    : Platform.OS === "android"
+      ? {
+          backgroundColor: accent,
+          borderBottomColor: accent,
+        }
       : {
           backgroundColor: accent,
           borderBottomColor: accent,
           ...glowFilledRow(accent),
         };
+
+/**
+ * Android phone row press handler: delays the yellow press fill by 100ms via
+ * a cancelable timer instead of `Pressable`'s `unstable_pressDelay`. That keeps
+ * long-press fill and anti-scroll behavior intact while avoiding React Native's
+ * synchronous `_activate` + 130ms `_deactivate` double-commit on quick taps
+ * right as `StackActions.push` opens a Settings subpage.
+ */
+const AndroidPhoneFilledPressableRow = ({
+  accent,
+  disabled,
+  hasChildren,
+  onPress,
+  style,
+  renderContent,
+  ...viewProps
+}: FilledPressableRowProps) => {
+  const [pressed, setPressed] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPressTimer = useCallback(() => {
+    if (pressTimerRef.current !== null) {
+      clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearPressTimer, [clearPressTimer]);
+
+  useEffect(() => {
+    if (disabled) {
+      clearPressTimer();
+      setPressed(false);
+    }
+  }, [disabled, clearPressTimer]);
+
+  const handlePressIn = useCallback(() => {
+    clearPressTimer();
+    pressTimerRef.current = setTimeout(() => {
+      pressTimerRef.current = null;
+      setPressed(true);
+    }, FILL_PRESS_DELAY_MS);
+  }, [clearPressTimer]);
+
+  const handlePressOut = useCallback(() => {
+    clearPressTimer();
+    setPressed(false);
+  }, [clearPressTimer]);
+
+  const handlePress = useCallback(() => {
+    clearPressTimer();
+    setPressed(false);
+    onPress();
+  }, [clearPressTimer, onPress]);
+
+  const handleFocus = useCallback(() => setFocused(true), []);
+  const handleBlur = useCallback(() => setFocused(false), []);
+
+  const isFilled = pressed || focused;
+  const rendered = renderContent(isFilled);
+
+  return (
+    <Pressable
+      {...(viewProps as any)}
+      disabled={disabled}
+      onPress={handlePress}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
+      style={isFilled ? [style, getFilledStyle(accent)] : style}
+    >
+      {hasChildren ? (
+        <RowFilledContext.Provider value={isFilled}>
+          {rendered}
+        </RowFilledContext.Provider>
+      ) : (
+        rendered
+      )}
+    </Pressable>
+  );
+};
+
+const NativeFilledPressableRow = ({
+  accent,
+  disabled,
+  hasChildren,
+  onPress,
+  style,
+  renderContent,
+  ...viewProps
+}: FilledPressableRowProps) => {
+  const [focused, setFocused] = useState(false);
+  const filledStyle = getFilledStyle(accent);
   return (
     <Pressable
       // As for the TouchableOpacity row: View's onPressIn/onPressOut event
@@ -371,16 +492,32 @@ const FilledPressableRow = ({
       unstable_pressDelay={FILL_PRESS_DELAY_MS}
       style={({ pressed }) => [style, (pressed || focused) && filledStyle]}
     >
-      {({ pressed }) => (
-        <RowFilledContext.Provider value={pressed || focused}>
-          {renderContent(pressed || focused)}
-        </RowFilledContext.Provider>
-      )}
+      {({ pressed }) => {
+        const isFilled = pressed || focused;
+        const rendered = renderContent(isFilled);
+        return hasChildren ? (
+          <RowFilledContext.Provider value={isFilled}>
+            {rendered}
+          </RowFilledContext.Provider>
+        ) : (
+          rendered
+        );
+      }}
     </Pressable>
   );
 };
 
-const ListItemContent = ({
+const FilledPressableRow = USE_MANUAL_PRESS_DELAY
+  ? AndroidPhoneFilledPressableRow
+  : NativeFilledPressableRow;
+
+type ListItemContentProps = Props & {
+  accent: string;
+  settingsLook: boolean;
+  filled?: boolean;
+};
+
+const ListItemContentBody = memo(function ListItemContentBody({
   title,
   subtitle,
   subtitleColor,
@@ -391,21 +528,11 @@ const ListItemContent = ({
   iconAfter,
   tally,
   children,
-  stackControlOnCompact,
+  stackControl,
   accent,
   settingsLook,
   filled = false,
-}: Props & { accent: string; settingsLook: boolean; filled?: boolean }) => {
-  const shouldObserveWindow = !Platform.isTV && Boolean(stackControlOnCompact);
-  const { width, fontScale } = useSyncExternalStore(
-    shouldObserveWindow ? subscribeWindowMetrics : subscribeNoop,
-    shouldObserveWindow ? getWindowMetrics : getDefaultWindowMetrics,
-    shouldObserveWindow ? getWindowMetrics : getDefaultWindowMetrics,
-  );
-  // A Settings row keeps its control beside the title (the WeaselTV layout)
-  // unless the system text is enlarged.
-  const stackControl =
-    shouldObserveWindow && ((!settingsLook && width < 400) || fontScale > 1.15);
+}: ListItemContentProps & { stackControl: boolean }) {
   // Dark ink on the Settings row's solid accent fill.
   const ink = filled ? NeonBoard.onAccent : undefined;
   const titleStyle = ink
@@ -423,95 +550,132 @@ const ListItemContent = ({
     : subtitleColor === "red"
       ? styles.subtitleRed
       : styles.subtitleDefault;
+  const innerContent = (
+    <>
+      {icon && settingsLook && (
+        <SettingsIconTile
+          icon={icon}
+          color={glyphColor}
+          style={styles.settingsIconWrap}
+        />
+      )}
+      {icon && !settingsLook && (
+        <View style={styles.defaultIconWrap}>
+          <FastIonicons name={icon} size={24} color={glyphColor} />
+        </View>
+      )}
+      {/* The label sizes to its content and only shrinks if it alone
+          overflows; the value column takes whatever is left. */}
+      <View
+        style={
+          stackControl || value ? styles.labelWrapAuto : styles.labelWrapFlex
+        }
+      >
+        <Text
+          variant={settingsLook ? "settingsLabel" : "rowTitle"}
+          style={titleStyle}
+        >
+          {title}
+        </Text>
+        {subtitle && (
+          <Text variant='meta' style={subtitleStyle}>
+            {subtitle}
+          </Text>
+        )}
+      </View>
+      {value && (
+        // Values here are diagnostics — build string, token, server URL —
+        // that are only useful in full, so wrap rather than truncate. The row
+        // has a min height, not a fixed one, so it grows to fit.
+        <View style={styles.valueWrap}>
+          {/* Not selectable on Android: a selectable TextView lays its text
+              out again when drawn, so a value that just fits the measured
+              width wraps and its second line is clipped ("1.39 · ba302af"
+              showed as "1.39 ·", parity round 2). */}
+          <Text
+            selectable={Platform.OS !== "android"}
+            variant={settingsLook ? "settingsDetail" : "meta"}
+            style={[
+              settingsLook ? styles.valueSettings : styles.valueDefault,
+              ink ? styles.inkText : null,
+            ]}
+          >
+            {value}
+          </Text>
+        </View>
+      )}
+      {children && (
+        <View
+          style={
+            stackControl
+              ? styles.childrenStacked
+              : settingsLook
+                ? styles.childrenRowSettings
+                : styles.childrenRow
+          }
+        >
+          {children}
+        </View>
+      )}
+      {showArrow && (
+        <View style={children ? styles.arrowAfterChildren : styles.arrowAuto}>
+          <FastIonicons
+            name='chevron-forward'
+            size={settingsLook ? 20 : 22}
+            color={
+              ink ??
+              (textColor === "red"
+                ? NeonBoard.red
+                : settingsLook
+                  ? accent
+                  : NeonBoard.low)
+            }
+          />
+        </View>
+      )}
+    </>
+  );
+
   return (
     <>
       {tally ? (
         <View
-          style={[styles.tally, { backgroundColor: tally }, glowRule(tally)]}
+          style={
+            USE_TALLY_GLOW
+              ? [styles.tally, { backgroundColor: tally }, glowRule(tally)]
+              : [styles.tally, { backgroundColor: tally }]
+          }
         />
       ) : null}
-      <View style={stackControl ? styles.innerStacked : styles.innerRow}>
-        {icon && settingsLook && (
-          <View style={styles.settingsIconWrap}>
-            <SettingsIconTile icon={icon} color={glyphColor} />
-          </View>
-        )}
-        {icon && !settingsLook && (
-          <View style={styles.defaultIconWrap}>
-            <Ionicons name={icon} size={24} color={glyphColor} />
-          </View>
-        )}
-        {/* The label sizes to its content and only shrinks if it alone
-            overflows; the value column takes whatever is left. */}
-        <View
-          style={
-            stackControl || value ? styles.labelWrapAuto : styles.labelWrapFlex
-          }
-        >
-          <Text
-            variant={settingsLook ? "settingsLabel" : "rowTitle"}
-            style={titleStyle}
-          >
-            {title}
-          </Text>
-          {subtitle && (
-            <Text variant='meta' style={subtitleStyle}>
-              {subtitle}
-            </Text>
-          )}
-        </View>
-        {value && (
-          // Values here are diagnostics — build string, token, server URL —
-          // that are only useful in full, so wrap rather than truncate. The row
-          // has a min height, not a fixed one, so it grows to fit.
-          <View style={styles.valueWrap}>
-            {/* Not selectable on Android: a selectable TextView lays its text
-                out again when drawn, so a value that just fits the measured
-                width wraps and its second line is clipped ("1.39 · ba302af"
-                showed as "1.39 ·", parity round 2). */}
-            <Text
-              selectable={Platform.OS !== "android"}
-              variant={settingsLook ? "settingsDetail" : "meta"}
-              style={[
-                settingsLook ? styles.valueSettings : styles.valueDefault,
-                ink ? styles.inkText : null,
-              ]}
-            >
-              {value}
-            </Text>
-          </View>
-        )}
-        {children && (
-          <View
-            style={
-              stackControl
-                ? styles.childrenStacked
-                : settingsLook
-                  ? styles.childrenRowSettings
-                  : styles.childrenRow
-            }
-          >
-            {children}
-          </View>
-        )}
-        {showArrow && (
-          <View style={children ? styles.arrowAfterChildren : styles.arrowAuto}>
-            <Ionicons
-              name='chevron-forward'
-              size={settingsLook ? 20 : 22}
-              color={
-                ink ??
-                (textColor === "red"
-                  ? NeonBoard.red
-                  : settingsLook
-                    ? accent
-                    : NeonBoard.low)
-              }
-            />
-          </View>
-        )}
-      </View>
+      {stackControl ? (
+        <View style={styles.innerStacked}>{innerContent}</View>
+      ) : (
+        innerContent
+      )}
       {iconAfter}
     </>
   );
-};
+});
+
+const CompactAwareListItemContent = memo(function CompactAwareListItemContent(
+  props: ListItemContentProps,
+) {
+  const { width, fontScale } = useSyncExternalStore(
+    subscribeWindowMetrics,
+    getWindowMetrics,
+    getWindowMetrics,
+  );
+  // A Settings row keeps its control beside the title (the WeaselTV layout)
+  // unless the system text is enlarged.
+  const stackControl = (!props.settingsLook && width < 400) || fontScale > 1.15;
+  return <ListItemContentBody {...props} stackControl={stackControl} />;
+});
+
+const ListItemContent = memo(function ListItemContent(
+  props: ListItemContentProps,
+) {
+  if (!Platform.isTV && props.stackControlOnCompact) {
+    return <CompactAwareListItemContent {...props} />;
+  }
+  return <ListItemContentBody {...props} stackControl={false} />;
+});

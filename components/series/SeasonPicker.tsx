@@ -1,19 +1,22 @@
-import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList, type ListRenderItem } from "@shopify/flash-list";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LinearGradient } from "expo-linear-gradient";
 import { atom, useAtom, useAtomValue } from "jotai";
 import {
+  createContext,
+  memo,
   type ReactElement,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { TouchableOpacity, View } from "react-native";
+import { Platform, TouchableOpacity, View } from "react-native";
 import Animated, {
   interpolate,
   useAnimatedScrollHandler,
@@ -21,6 +24,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FastFeather } from "@/components/common/FastIcon";
 import { HeaderIcon } from "@/components/common/HeaderIcon";
 import { LoadingLine } from "@/components/common/LoadingLine";
 import {
@@ -37,12 +41,13 @@ import {
 import { NeonBoard } from "@/constants/Colors";
 import { Scrims, Sizes } from "@/constants/neon";
 import { Freshness } from "@/constants/queryFreshness";
+import { usePlayMedia } from "@/hooks/usePlayMedia";
 import { useSeriesSeasons } from "@/hooks/useSeriesSeasons";
 import {
   downloadsRefreshAtom,
   useDownloadActions,
 } from "@/providers/DownloadProvider";
-import { useGlobalModal } from "@/providers/GlobalModalProvider";
+import { useGlobalModalActions } from "@/providers/GlobalModalProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { seasonIndexAtom } from "@/utils/atoms/seasonIndex";
@@ -100,6 +105,57 @@ export { seasonIndexAtom };
 
 const zeroRevisionAtom = atom(0);
 const episodeKeyExtractor = (episode: BaseItemDto) => episode.Id!;
+const EMPTY_EPISODES: BaseItemDto[] = [];
+const EPISODES_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 3 } : undefined;
+const BACKDROP_CONTAINER_STYLE = {
+  height: 210,
+  backgroundColor: NeonBoard.stage,
+} as const;
+const OVERLAP_CONTAINER_STYLE = { marginTop: -40 } as const;
+const BACKDROP_GRADIENT_STYLE = {
+  position: "absolute" as const,
+  left: 0,
+  right: 0,
+  top: -170,
+  height: 210,
+};
+const STAGE_UNDERLAY_STYLE = {
+  position: "absolute" as const,
+  left: 0,
+  right: 0,
+  top: 40,
+  bottom: 0,
+  backgroundColor: NeonBoard.stage,
+};
+const CONTROLS_ROW_STYLE = {
+  paddingLeft: Sizes.gutter,
+  paddingRight: 4,
+  gap: 8,
+} as const;
+const TRIGGER_COL_STYLE = {
+  flex: 1,
+  minWidth: 0,
+  alignItems: "flex-start" as const,
+};
+const TRIGGER_BOX_BASE_STYLE = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+  height: Sizes.chip,
+  paddingLeft: 11,
+  paddingRight: 8,
+  borderWidth: 1,
+  borderColor: NeonBoard.show,
+  backgroundColor: "rgba(0,0,0,0.8)",
+};
+const TRIGGER_BOX_DISABLED_STYLE = {
+  ...TRIGGER_BOX_BASE_STYLE,
+  opacity: 0.5,
+};
+const TRIGGER_LABEL_STYLE = { color: NeonBoard.show, maxWidth: 200 } as const;
+const ACTIONS_ROW_STYLE = { gap: 4 } as const;
+const LOADING_LINE_WRAP_STYLE = { marginTop: 10 } as const;
 
 const SeasonMissingDownloadIcon = () => (
   <HeaderIcon name='downloads' size={20} tintColor={NeonBoard.mid} />
@@ -107,6 +163,107 @@ const SeasonMissingDownloadIcon = () => (
 const SeasonDownloadedIcon = () => (
   <HeaderIcon name='downloaded' tintColor={NeonBoard.green} size={20} />
 );
+
+type SeasonControlsContextValue = {
+  seasonsCount: number;
+  selectedSeason: BaseItemDto | undefined;
+  openSeasonMenu: () => void;
+  episodes: BaseItemDto[] | undefined;
+  isOffline: boolean;
+  seasonActionsReady: boolean;
+  loading: boolean;
+};
+
+const SeasonControlsContext = createContext<SeasonControlsContextValue | null>(
+  null,
+);
+
+/**
+ * Isolated season picker controls + loading line subscribed via context so
+ * `episodes` / `episodesLoading` / `seasonsLoading` updates never recreate
+ * FlashList's `ListHeaderComponent` backdrop & header subtree.
+ */
+const SeasonControlsBar = memo(function SeasonControlsBar() {
+  const { t } = useTranslation();
+  const ctx = useContext(SeasonControlsContext);
+  if (!ctx) return null;
+  const {
+    seasonsCount,
+    selectedSeason,
+    openSeasonMenu,
+    episodes,
+    isOffline,
+    seasonActionsReady,
+    loading,
+  } = ctx;
+
+  return (
+    <>
+      <View className='flex flex-row items-center' style={CONTROLS_ROW_STYLE}>
+        {/* One trigger in place of the horizontal chip strip. With 18
+          seasons the strip scrolled under the download and played icons
+          and clipped whichever chips sat beneath them; a single trigger
+          has a fixed width and never reaches them. It opens the list
+          menu WeaselTV uses for playlists and groups. */}
+        <View style={TRIGGER_COL_STYLE}>
+          <TouchableOpacity
+            accessibilityRole='button'
+            accessibilityLabel={t("item_card.seasons")}
+            disabled={seasonsCount === 0}
+            onPress={openSeasonMenu}
+          >
+            {/* Styled like the TV's season tabs: the chosen season in
+                red on the dark backing the TV puts behind buttons */}
+            <View
+              style={
+                seasonsCount === 0
+                  ? TRIGGER_BOX_DISABLED_STYLE
+                  : TRIGGER_BOX_BASE_STYLE
+              }
+            >
+              <Text
+                variant='chip'
+                allowFontScaling={false}
+                numberOfLines={1}
+                style={TRIGGER_LABEL_STYLE}
+              >
+                {selectedSeason
+                  ? selectedSeason.Name ||
+                    `${t("item_card.season")} ${selectedSeason.IndexNumber}`
+                  : t("item_card.seasons")}
+              </Text>
+              <FastFeather
+                name='chevron-down'
+                size={16}
+                color={NeonBoard.show}
+              />
+            </View>
+          </TouchableOpacity>
+        </View>
+        {episodes?.length && !isOffline && seasonActionsReady ? (
+          <View
+            className='flex flex-row items-center'
+            style={ACTIONS_ROW_STYLE}
+          >
+            <DownloadItems
+              title={t("item_card.download.download_season")}
+              items={episodes}
+              MissingDownloadIconComponent={SeasonMissingDownloadIcon}
+              DownloadedIconComponent={SeasonDownloadedIcon}
+            />
+            <PlayedStatus items={episodes} />
+          </View>
+        ) : null}
+      </View>
+      <View style={LOADING_LINE_WRAP_STYLE}>
+        {/* Sweeps while a request is under way. A season list that failed
+            leaves the episodes un-asked-for ("pending" for good), which
+            must not read as loading. */}
+        <LoadingLine accent={NeonBoard.show} active={loading} />
+      </View>
+    </>
+  );
+});
 
 export const SeasonPicker: React.FC<Props> = ({
   item,
@@ -128,7 +285,8 @@ export const SeasonPicker: React.FC<Props> = ({
   const { t } = useTranslation();
   const isOffline = useOfflineMode();
   const { getDownloadedItems } = useDownloadActions();
-  const { showModal, hideModal } = useGlobalModal();
+  const { showModal, hideModal } = useGlobalModalActions();
+  const playMedia = usePlayMedia();
 
   // The season this show was left on, for visits that name none
   const rememberedSeason = useMemo(
@@ -462,21 +620,22 @@ export const SeasonPicker: React.FC<Props> = ({
     episodesLoadingById || (speculativeEnabled && speculativeQuery.isLoading);
 
   // The list (and the page head it carries) is rebuilt when the viewer moves
-  // from one season to another, which opens the new season at the top. It is
-  // not rebuilt when the first season becomes known: keying the list on the
-  // season id alone built the whole head twice on every visit, once while the
-  // season list was loading and again when it arrived.
+  // from one season to another, which opens the new season at the top. Track
+  // the last non-null season in a ref so the initial `null -> firstSeason`
+  // resolution never triggers a synchronous render-time `setState` bounce.
   const shownSeason = isOffline ? selectedSeasonNumber : effectiveSeasonId;
-  const [listSeason, setListSeason] = useState({
-    season: shownSeason,
-    switches: 0,
-  });
-  if (shownSeason !== null && shownSeason !== listSeason.season) {
-    setListSeason({
-      season: shownSeason,
-      switches: listSeason.switches + (listSeason.season === null ? 0 : 1),
-    });
+  const prevNonNullSeasonRef = useRef<string | number | null>(shownSeason);
+  const seasonSwitchesRef = useRef(0);
+  if (shownSeason !== null) {
+    if (
+      prevNonNullSeasonRef.current !== null &&
+      prevNonNullSeasonRef.current !== shownSeason
+    ) {
+      seasonSwitchesRef.current += 1;
+    }
+    prevNonNullSeasonRef.current = shownSeason;
   }
+  const seasonSwitches = seasonSwitchesRef.current;
 
   const seasonSettled = isSeasonSettled({
     seasonsPending,
@@ -528,7 +687,23 @@ export const SeasonPicker: React.FC<Props> = ({
   // A rebuilt list starts at the top, so the backdrop's parallax does too
   useEffect(() => {
     scrollOffset.value = 0;
-  }, [listSeason.switches, scrollOffset]);
+  }, [seasonSwitches, scrollOffset]);
+
+  const handlePlayEpisode = useCallback(
+    (episode: BaseItemDto) => {
+      if (!episode.Id) return;
+      void playMedia(
+        {
+          itemId: episode.Id,
+          offline: isOffline,
+          playbackPositionTicks: episode.UserData?.PlaybackPositionTicks ?? 0,
+        },
+        { item: episode },
+      );
+    },
+    [playMedia, isOffline],
+  );
+
   // One pill column for the season, wide enough for its longest range
   const pillColumnWidth = useMemo(
     () =>
@@ -543,9 +718,10 @@ export const SeasonPicker: React.FC<Props> = ({
         episode={episode}
         current={!!currentEpisodeId && episode.Id === currentEpisodeId}
         pillColumnWidth={pillColumnWidth}
+        onPlay={handlePlayEpisode}
       />
     ),
-    [currentEpisodeId, pillColumnWidth],
+    [currentEpisodeId, pillColumnWidth, handlePlayEpisode],
   );
 
   const openSeasonMenu = useCallback(() => {
@@ -571,135 +747,52 @@ export const SeasonPicker: React.FC<Props> = ({
     );
   }, [showModal, hideModal, t, sortedSeasons, selectedSeason, selectSeason]);
 
-  const header = useMemo(
-    () => (
-      <View>
-        <NearScreenAnchor anchor={nearScreen.anchor} />
-        <Animated.View
-          style={[
-            { height: 210, backgroundColor: NeonBoard.stage },
-            backdropStyle,
-          ]}
-        >
-          {headerImage}
-        </Animated.View>
-        <View style={{ marginTop: -40 }}>
-          <LinearGradient
-            colors={Scrims.backdrop}
-            locations={Scrims.backdropLocations}
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: -170,
-              height: 210,
-            }}
-          />
-          <View
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: 40,
-              bottom: 0,
-              backgroundColor: NeonBoard.stage,
-            }}
-          />
-          {pageHeader}
-          <SectionHeader
-            title={t("item_card.seasons")}
-            accent={NeonBoard.show}
-          />
-          <View
-            className='flex flex-row items-center'
-            style={{ paddingLeft: Sizes.gutter, paddingRight: 4, gap: 8 }}
-          >
-            {/* One trigger in place of the horizontal chip strip. With 18
-              seasons the strip scrolled under the download and played icons
-              and clipped whichever chips sat beneath them; a single trigger
-              has a fixed width and never reaches them. It opens the list
-              menu WeaselTV uses for playlists and groups. */}
-            <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-              <TouchableOpacity
-                accessibilityRole='button'
-                accessibilityLabel={t("item_card.seasons")}
-                disabled={sortedSeasons.length === 0}
-                onPress={openSeasonMenu}
-              >
-                {/* Styled like the TV's season tabs: the chosen season in
-                    red on the dark backing the TV puts behind buttons */}
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 6,
-                    height: Sizes.chip,
-                    paddingLeft: 11,
-                    paddingRight: 8,
-                    borderWidth: 1,
-                    borderColor: NeonBoard.show,
-                    backgroundColor: "rgba(0,0,0,0.8)",
-                    opacity: sortedSeasons.length === 0 ? 0.5 : 1,
-                  }}
-                >
-                  <Text
-                    variant='chip'
-                    allowFontScaling={false}
-                    numberOfLines={1}
-                    style={{ color: NeonBoard.show, maxWidth: 200 }}
-                  >
-                    {selectedSeason
-                      ? selectedSeason.Name ||
-                        `${t("item_card.season")} ${selectedSeason.IndexNumber}`
-                      : t("item_card.seasons")}
-                  </Text>
-                  <Feather
-                    name='chevron-down'
-                    size={16}
-                    color={NeonBoard.show}
-                  />
-                </View>
-              </TouchableOpacity>
-            </View>
-            {episodes?.length && !isOffline && seasonActionsReady ? (
-              <View className='flex flex-row items-center' style={{ gap: 4 }}>
-                <DownloadItems
-                  title={t("item_card.download.download_season")}
-                  items={episodes}
-                  MissingDownloadIconComponent={SeasonMissingDownloadIcon}
-                  DownloadedIconComponent={SeasonDownloadedIcon}
-                />
-                <PlayedStatus items={episodes} />
-              </View>
-            ) : null}
-          </View>
-          <View style={{ marginTop: 10 }}>
-            {/* Sweeps while a request is under way. A season list that failed
-                leaves the episodes un-asked-for ("pending" for good), which
-                must not read as loading. */}
-            <LoadingLine
-              accent={NeonBoard.show}
-              active={seasonsLoading || episodesLoading}
-            />
-          </View>
-        </View>
-      </View>
-    ),
-    [
-      nearScreen.anchor,
-      backdropStyle,
-      headerImage,
-      pageHeader,
-      t,
-      sortedSeasons.length,
-      openSeasonMenu,
+  const seasonControlsValue = useMemo<SeasonControlsContextValue>(
+    () => ({
+      seasonsCount: sortedSeasons.length,
       selectedSeason,
+      openSeasonMenu,
+      episodes,
+      isOffline,
+      seasonActionsReady,
+      loading: seasonsLoading || episodesLoading,
+    }),
+    [
+      sortedSeasons.length,
+      selectedSeason,
+      openSeasonMenu,
       episodes,
       isOffline,
       seasonActionsReady,
       seasonsLoading,
       episodesLoading,
     ],
+  );
+
+  const header = useMemo(
+    () => (
+      <View>
+        <NearScreenAnchor anchor={nearScreen.anchor} />
+        <Animated.View style={[BACKDROP_CONTAINER_STYLE, backdropStyle]}>
+          {headerImage}
+        </Animated.View>
+        <View style={OVERLAP_CONTAINER_STYLE}>
+          <LinearGradient
+            colors={Scrims.backdrop}
+            locations={Scrims.backdropLocations}
+            style={BACKDROP_GRADIENT_STYLE}
+          />
+          <View style={STAGE_UNDERLAY_STYLE} />
+          {pageHeader}
+          <SectionHeader
+            title={t("item_card.seasons")}
+            accent={NeonBoard.show}
+          />
+          <SeasonControlsBar />
+        </View>
+      </View>
+    ),
+    [nearScreen.anchor, backdropStyle, headerImage, pageHeader, t],
   );
 
   const footerElement = useMemo(
@@ -727,21 +820,24 @@ export const SeasonPicker: React.FC<Props> = ({
   return (
     <View style={{ flex: 1 }}>
       <NearScreenProvider value={nearScreen.value}>
-        <AnimatedEpisodes
-          key={listSeason.switches}
-          data={isPending ? [] : (episodes ?? [])}
-          keyExtractor={episodeKeyExtractor}
-          renderItem={renderEpisode}
-          extraData={pillColumnWidth}
-          ListHeaderComponent={header}
-          ListFooterComponent={footerElement}
-          ListEmptyComponent={emptyElement}
-          drawDistance={128}
-          onScroll={onScroll}
-          onContentSizeChange={nearScreen.onContentSizeChange}
-          scrollEventThrottle={16}
-          contentContainerStyle={listContentStyle}
-        />
+        <SeasonControlsContext.Provider value={seasonControlsValue}>
+          <AnimatedEpisodes
+            key={seasonSwitches}
+            data={isPending ? EMPTY_EPISODES : (episodes ?? EMPTY_EPISODES)}
+            keyExtractor={episodeKeyExtractor}
+            renderItem={renderEpisode}
+            extraData={pillColumnWidth}
+            ListHeaderComponent={header}
+            ListFooterComponent={footerElement}
+            ListEmptyComponent={emptyElement}
+            drawDistance={128}
+            overrideProps={EPISODES_OVERRIDE_PROPS}
+            onScroll={onScroll}
+            onContentSizeChange={nearScreen.onContentSizeChange}
+            scrollEventThrottle={16}
+            contentContainerStyle={listContentStyle}
+          />
+        </SeasonControlsContext.Provider>
       </NearScreenProvider>
     </View>
   );

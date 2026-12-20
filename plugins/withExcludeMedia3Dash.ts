@@ -1,6 +1,9 @@
 import { type ConfigPlugin, withAppBuildGradle } from "expo/config-plugins";
 
 const withExcludeMedia3Dash: ConfigPlugin = (config) => {
+  // TV only: Android phone builds exclude expo-audio and exoplayer-player.
+  if (process.env.EXPO_TV !== "1") return config;
+
   return withAppBuildGradle(config, (config) => {
     const contents = config.modResults.contents;
 

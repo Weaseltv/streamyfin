@@ -2,23 +2,26 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import type React from "react";
 import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { MovieCard } from "@/components/downloads/MovieCard";
 import { NeonBoard } from "@/constants/Colors";
-import { useConfirmDelete } from "@/hooks/useConfirmDelete";
-import { useDownloadActions } from "@/providers/DownloadProvider";
 import { countEpisodes } from "@/utils/episodes";
-import { TouchableItemRouter } from "../common/TouchableItemRouter";
 
 const _EPISODE_ROW = 44;
 
+const PRESSED_STYLE = { opacity: 0.7 } as const;
+const headerPressStyle = ({ pressed }: { pressed: boolean }) =>
+  pressed ? PRESSED_STYLE : undefined;
+
 /** A downloaded episode: the same row as a downloaded movie. */
-export const EpisodeRow: React.FC<{ item: BaseItemDto }> = memo(
-  function EpisodeRow({ item }: { item: BaseItemDto }) {
-    return <MovieCard item={item} />;
-  },
-);
+export const EpisodeRow: React.FC<{
+  item: BaseItemDto;
+  onPress?: (item: BaseItemDto) => void;
+  onLongPress?: (item: BaseItemDto) => void;
+}> = memo(function EpisodeRow({ item, onPress, onLongPress }) {
+  return <MovieCard item={item} onPress={onPress} onLongPress={onLongPress} />;
+});
 
 /** Season, then episode order for a series' downloaded episodes. */
 export const sortEpisodes = (items: BaseItemDto[]) =>
@@ -34,64 +37,69 @@ export const sortEpisodes = (items: BaseItemDto[]) =>
  * delete every episode. The Downloads screen renders it as its own list row,
  * with each EpisodeRow as a separate recyclable row beneath it.
  */
-export const SeriesHeader: React.FC<{ items: BaseItemDto[] }> = memo(
-  function SeriesHeader({ items }: { items: BaseItemDto[] }) {
-    const { t } = useTranslation();
-    const { deleteItems } = useDownloadActions();
-    const confirmDelete = useConfirmDelete();
+export const SeriesHeader: React.FC<{
+  items: BaseItemDto[];
+  onPress?: (items: BaseItemDto[]) => void;
+  onLongPress?: (items: BaseItemDto[]) => void;
+}> = memo(function SeriesHeader({ items, onPress, onLongPress }) {
+  const { t } = useTranslation();
 
-    const deleteSeries = useCallback(
-      () =>
-        deleteItems(
-          items.map((item) => item.Id).filter((id) => id !== undefined),
-        ),
-      [deleteItems, items],
-    );
+  const handlePress = useCallback(() => {
+    onPress?.(items);
+  }, [onPress, items]);
 
-    const showActionSheet = useCallback(
-      () =>
-        confirmDelete({
-          title: items[0]?.SeriesName ?? undefined,
-          message: t("player.episode_count", { count: countEpisodes(items) }),
-          onConfirm: deleteSeries,
-        }),
-      [confirmDelete, deleteSeries, items, t],
-    );
+  const handleLongPress = useCallback(() => {
+    onLongPress?.(items);
+  }, [onLongPress, items]);
 
-    const seriesItem = useMemo<BaseItemDto>(
-      () => ({ Id: items[0]?.SeriesId ?? undefined, Type: "Series" }),
-      [items],
-    );
-
-    return (
-      <TouchableItemRouter
-        item={seriesItem}
-        onLongPress={showActionSheet}
-        activeOpacity={0.7}
-      >
-        <SectionHeader
-          title={items[0]?.SeriesName ?? ""}
-          accent={NeonBoard.show}
-          count={`${t("home.downloads.series")} · ${t("player.episode_count", { count: countEpisodes(items) })}`}
-          className='px-4'
-          bleedRule
-        />
-      </TouchableItemRouter>
-    );
-  },
-);
+  return (
+    <Pressable
+      onPress={onPress ? handlePress : undefined}
+      onLongPress={onLongPress ? handleLongPress : undefined}
+      unstable_pressDelay={150}
+      style={headerPressStyle}
+    >
+      <SectionHeader
+        title={items[0]?.SeriesName ?? ""}
+        accent={NeonBoard.show}
+        count={`${t("home.downloads.series")} · ${t("player.episode_count", { count: countEpisodes(items) })}`}
+        className='px-4'
+        bleedRule
+      />
+    </Pressable>
+  );
+});
 
 /** Header plus every episode, unvirtualized. Kept for small embedded uses. */
-export const SeriesCard: React.FC<{ items: BaseItemDto[] }> = memo(
-  function SeriesCard({ items }: { items: BaseItemDto[] }) {
-    const episodes = useMemo(() => sortEpisodes(items), [items]);
-    return (
-      <View>
-        <SeriesHeader items={items} />
-        {episodes.map((item) => (
-          <EpisodeRow key={item.Id} item={item} />
-        ))}
-      </View>
-    );
-  },
-);
+export const SeriesCard: React.FC<{
+  items: BaseItemDto[];
+  onSeriesPress?: (items: BaseItemDto[]) => void;
+  onSeriesLongPress?: (items: BaseItemDto[]) => void;
+  onItemPress?: (item: BaseItemDto) => void;
+  onItemLongPress?: (item: BaseItemDto) => void;
+}> = memo(function SeriesCard({
+  items,
+  onSeriesPress,
+  onSeriesLongPress,
+  onItemPress,
+  onItemLongPress,
+}) {
+  const episodes = useMemo(() => sortEpisodes(items), [items]);
+  return (
+    <View>
+      <SeriesHeader
+        items={items}
+        onPress={onSeriesPress}
+        onLongPress={onSeriesLongPress}
+      />
+      {episodes.map((item) => (
+        <EpisodeRow
+          key={item.Id}
+          item={item}
+          onPress={onItemPress}
+          onLongPress={onItemLongPress}
+        />
+      ))}
+    </View>
+  );
+});

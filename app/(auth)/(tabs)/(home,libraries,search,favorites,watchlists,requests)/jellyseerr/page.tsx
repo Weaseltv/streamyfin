@@ -1,9 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import { BottomSheetModal, BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import type { BottomSheetModalMethods } from "@gorhom/bottom-sheet/lib/typescript/types";
-import { onlineManager, useQuery } from "@tanstack/react-query";
-import { useLocalSearchParams, useNavigation } from "expo-router";
-import { useAtomValue } from "jotai";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams } from "expo-router";
+import { useAtomValue, useStore } from "jotai";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,12 +18,8 @@ import { GenreTags } from "@/components/GenreTags";
 import Cast from "@/components/jellyseerr/Cast";
 import DetailFacts from "@/components/jellyseerr/DetailFacts";
 import { jellyseerrTypeAccent } from "@/components/jellyseerr/JellyseerrMediaIcon";
-import RequestModal from "@/components/jellyseerr/RequestModal";
-import RequestSeasonsSheet, {
-  type RequestSeasonsSheetHandle,
-} from "@/components/jellyseerr/RequestSeasonsSheet";
+import type { RequestSeasonsSheetHandle } from "@/components/jellyseerr/RequestSeasonsSheet";
 import { TitleNotice } from "@/components/jellyseerr/TitleProgress";
-import { TVJellyseerrPage } from "@/components/jellyseerr/tv";
 import { OverviewText } from "@/components/OverviewText";
 import { ParallaxScrollView } from "@/components/ParallaxPage";
 import { PlatformDropdown } from "@/components/PlatformDropdown";
@@ -48,7 +44,11 @@ import {
 } from "@/hooks/useSubmitOwnRequest";
 import { useTitleProgress, useTitleStatus } from "@/hooks/useTitleProgress";
 import { useItemNavigationOrigin } from "@/providers/ItemNavigationProvider";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { useJellyseerrCanRequest } from "@/utils/_jellyseerr/useJellyseerrCanRequest";
+import { seasonIndexAtom } from "@/utils/atoms/seasonIndex";
+import { useStackHeaderRight } from "@/utils/customHeaderSlot";
 import { ANIME_KEYWORD_ID } from "@/utils/jellyseerr/server/api/themoviedb/constants";
 import {
   type IssueType,
@@ -71,6 +71,7 @@ import type {
 } from "@/utils/jellyseerr/server/models/Search";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
 import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
+import { prefetchItemRoute } from "@/utils/prefetchItemRoute";
 import { phoneSignal } from "@/utils/query/phoneSignal";
 import {
   initialSeasonSelection,
@@ -83,6 +84,86 @@ import {
   titleStageAction,
 } from "@/utils/requestStatus/titlePage";
 import { useTappedSeerrCard } from "@/utils/tappedSeerrCard";
+
+const TVJellyseerrPage = Platform.isTV
+  ? (require("@/components/jellyseerr/tv")
+      .TVJellyseerrPage as typeof import("@/components/jellyseerr/tv").TVJellyseerrPage)
+  : null;
+
+type RequestModalComponent =
+  typeof import("@/components/jellyseerr/RequestModal").default;
+let cachedRequestModal: RequestModalComponent | null = null;
+function getRequestModal(): RequestModalComponent {
+  if (!cachedRequestModal) {
+    cachedRequestModal =
+      require("@/components/jellyseerr/RequestModal").default;
+  }
+  return cachedRequestModal!;
+}
+
+type RequestSeasonsSheetComponent =
+  typeof import("@/components/jellyseerr/RequestSeasonsSheet").default;
+let cachedRequestSeasonsSheet: RequestSeasonsSheetComponent | null = null;
+function getRequestSeasonsSheet(): RequestSeasonsSheetComponent {
+  if (!cachedRequestSeasonsSheet) {
+    cachedRequestSeasonsSheet =
+      require("@/components/jellyseerr/RequestSeasonsSheet").default;
+  }
+  return cachedRequestSeasonsSheet!;
+}
+
+const EMPTY_SEASONS: RequestSeason[] = [];
+const EMPTY_GENRES: string[] = [];
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
+const ROOT_STAGE_STYLE = {
+  flex: 1,
+  backgroundColor: NeonBoard.stage,
+} as const;
+const FULL_IMAGE_STYLE = { width: "100%", height: "100%" } as const;
+const BACKDROP_FALLBACK_STYLE = {
+  width: "100%",
+  height: "100%",
+  alignItems: "center",
+  justifyContent: "center",
+  backgroundColor: NeonBoard.card2,
+  borderBottomWidth: 1,
+  borderBottomColor: NeonBoard.line,
+} as const;
+const STAGE_BG_STYLE = { backgroundColor: NeonBoard.stage } as const;
+const SECTIONS_STACK_STYLE = { gap: 16 } as const;
+const CONTENT_GUTTER_STYLE = { paddingHorizontal: Sizes.gutter } as const;
+const HEADER_ROW_STYLE = {
+  flexDirection: "row",
+  justifyContent: "space-between",
+  alignItems: "flex-end",
+  gap: 12,
+} as const;
+const FLEX_ONE_STYLE = { flex: 1 } as const;
+const TITLE_STYLE = { marginTop: 2 } as const;
+const YEAR_STYLE = { marginTop: 4 } as const;
+const POSTER_FRAME_STYLE = {
+  width: Sizes.posterSmall.w,
+  height: Sizes.posterSmall.h,
+  borderWidth: 1,
+  borderColor: NeonBoard.line,
+  backgroundColor: NeonBoard.card2,
+  overflow: "hidden",
+} as const;
+const ACTION_BUTTON_STYLE = { marginTop: 16 } as const;
+const ACTION_ROW_STYLE = {
+  flexDirection: "row",
+  gap: 8,
+  marginTop: 16,
+} as const;
+const MANAGE_STACK_STYLE = { gap: 8, marginTop: 16 } as const;
+const MANAGE_ROW_STYLE = { flexDirection: "row", gap: 8 } as const;
+const DETAIL_FACTS_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  borderTopWidth: 1,
+  borderBottomWidth: 1,
+  borderColor: NeonBoard.line,
+} as const;
 
 const ReportIssueSheet: React.FC<{
   sheetRef: React.RefObject<BottomSheetModal | null>;
@@ -259,7 +340,9 @@ const MobilePage: React.FC = () => {
     card?: string | string[];
   } & Partial<MovieResult | TvResult | MovieDetails | TvDetails>;
 
-  const navigation = useNavigation();
+  const queryClient = useQueryClient();
+  const store = useStore();
+  const isOffline = useOfflineMode();
   const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
   const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
 
@@ -274,6 +357,16 @@ const MobilePage: React.FC = () => {
     cardParam,
     !Platform.isTV && onlineManager.isOnline(),
   );
+
+  // Defer below-the-fold sections (JellyseerrSeasons, DetailFacts, Cast) by
+  // 1 rAF on phones so initial above-the-fold mount commits faster with zero
+  // visible pop-in.
+  const [showBelowFold, setShowBelowFold] = useState(() => Platform.isTV);
+  useEffect(() => {
+    if (Platform.isTV) return;
+    const raf = requestAnimationFrame(() => setShowBelowFold(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   const [requestBody, _setRequestBody] = useState<MediaRequestBody>();
   const [advancedModalMounted, setAdvancedModalMounted] = useState(false);
@@ -354,6 +447,15 @@ const MobilePage: React.FC = () => {
     [tappedCard?.posterSrc, posterSrc, resolvedPosterPath, jellyseerrApi],
   );
 
+  const backdropSource = useMemo(
+    () => (backdropUri ? { uri: backdropUri } : undefined),
+    [backdropUri],
+  );
+  const posterSource = useMemo(
+    () => (posterUri ? { uri: posterUri } : undefined),
+    [posterUri],
+  );
+
   const displayOverview =
     details?.overview || tappedCard?.overview || result.overview;
 
@@ -407,7 +509,8 @@ const MobilePage: React.FC = () => {
     }),
     [numericId, mediaType, rawMediaInfo],
   );
-  const progressFor = useTitleProgress([title], "detail");
+  const titleItems = useMemo(() => [title], [title]);
+  const progressFor = useTitleProgress(titleItems, "detail");
   const status = useTitleStatus(progressFor(title), canRequest);
 
   const canManageRequests = useMemo(() => {
@@ -569,71 +672,117 @@ const MobilePage: React.FC = () => {
     [details, mediaType],
   );
 
-  useEffect(() => {
-    if (details) {
-      navigation.setOptions({
-        headerRight: () => <ItemActions item={details} />,
-      });
-    }
-  }, [details, navigation]);
+  const genreNames = useMemo(
+    () => details?.genres?.map((g) => g.name) ?? EMPTY_GENRES,
+    [details?.genres],
+  );
+
+  const hasTrailer = useMemo(
+    () =>
+      Boolean(
+        details?.relatedVideos?.some((v) => v.type === "Trailer" && v.url),
+      ),
+    [details],
+  );
+
+  useStackHeaderRight(
+    hasTrailer && details ? () => <ItemActions item={details} /> : undefined,
+    [hasTrailer, details],
+  );
+
+  const prefetchLibraryTarget = useCallback(
+    (itemId: string, isTv: boolean) => {
+      if (isOffline || Platform.isTV || !onlineManager.isOnline()) return;
+      const api = store.get(apiAtom);
+      const user = store.get(userAtom);
+      if (!api || !user?.Id) return;
+      let rememberedSeasonIndex: number | undefined;
+      if (isTv) {
+        const raw = store.get(seasonIndexAtom)?.[itemId];
+        if (raw !== null && raw !== undefined && raw !== "") {
+          const parsed = Number(raw);
+          if (!Number.isNaN(parsed)) rememberedSeasonIndex = parsed;
+        }
+      }
+      void prefetchItemRoute(
+        queryClient,
+        api,
+        user,
+        {
+          Id: itemId,
+          Type: isTv ? "Series" : "Movie",
+          Name: displayTitle || undefined,
+        },
+        {
+          isOffline: false,
+          isTV: false,
+          rememberedSeasonIndex,
+        },
+      );
+    },
+    [displayTitle, isOffline, queryClient, store],
+  );
+
+  const rootStyle = useMemo(
+    () =>
+      insets.left === 0 && insets.right === 0
+        ? ROOT_STAGE_STYLE
+        : {
+            flex: 1,
+            backgroundColor: NeonBoard.stage,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
+    [insets.left, insets.right],
+  );
+
+  const headerImage = useMemo(
+    () => (
+      <View>
+        {backdropSource ? (
+          <Image
+            cachePolicy='memory-disk'
+            recyclingKey={backdropUri}
+            priority='high'
+            decodeFormat={ANDROID_DECODE_FORMAT}
+            transition={0}
+            style={FULL_IMAGE_STYLE}
+            source={backdropSource}
+          />
+        ) : (
+          <View style={BACKDROP_FALLBACK_STYLE}>
+            <Feather name='image' size={24} color={NeonBoard.low} />
+          </View>
+        )}
+      </View>
+    ),
+    [backdropSource, backdropUri],
+  );
 
   const blockingInitialLoad = !details && isLoading;
+  const LazyRequestModal =
+    hasAdvancedRequestPermission &&
+    advancedModalMounted &&
+    numericId !== undefined
+      ? getRequestModal()
+      : null;
+  const LazyRequestSeasonsSheet =
+    mediaType === MediaType.TV && numericId !== undefined && seasonSheetMounted
+      ? getRequestSeasonsSheet()
+      : null;
 
   return (
-    <View
-      style={{
-        flex: 1,
-        backgroundColor: NeonBoard.stage,
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
-      }}
-    >
+    <View style={rootStyle}>
       <ParallaxScrollView
         className='flex-1 opacity-100'
         headerHeight={300}
-        headerImage={
-          <View>
-            {backdropUri ? (
-              <Image
-                cachePolicy={"memory-disk"}
-                recyclingKey={backdropUri}
-                transition={0}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                }}
-                source={{ uri: backdropUri }}
-              />
-            ) : (
-              <View
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: NeonBoard.card2,
-                  borderBottomWidth: 1,
-                  borderBottomColor: NeonBoard.line,
-                }}
-              >
-                <Feather name='image' size={24} color={NeonBoard.low} />
-              </View>
-            )}
-          </View>
-        }
+        headerImage={headerImage}
       >
-        <View style={{ backgroundColor: NeonBoard.stage }}>
-          <View style={{ gap: 16 }}>
-            <View style={{ paddingHorizontal: Sizes.gutter }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "flex-end",
-                  gap: 12,
-                }}
-              >
-                <View style={{ flex: 1 }}>
+        <View style={STAGE_BG_STYLE}>
+          <View style={SECTIONS_STACK_STYLE}>
+            <View style={CONTENT_GUTTER_STYLE}>
+              <View style={HEADER_ROW_STYLE}>
+                <View style={FLEX_ONE_STYLE}>
                   <JellyserrRatings
                     result={ratingsResult}
                     mediaType={mediaType}
@@ -649,43 +798,32 @@ const MobilePage: React.FC = () => {
                     selectable
                     variant='display'
                     numberOfLines={3}
-                    style={{ marginTop: 2 }}
+                    style={TITLE_STYLE}
                   >
                     {displayTitle}
                   </Text>
                   {displayYear !== undefined ? (
-                    <Text variant='meta' muted style={{ marginTop: 4 }}>
+                    <Text variant='meta' muted style={YEAR_STYLE}>
                       {displayYear}
                     </Text>
                   ) : null}
                 </View>
-                <View
-                  style={{
-                    width: Sizes.posterSmall.w,
-                    height: Sizes.posterSmall.h,
-                    borderWidth: 1,
-                    borderColor: NeonBoard.line,
-                    backgroundColor: NeonBoard.card2,
-                    overflow: "hidden",
-                  }}
-                >
-                  {posterUri ? (
+                <View style={POSTER_FRAME_STYLE}>
+                  {posterSource ? (
                     <Image
-                      style={{ width: "100%", height: "100%" }}
-                      cachePolicy={"memory-disk"}
+                      style={FULL_IMAGE_STYLE}
+                      cachePolicy='memory-disk'
                       recyclingKey={posterUri}
+                      decodeFormat={ANDROID_DECODE_FORMAT}
                       transition={0}
                       contentFit='cover'
-                      source={{ uri: posterUri }}
+                      source={posterSource}
                     />
                   ) : null}
                 </View>
               </View>
               <View>
-                <GenreTags
-                  accent={accent}
-                  genres={details?.genres?.map((g) => g.name) || []}
-                />
+                <GenreTags accent={accent} genres={genreNames} />
               </View>
               {status && (!blockingInitialLoad || !!ownRequest) && (
                 <TitleNotice
@@ -704,12 +842,11 @@ const MobilePage: React.FC = () => {
                       return;
                     }
                     const inRequests = itemOrigin === "(requests)";
-                    markNavStart(
-                      ownRequest.request.type === "tv" ? "series" : "item",
-                      action.itemId,
-                    );
+                    const isTv = ownRequest.request.type === "tv";
+                    markNavStart(isTv ? "series" : "item", action.itemId);
+                    prefetchLibraryTarget(action.itemId, isTv);
                     router.push(
-                      ownRequest.request.type === "tv"
+                      isTv
                         ? {
                             pathname: inRequests
                               ? "/(auth)/(tabs)/(requests)/series/[id]"
@@ -724,7 +861,7 @@ const MobilePage: React.FC = () => {
                           },
                     );
                   }}
-                  style={{ marginTop: 16 }}
+                  style={ACTION_BUTTON_STYLE}
                   iconLeft={
                     <Feather
                       name={
@@ -753,14 +890,14 @@ const MobilePage: React.FC = () => {
                   loading={true}
                   disabled={true}
                   accent={sectionAccent("requests")}
-                  style={{ marginTop: 16 }}
+                  style={ACTION_BUTTON_STYLE}
                 />
               ) : canRequest ? (
                 <Button
                   accent={sectionAccent("requests")}
                   onPress={request}
                   disabled={submitting}
-                  style={{ marginTop: 16 }}
+                  style={ACTION_BUTTON_STYLE}
                   iconLeft={
                     <Feather
                       name='inbox'
@@ -775,12 +912,12 @@ const MobilePage: React.FC = () => {
                 </Button>
               ) : (
                 details?.mediaInfo?.jellyfinMediaId && (
-                  <View style={{ flexDirection: "row", gap: 8, marginTop: 16 }}>
+                  <View style={ACTION_ROW_STYLE}>
                     {!Platform.isTV && (
                       <Button
                         variant='border'
                         color='white'
-                        style={{ flex: 1 }}
+                        style={FLEX_ONE_STYLE}
                         onPress={() => setIssueModalOpenNonce((n) => n + 1)}
                         iconLeft={
                           <Feather
@@ -795,17 +932,16 @@ const MobilePage: React.FC = () => {
                     )}
                     <Button
                       accent={accent}
-                      style={{ flex: 1 }}
+                      style={FLEX_ONE_STYLE}
                       onPress={() => {
                         // Opened from the Requests tab, the library title stays
                         // inside it; from any other tab, Search as before.
                         const inRequests = itemOrigin === "(requests)";
                         const mediaId = details?.mediaInfo.jellyfinMediaId;
                         if (mediaId) {
-                          markNavStart(
-                            mediaType === MediaType.MOVIE ? "item" : "series",
-                            mediaId,
-                          );
+                          const isTv = mediaType !== MediaType.MOVIE;
+                          markNavStart(isTv ? "series" : "item", mediaId);
+                          prefetchLibraryTarget(mediaId, isTv);
                         }
                         router.push({
                           pathname:
@@ -833,12 +969,12 @@ const MobilePage: React.FC = () => {
                 )
               )}
               {canManageRequests && pendingRequest && (
-                <View style={{ gap: 8, marginTop: 16 }}>
-                  <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={MANAGE_STACK_STYLE}>
+                  <View style={MANAGE_ROW_STYLE}>
                     <Button
                       variant='border'
                       accent={NeonBoard.green}
-                      style={{ flex: 1 }}
+                      style={FLEX_ONE_STYLE}
                       onPress={handleApproveRequest}
                       iconLeft={
                         <Feather
@@ -853,7 +989,7 @@ const MobilePage: React.FC = () => {
                     <Button
                       variant='border'
                       color='red'
-                      style={{ flex: 1 }}
+                      style={FLEX_ONE_STYLE}
                       onPress={handleDeclineRequest}
                       iconLeft={
                         <Feather name='x' size={18} color={NeonBoard.red} />
@@ -867,65 +1003,57 @@ const MobilePage: React.FC = () => {
               <OverviewText text={displayOverview} className='mt-4' />
             </View>
 
-            {mediaType === MediaType.TV && (
-              <JellyseerrSeasons
-                isLoading={blockingInitialLoad}
-                details={details as TvDetails}
-                seasons={requestSeasons ?? []}
-                onRequestSeasons={openSeasonPicker}
-              />
+            {showBelowFold && (
+              <>
+                {mediaType === MediaType.TV && (
+                  <JellyseerrSeasons
+                    isLoading={blockingInitialLoad}
+                    details={details as TvDetails}
+                    seasons={requestSeasons ?? EMPTY_SEASONS}
+                    onRequestSeasons={openSeasonPicker}
+                  />
+                )}
+                <DetailFacts style={DETAIL_FACTS_STYLE} details={details} />
+                <Cast details={details} />
+              </>
             )}
-            <DetailFacts
-              style={{
-                paddingHorizontal: Sizes.gutter,
-                borderTopWidth: 1,
-                borderBottomWidth: 1,
-                borderColor: NeonBoard.line,
-              }}
-              details={details}
-            />
-            <Cast details={details} />
           </View>
         </View>
       </ParallaxScrollView>
-      {hasAdvancedRequestPermission &&
-        advancedModalMounted &&
-        numericId !== undefined && (
-          <RequestModal
-            ref={advancedReqModalRef}
-            isOpen={advancedModalOpen}
-            requestBody={requestBody}
-            title={displayTitle}
-            id={numericId}
-            type={mediaType}
-            seasons={requestSeasons}
-            isAnime={isAnime}
-            onRequested={() => {
-              _setRequestBody(undefined);
-              setAdvancedModalOpen(false);
-              advancedReqModalRef?.current?.close();
-              refetch();
-            }}
-            onDismiss={() => {
-              _setRequestBody(undefined);
-              setAdvancedModalOpen(false);
-            }}
-          />
-        )}
-      {mediaType === MediaType.TV &&
-        numericId !== undefined &&
-        seasonSheetMounted && (
-          <RequestSeasonsSheet
-            ref={seasonSheetRef}
-            mediaId={numericId}
-            tvdbId={details?.externalIds?.tvdbId}
-            title={displayTitle}
-            posterUrl={posterUri}
-            year={displayYear}
-            seasons={requestSeasons ?? []}
-            onRequested={() => refetch()}
-          />
-        )}
+      {LazyRequestModal && numericId !== undefined && (
+        <LazyRequestModal
+          ref={advancedReqModalRef}
+          isOpen={advancedModalOpen}
+          requestBody={requestBody}
+          title={displayTitle}
+          id={numericId}
+          type={mediaType}
+          seasons={requestSeasons}
+          isAnime={isAnime}
+          onRequested={() => {
+            _setRequestBody(undefined);
+            setAdvancedModalOpen(false);
+            advancedReqModalRef?.current?.close();
+            refetch();
+          }}
+          onDismiss={() => {
+            _setRequestBody(undefined);
+            setAdvancedModalOpen(false);
+          }}
+        />
+      )}
+      {LazyRequestSeasonsSheet && numericId !== undefined && (
+        <LazyRequestSeasonsSheet
+          ref={seasonSheetRef}
+          mediaId={numericId}
+          tvdbId={details?.externalIds?.tvdbId}
+          title={displayTitle}
+          posterUrl={posterUri}
+          year={displayYear}
+          seasons={requestSeasons ?? EMPTY_SEASONS}
+          onRequested={() => refetch()}
+        />
+      )}
       {!Platform.isTV && issueModalOpenNonce > 0 && (
         // Lazily mounted on first Report Issue press (also keeps TV untouched).
         <ReportIssueSheet
@@ -941,7 +1069,7 @@ const MobilePage: React.FC = () => {
 
 // Platform-conditional page component
 const Page: React.FC = () => {
-  if (Platform.isTV) {
+  if (Platform.isTV && TVJellyseerrPage) {
     return <TVJellyseerrPage />;
   }
   return <MobilePage />;

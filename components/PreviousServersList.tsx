@@ -7,7 +7,7 @@ import { Swipeable } from "react-native-gesture-handler";
 import { useMMKVString } from "react-native-mmkv";
 import { NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
-import { useGlobalModal } from "@/providers/GlobalModalProvider";
+import { useGlobalModalActions } from "@/providers/GlobalModalProvider";
 import {
   deleteAccountCredential,
   getPreviousServers,
@@ -65,7 +65,7 @@ export const PreviousServersList: React.FC<PreviousServersListProps> = ({
   }, [_previousServers]);
 
   const { t } = useTranslation();
-  const { showModal, hideModal } = useGlobalModal();
+  const { showModal, hideModal } = useGlobalModalActions();
   const { confirm, dialog } = useConfirmDialog();
 
   const refreshServers = () => {

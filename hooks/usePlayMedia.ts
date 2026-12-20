@@ -1,14 +1,14 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client";
-import { useSetAtom } from "jotai";
+import { useStore } from "jotai";
 import { useCallback } from "react";
 import useRouter from "@/hooks/useAppRouter";
 import { isNativePlayerPresented } from "@/modules/mpv-player";
 import { useNativePlayer } from "@/providers/NativePlayerProvider";
-import { useDismissedNextUp } from "@/utils/atoms/dismissedNextUp";
+import { useUndismissNextUp } from "@/utils/atoms/dismissedNextUp";
 import {
   autoPlayEpisodeCountAtom,
+  effectiveSettingsAtom,
   getActiveVideoPlayer,
-  useSettings,
   VideoPlayer,
 } from "@/utils/atoms/settings";
 import { shuffleQueueAtom } from "@/utils/atoms/shuffleQueue";
@@ -37,20 +37,18 @@ interface PlayMediaOptions {
  * path can never block playback.
  */
 export const usePlayMedia = () => {
-  const { undismiss: undismissSeriesFromNextUp } = useDismissedNextUp();
+  const undismissSeriesFromNextUp = useUndismissNextUp();
   const router = useRouter();
-  const { settings } = useSettings();
-  const resetAutoPlayCount = useSetAtom(autoPlayEpisodeCountAtom);
-  const setShuffleQueue = useSetAtom(shuffleQueueAtom);
+  const store = useStore();
   const { presentFromRequest } = useNativePlayer();
 
   return useCallback(
     async (req: PlayRequest, options?: PlayMediaOptions): Promise<void> => {
       // Moved from PlayButton.goToPlayer: a fresh play resets the auto-play
       // chain counter and cancels any active shuffle queue.
-      resetAutoPlayCount(0);
+      store.set(autoPlayEpisodeCountAtom, 0);
       if (!options?.preserveShuffleQueue) {
-        setShuffleQueue(null);
+        store.set(shuffleQueueAtom, null);
       }
       // Playing an episode is the user re-engaging with the series: lift any
       // "Remove from Continue & Next Up" dismissal so it can come back.
@@ -58,6 +56,7 @@ export const usePlayMedia = () => {
         void undismissSeriesFromNextUp(options.item.SeriesId).catch(() => {});
       }
 
+      const settings = store.get(effectiveSettingsAtom);
       const isLiveTv =
         options?.item?.Type === "Program" ||
         options?.item?.Type === "TvChannel";
@@ -75,13 +74,6 @@ export const usePlayMedia = () => {
 
       router.push(`/player/direct-player?${toDirectPlayerQuery(req)}`);
     },
-    [
-      router,
-      settings,
-      resetAutoPlayCount,
-      setShuffleQueue,
-      presentFromRequest,
-      undismissSeriesFromNextUp,
-    ],
+    [router, store, presentFromRequest, undismissSeriesFromNextUp],
   );
 };

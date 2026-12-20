@@ -46,6 +46,9 @@ function getCurrentTab(segments: string[]): TabRoute | undefined {
  * Keeps tvOS menu key interception disabled on the home tab root so the system
  * can apply its native app-exit behavior. Other routes can opt into
  * interception when they need JS-owned back handling.
+ *
+ * Mount only inside a `Platform.isTV` leaf component so phones never subscribe
+ * to `useSegments()` in the tab shell.
  */
 export function useTVHomeBackHandler() {
   const segments = useSegments();

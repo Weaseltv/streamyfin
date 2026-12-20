@@ -136,17 +136,20 @@ export function useMenuPopover(
     const menuId = nextMenuId++;
     id.current = menuId;
     setRequest({ id: menuId, anchor, ...latest.current });
-    return () =>
+    return () => {
+      id.current = 0;
       setRequest((current) => (current?.id === menuId ? null : current));
+    };
   }, [visible, anchor, setRequest]);
 
   useEffect(() => {
+    if (!visible || id.current === 0) return;
     setRequest((current) =>
       current && current.id === id.current
         ? { ...current, rows, onClose }
         : current,
     );
-  }, [rows, onClose, setRequest]);
+  }, [visible, rows, onClose, setRequest]);
 }
 
 /**
