@@ -21,6 +21,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Dimensions,
+  InteractionManager,
   Platform,
   RefreshControl,
   ScrollView,
@@ -508,12 +509,6 @@ const HomeMobile = () => {
   }, [navigation]);
 
   useEffect(() => {
-    cleanCacheDirectory().catch((_e) =>
-      console.error("Something went wrong cleaning cache directory"),
-    );
-  }, [cleanCacheDirectory]);
-
-  useEffect(() => {
     const unsubscribe = eventBus.on("scrollToTop", () => {
       if (navigation.isFocused()) {
         resetHomeRows();
@@ -940,14 +935,18 @@ const HomeMobile = () => {
     defaultSections,
   ]);
 
-  // Get all high priority section keys and check if all have loaded
-  const highPrioritySectionKeys = useMemo(() => {
-    return sections
-      .filter((s) => "priority" in s && s.priority === 1)
-      .map((s) => s.queryKey.join("-"));
-  }, [sections]);
+  // Get all high priority & recently-added section keys and check if settled
+  // (either via child `onSettled` callback OR already synchronously hydrated
+  // in `queryClient` from `:boot` MMKV persistence).
+  const highPrioritySections = useMemo(
+    () =>
+      sections
+        .filter((s) => "priority" in s && s.priority === 1)
+        .map((s) => ({ key: s.queryKey.join("-"), queryKey: s.queryKey })),
+    [sections],
+  );
 
-  const expectedRecentKeys = useMemo(
+  const expectedRecentSections = useMemo(
     () =>
       sections
         .filter(
@@ -955,23 +954,58 @@ const HomeMobile = () => {
             s.type === "InfiniteScrollingCollectionList" &&
             s.recentlyAdded === true,
         )
-        .map((s) => s.queryKey.join("-")),
+        .map((s) => ({ key: s.queryKey.join("-"), queryKey: s.queryKey })),
     [sections],
   );
 
-  const allHighPrioritySettled = useMemo(() => {
-    if (priorityDeadlinePassed) return true;
-    return highPrioritySectionKeys.every((key) => settledSections.has(key));
-  }, [highPrioritySectionKeys, settledSections, priorityDeadlinePassed]);
+  const isSectionHydrated = (queryKey: readonly unknown[]) => {
+    const state = queryClient.getQueryState(queryKey);
+    return state?.status === "success" && state.data !== undefined;
+  };
 
-  const allRecentSettled = useMemo(() => {
-    if (priorityDeadlinePassed) return true;
-    return expectedRecentKeys.every((key) => settledRecentKeys.has(key));
-  }, [expectedRecentKeys, settledRecentKeys, priorityDeadlinePassed]);
+  const highPrioritySectionsSettled = highPrioritySections.every(
+    ({ key, queryKey }) =>
+      settledSections.has(key) || isSectionHydrated(queryKey),
+  );
+  const allHighPrioritySettled =
+    priorityDeadlinePassed || highPrioritySectionsSettled;
+
+  const recentSectionsSettled = expectedRecentSections.every(
+    ({ key, queryKey }) =>
+      settledRecentKeys.has(key) || isSectionHydrated(queryKey),
+  );
+  const allRecentSettled = priorityDeadlinePassed || recentSectionsSettled;
+
+  const hasAnyRecentSettled = expectedRecentSections.some(
+    ({ key, queryKey }) =>
+      settledRecentKeys.has(key) || isSectionHydrated(queryKey),
+  );
 
   const aboveFoldSettled =
     priorityDeadlinePassed ||
     (!l1 && allHighPrioritySettled && allRecentSettled);
+
+  const allHighPrioritySettledRef = useRef(highPrioritySectionsSettled);
+  allHighPrioritySettledRef.current = highPrioritySectionsSettled;
+  const allRecentSettledRef = useRef(recentSectionsSettled);
+  allRecentSettledRef.current = recentSectionsSettled;
+
+  // Defer cache-directory cleanup off cold boot until above-the-fold Home has
+  // settled and active interactions complete (runs at most once per mount).
+  const hasCleanedCacheRef = useRef(false);
+  useEffect(() => {
+    if (!aboveFoldSettled || hasCleanedCacheRef.current) return;
+    const handle = InteractionManager.runAfterInteractions(() => {
+      if (hasCleanedCacheRef.current) return;
+      hasCleanedCacheRef.current = true;
+      cleanCacheDirectory().catch((_e) =>
+        console.error("Something went wrong cleaning cache directory"),
+      );
+    });
+    return () => {
+      handle.cancel();
+    };
+  }, [aboveFoldSettled, cleanCacheDirectory]);
 
   useEffect(() => {
     if (aboveFoldSettled) return;
@@ -999,6 +1033,7 @@ const HomeMobile = () => {
 
   const markSectionSettled = useCallback(
     (queryKey: (string | undefined | null)[]) => {
+      if (allHighPrioritySettledRef.current) return;
       const key = queryKey.join("-");
       setSettledSections((prev) =>
         prev.has(key) ? prev : new Set(prev).add(key),
@@ -1009,6 +1044,7 @@ const HomeMobile = () => {
 
   const markRecentSettled = useCallback(
     (queryKey: (string | undefined | null)[]) => {
+      if (allRecentSettledRef.current) return;
       const key = queryKey.join("-");
       setSettledRecentKeys((prev) =>
         prev.has(key) ? prev : new Set(prev).add(key),
@@ -1089,7 +1125,7 @@ const HomeMobile = () => {
     homeHasContent &&
     !isUserViewsPlaceholder &&
     allHighPrioritySettled &&
-    (expectedRecentKeys.length === 0 || settledRecentKeys.size > 0);
+    (expectedRecentSections.length === 0 || hasAnyRecentSettled);
   useNavTimingStage("home-cold", "cold", "content", homeHasContent);
   useNavTimingStage("home-cold", "cold", "full", homeFullReady);
   useNavTimingStage("home-switch", user?.Id, "content", homeHasContent);

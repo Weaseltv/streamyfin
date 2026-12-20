@@ -1,9 +1,8 @@
 import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
-import type { TFunction } from "i18next";
+import i18next, { type TFunction } from "i18next";
 import { useAtomValue } from "jotai";
 import { memo, useCallback, useMemo } from "react";
-import { useTranslation } from "react-i18next";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { NeonProgress } from "@/components/common/NeonProgress";
 import { Image } from "@/components/common/ServerImage";
@@ -25,8 +24,41 @@ import { formatAirDate, runtimeTicksToMinutes } from "@/utils/time";
 
 const ANDROID_DECODE_FORMAT =
   Platform.OS === "android" ? ("rgb" as const) : undefined;
-const SHOW_TALLY_GLOW = glowRule(NeonBoard.show);
-const GREEN_CHIP_GLOW = glowChip(NeonBoard.green);
+const USE_GLOW = Platform.OS !== "android";
+
+const MAX_AIR_DATE_CACHE_SIZE = 512;
+const airDateCache = new Map<string, string | null>();
+let airDateFormatter: Intl.DateTimeFormat | null = null;
+
+function formatEpisodeAirDate(date: string | null | undefined): string | null {
+  if (!date) return null;
+  const cached = airDateCache.get(date);
+  if (cached !== undefined) return cached;
+  let formatted: string | null;
+  try {
+    const parsed = new Date(date);
+    if (Number.isNaN(parsed.getTime())) {
+      formatted = null;
+    } else {
+      if (!airDateFormatter) {
+        airDateFormatter = new Intl.DateTimeFormat(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+          timeZone: "UTC",
+        });
+      }
+      formatted = airDateFormatter.format(parsed);
+    }
+  } catch {
+    formatted = formatAirDate(date);
+  }
+  if (airDateCache.size >= MAX_AIR_DATE_CACHE_SIZE) {
+    airDateCache.clear();
+  }
+  airDateCache.set(date, formatted);
+  return formatted;
+}
 
 interface Props {
   episode: BaseItemDto;
@@ -39,7 +71,10 @@ interface Props {
 }
 
 /** "EP 3" or "EP 20–21": the label the pill shows. */
-export const getEpisodePillLabel = (episode: BaseItemDto, t: TFunction) =>
+export const getEpisodePillLabel = (
+  episode: BaseItemDto,
+  t: TFunction = i18next.t,
+) =>
   t("item.episode_number_short", {
     number: formatEpisodeNumber(episode, {
       fallback: "–",
@@ -57,7 +92,6 @@ const EpisodeFallbackPlayButton = memo(function EpisodeFallbackPlayButton({
 }: {
   episode: BaseItemDto;
 }) {
-  const { t } = useTranslation();
   const playMedia = usePlayMedia();
   const isOffline = useOfflineMode();
 
@@ -75,7 +109,7 @@ const EpisodeFallbackPlayButton = memo(function EpisodeFallbackPlayButton({
   return (
     <Pressable
       hitSlop={8}
-      accessibilityLabel={t("item.play")}
+      accessibilityLabel={i18next.t("item.play")}
       onPress={handlePress}
       style={styles.playButton}
     >
@@ -95,9 +129,8 @@ export const EpisodeRow = memo(function EpisodeRow({
   onPlay,
 }: Props) {
   const api = useAtomValue(apiAtom);
-  const { t } = useTranslation();
   const downloaded = useDownloadedItem(episode.Id);
-  const episodeLabel = getEpisodePillLabel(episode, t);
+  const episodeLabel = getEpisodePillLabel(episode, i18next.t);
   const pill = getEpisodePillLayout(episodeLabel);
   const played = episode.UserData?.Played === true;
   const pct = (episode.UserData?.PlayedPercentage ?? 0) / 100;
@@ -112,9 +145,9 @@ export const EpisodeRow = memo(function EpisodeRow({
     [thumbBlurhash],
   );
   const meta = [
-    formatAirDate(episode.PremiereDate),
+    formatEpisodeAirDate(episode.PremiereDate),
     episode.RunTimeTicks ? runtimeTicksToMinutes(episode.RunTimeTicks) : null,
-    downloaded ? t("item.downloaded").toLowerCase() : null,
+    downloaded ? i18next.t("item.downloaded").toLowerCase() : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -141,7 +174,7 @@ export const EpisodeRow = memo(function EpisodeRow({
 
   return (
     <TouchableItemRouter item={episode} style={styles.row}>
-      {current ? <View style={[styles.tally, SHOW_TALLY_GLOW]} /> : null}
+      {current ? <View style={SHOW_TALLY_STYLE} /> : null}
       <View style={pillColumnStyle}>
         <View style={pillBoxStyle}>
           <Text
@@ -169,12 +202,16 @@ export const EpisodeRow = memo(function EpisodeRow({
           />
         ) : null}
         {played ? (
-          <View style={[styles.playedBadge, GREEN_CHIP_GLOW]}>
+          <View style={PLAYED_BADGE_STYLE}>
             <Feather name='check' size={11} color={NeonBoard.onAccent} />
           </View>
         ) : pct > 0 ? (
           <View style={styles.progressWrap}>
-            <NeonProgress progress={pct} color={NeonBoard.show} />
+            <NeonProgress
+              progress={pct}
+              color={NeonBoard.show}
+              glow={USE_GLOW}
+            />
           </View>
         ) : null}
       </View>
@@ -191,7 +228,7 @@ export const EpisodeRow = memo(function EpisodeRow({
       {onPlay ? (
         <Pressable
           hitSlop={8}
-          accessibilityLabel={t("item.play")}
+          accessibilityLabel={i18next.t("item.play")}
           onPress={handlePlay}
           style={styles.playButton}
         >
@@ -288,3 +325,10 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
   },
 });
+
+const SHOW_TALLY_STYLE = USE_GLOW
+  ? [styles.tally, glowRule(NeonBoard.show)]
+  : styles.tally;
+const PLAYED_BADGE_STYLE = USE_GLOW
+  ? [styles.playedBadge, glowChip(NeonBoard.green)]
+  : styles.playedBadge;

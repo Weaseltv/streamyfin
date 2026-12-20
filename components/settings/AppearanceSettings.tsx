@@ -6,8 +6,8 @@ import { SettingSwitch } from "@/components/common/SettingSwitch";
 import DisabledSetting from "@/components/settings/DisabledSetting";
 import useRouter from "@/hooks/useAppRouter";
 import {
+  effectiveSettingsAtom,
   pluginSettingsAtom,
-  useSetting,
   useUpdateSettings,
 } from "@/utils/atoms/settings";
 import { markNavStart } from "@/utils/navTiming";
@@ -21,12 +21,7 @@ import { ListItem } from "../list/ListItem";
  */
 export const AppearanceSettings: React.FC = memo(() => {
   const router = useRouter();
-  const mergeNextUpAndContinueWatching = useSetting(
-    "mergeNextUpAndContinueWatching",
-  );
-  const useEpisodeImagesForNextUp = useSetting("useEpisodeImagesForNextUp");
-  const hideRemoteSessionButton = useSetting("hideRemoteSessionButton");
-  const showDownloadLiveActivity = useSetting("showDownloadLiveActivity");
+  const settings = useAtomValue(effectiveSettingsAtom);
   const pluginSettings = useAtomValue(pluginSettingsAtom);
   const updateSettings = useUpdateSettings();
   const { t } = useTranslation();
@@ -48,7 +43,7 @@ export const AppearanceSettings: React.FC = memo(() => {
           )}
         >
           <SettingSwitch
-            value={mergeNextUpAndContinueWatching}
+            value={settings.mergeNextUpAndContinueWatching}
             onValueChange={(value) =>
               updateSettings({ mergeNextUpAndContinueWatching: value })
             }
@@ -61,7 +56,7 @@ export const AppearanceSettings: React.FC = memo(() => {
           )}
         >
           <SettingSwitch
-            value={useEpisodeImagesForNextUp}
+            value={settings.useEpisodeImagesForNextUp}
             onValueChange={(value) =>
               updateSettings({ useEpisodeImagesForNextUp: value })
             }
@@ -74,7 +69,7 @@ export const AppearanceSettings: React.FC = memo(() => {
           )}
         >
           <SettingSwitch
-            value={hideRemoteSessionButton}
+            value={settings.hideRemoteSessionButton}
             onValueChange={(value) =>
               updateSettings({ hideRemoteSessionButton: value })
             }
@@ -88,7 +83,7 @@ export const AppearanceSettings: React.FC = memo(() => {
             subtitle={t("home.settings.appearance.download_live_activity_hint")}
           >
             <SettingSwitch
-              value={showDownloadLiveActivity}
+              value={settings.showDownloadLiveActivity}
               onValueChange={(value) =>
                 updateSettings({ showDownloadLiveActivity: value })
               }

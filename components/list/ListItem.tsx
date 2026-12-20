@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import i18next from "i18next";
 import {
   createContext,
+  memo,
   type PropsWithChildren,
   type ReactNode,
   useContext,
@@ -93,11 +94,17 @@ function getWindowMetrics(): WindowMetrics {
 const subscribeNoop = () => () => {};
 const getDefaultWindowMetrics = () => DEFAULT_WINDOW_METRICS;
 
-const SETTINGS_FILLED_STYLE: ViewStyle = {
-  backgroundColor: NeonBoard.settings,
-  borderBottomColor: NeonBoard.settings,
-  ...glowFilledRow(NeonBoard.settings),
-};
+const SETTINGS_FILLED_STYLE: ViewStyle =
+  Platform.OS === "android"
+    ? {
+        backgroundColor: NeonBoard.settings,
+        borderBottomColor: NeonBoard.settings,
+      }
+    : {
+        backgroundColor: NeonBoard.settings,
+        borderBottomColor: NeonBoard.settings,
+        ...glowFilledRow(NeonBoard.settings),
+      };
 
 const styles = StyleSheet.create({
   rowBase: {
@@ -249,91 +256,95 @@ interface Props extends ViewProps {
  * glyph in a 32pt tile, an Exo 2 500 title, a grey value and a yellow
  * chevron, inside the rounded panel `ListGroup` draws.
  */
-export const ListItem: React.FC<PropsWithChildren<Props>> = ({
-  title,
-  subtitle,
-  value,
-  iconAfter,
-  children,
-  showArrow = false,
-  icon,
-  iconTint,
-  textColor = "default",
-  tally,
-  onPress,
-  disabled = false,
-  disabledByAdmin = false,
-  stackControlOnCompact = false,
-  style,
-  ...viewProps
-}) => {
-  const effectiveSubtitle = disabledByAdmin
-    ? i18next.t("home.settings.disabled_by_admin")
-    : subtitle;
-  const isDisabled = disabled || disabledByAdmin;
-  const inSettingsPage = useInSettingsPage();
-  const accent = useAccent(
-    iconTint ?? (inSettingsPage ? NeonBoard.settings : null),
-  );
-  const settingsLook = inSettingsPage && isSettingsLook(accent);
-  const rowStyle: StyleProp<ViewStyle> = [
-    styles.rowBase,
-    settingsLook ? styles.rowSettings : styles.rowDefault,
-    isDisabled ? styles.disabled : null,
+export const ListItem: React.FC<PropsWithChildren<Props>> = memo(
+  function ListItem({
+    title,
+    subtitle,
+    value,
+    iconAfter,
+    children,
+    showArrow = false,
+    icon,
+    iconTint,
+    textColor = "default",
+    tally,
+    onPress,
+    disabled = false,
+    disabledByAdmin = false,
+    stackControlOnCompact = false,
     style,
-  ];
-  const content = (filled = false) => (
-    <ListItemContent
-      title={title}
-      subtitle={effectiveSubtitle}
-      subtitleColor={disabledByAdmin ? "red" : undefined}
-      value={value}
-      icon={icon}
-      textColor={textColor}
-      showArrow={showArrow}
-      iconAfter={iconAfter}
-      tally={tally}
-      stackControlOnCompact={stackControlOnCompact}
-      accent={accent}
-      settingsLook={settingsLook}
-      filled={filled}
-    >
-      {children}
-    </ListItemContent>
-  );
-  if (onPress && isSettingsLook(accent))
-    return (
-      <FilledPressableRow
-        {...viewProps}
+    ...viewProps
+  }) {
+    const effectiveSubtitle = disabledByAdmin
+      ? i18next.t("home.settings.disabled_by_admin")
+      : subtitle;
+    const isDisabled = disabled || disabledByAdmin;
+    const inSettingsPage = useInSettingsPage();
+    const accent = useAccent(
+      iconTint ?? (inSettingsPage ? NeonBoard.settings : null),
+    );
+    const settingsLook = inSettingsPage && isSettingsLook(accent);
+    const rowStyle: StyleProp<ViewStyle> = [
+      styles.rowBase,
+      settingsLook ? styles.rowSettings : styles.rowDefault,
+      isDisabled ? styles.disabled : null,
+      style,
+    ];
+    const content = (filled = false) => (
+      <ListItemContent
+        title={title}
+        subtitle={effectiveSubtitle}
+        subtitleColor={disabledByAdmin ? "red" : undefined}
+        value={value}
+        icon={icon}
+        textColor={textColor}
+        showArrow={showArrow}
+        iconAfter={iconAfter}
+        tally={tally}
+        stackControlOnCompact={stackControlOnCompact}
         accent={accent}
-        disabled={isDisabled}
-        onPress={onPress}
-        style={rowStyle}
-        renderContent={content}
-      />
-    );
-  if (onPress)
-    return (
-      <TouchableOpacity
-        disabled={isDisabled}
-        onPress={onPress}
-        activeOpacity={0.7}
-        style={rowStyle}
-        {...(viewProps as any)}
+        settingsLook={settingsLook}
+        filled={filled}
       >
-        {content()}
-      </TouchableOpacity>
+        {children}
+      </ListItemContent>
     );
-  return (
-    <View style={rowStyle} {...viewProps}>
-      {content()}
-    </View>
-  );
-};
+    if (onPress && isSettingsLook(accent))
+      return (
+        <FilledPressableRow
+          {...viewProps}
+          accent={accent}
+          disabled={isDisabled}
+          hasChildren={Boolean(children)}
+          onPress={onPress}
+          style={rowStyle}
+          renderContent={content}
+        />
+      );
+    if (onPress)
+      return (
+        <TouchableOpacity
+          disabled={isDisabled}
+          onPress={onPress}
+          activeOpacity={0.7}
+          style={rowStyle}
+          {...(viewProps as any)}
+        >
+          {content()}
+        </TouchableOpacity>
+      );
+    return (
+      <View style={rowStyle} {...viewProps}>
+        {content()}
+      </View>
+    );
+  },
+);
 
 const FilledPressableRow = ({
   accent,
   disabled,
+  hasChildren,
   onPress,
   style,
   renderContent,
@@ -341,6 +352,7 @@ const FilledPressableRow = ({
 }: ViewProps & {
   accent: string;
   disabled: boolean;
+  hasChildren: boolean;
   onPress: () => void;
   style: StyleProp<ViewStyle>;
   renderContent: (filled: boolean) => ReactNode;
@@ -349,11 +361,16 @@ const FilledPressableRow = ({
   const filledStyle: ViewStyle =
     accent === NeonBoard.settings
       ? SETTINGS_FILLED_STYLE
-      : {
-          backgroundColor: accent,
-          borderBottomColor: accent,
-          ...glowFilledRow(accent),
-        };
+      : Platform.OS === "android"
+        ? {
+            backgroundColor: accent,
+            borderBottomColor: accent,
+          }
+        : {
+            backgroundColor: accent,
+            borderBottomColor: accent,
+            ...glowFilledRow(accent),
+          };
   return (
     <Pressable
       // As for the TouchableOpacity row: View's onPressIn/onPressOut event
@@ -366,16 +383,22 @@ const FilledPressableRow = ({
       unstable_pressDelay={FILL_PRESS_DELAY_MS}
       style={({ pressed }) => [style, (pressed || focused) && filledStyle]}
     >
-      {({ pressed }) => (
-        <RowFilledContext.Provider value={pressed || focused}>
-          {renderContent(pressed || focused)}
-        </RowFilledContext.Provider>
-      )}
+      {({ pressed }) => {
+        const isFilled = pressed || focused;
+        const rendered = renderContent(isFilled);
+        return hasChildren ? (
+          <RowFilledContext.Provider value={isFilled}>
+            {rendered}
+          </RowFilledContext.Provider>
+        ) : (
+          rendered
+        );
+      }}
     </Pressable>
   );
 };
 
-const ListItemContent = ({
+const ListItemContent = memo(function ListItemContent({
   title,
   subtitle,
   subtitleColor,
@@ -390,7 +413,7 @@ const ListItemContent = ({
   accent,
   settingsLook,
   filled = false,
-}: Props & { accent: string; settingsLook: boolean; filled?: boolean }) => {
+}: Props & { accent: string; settingsLook: boolean; filled?: boolean }) {
   const shouldObserveWindow = !Platform.isTV && Boolean(stackControlOnCompact);
   const { width, fontScale } = useSyncExternalStore(
     shouldObserveWindow ? subscribeWindowMetrics : subscribeNoop,
@@ -519,4 +542,4 @@ const ListItemContent = ({
       {iconAfter}
     </>
   );
-};
+});

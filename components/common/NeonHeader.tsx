@@ -1,10 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
-import { Image } from "expo-image";
 import { useAtomValue, useStore } from "jotai";
 import { memo, type ReactNode, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { StyleSheet, View } from "react-native";
+import { Image, StyleSheet, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChristmasLights, useChristmas } from "@/components/common/Christmas";
@@ -122,7 +121,9 @@ export const BrandLockup: React.FC<{ size?: number; dim?: boolean }> = memo(
             height: size,
             borderRadius: christmas ? size * 0.22 : 0,
           }}
-          contentFit='contain'
+          resizeMode='contain'
+          fadeDuration={0}
+          accessibilityIgnoresInvertColors
         />
         <Text
           variant='section'

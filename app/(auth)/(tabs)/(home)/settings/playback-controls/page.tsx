@@ -9,6 +9,8 @@ import { SettingsScrollPage } from "@/components/settings/SettingsLook";
 import { VideoPlayerSelector } from "@/components/settings/VideoPlayerSelector";
 import { useNavTimingStage } from "@/utils/navTiming";
 
+const IS_ANDROID_PHONE = Platform.OS === "android" && !Platform.isTV;
+
 /**
  * Settings → Playback & controls, laid out as the WeaselTV app's Settings:
  * a yellow section label and a rounded panel per section, each section
@@ -39,7 +41,7 @@ export default function PlaybackControlsPage() {
     <SettingsScrollPage>
       <VideoPlayerSelector />
       <MediaToggles />
-      <GestureControls />
+      <GestureControls showExtended={!IS_ANDROID_PHONE || showBelowFold} />
       {showBelowFold && (
         <>
           <PlaybackControlsSettings />

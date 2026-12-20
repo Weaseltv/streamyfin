@@ -17,6 +17,27 @@ interface Props {
   overview?: string;
 }
 
+const OVERVIEW_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  paddingTop: 12,
+  paddingBottom: 6,
+  borderBottomWidth: 0,
+  borderBottomColor: NeonBoard.line,
+} as const;
+
+let gregorianYearFormatter: Intl.DateTimeFormat | null = null;
+function formatGregorianYear(date: string): string {
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return "";
+  if (!gregorianYearFormatter) {
+    gregorianYearFormatter = new Intl.DateTimeFormat("sv-SE", {
+      calendar: "gregory",
+      year: "numeric",
+    });
+  }
+  return gregorianYearFormatter.format(parsed).trim();
+}
+
 /** Series slate in yellow: eyebrow "SERIES · GENRE", title, year · seasons · episodes · rating · score. */
 export const SeriesHeader = memo(function SeriesHeader({
   item,
@@ -28,29 +49,17 @@ export const SeriesHeader = memo(function SeriesHeader({
   const { t } = useTranslation();
   const startYear = useMemo(() => {
     if (item?.StartDate) {
-      return new Date(item.StartDate)
-        .toLocaleDateString("sv-SE", {
-          calendar: "gregory",
-          year: "numeric",
-        })
-        .toString()
-        .trim();
+      return formatGregorianYear(item.StartDate);
     }
     return item.ProductionYear?.toString().trim();
-  }, [item]);
+  }, [item?.StartDate, item.ProductionYear]);
 
   const endYear = useMemo(() => {
     if (item.EndDate) {
-      return new Date(item.EndDate)
-        .toLocaleDateString("sv-SE", {
-          calendar: "gregory",
-          year: "numeric",
-        })
-        .toString()
-        .trim();
+      return formatGregorianYear(item.EndDate);
     }
     return "";
-  }, [item]);
+  }, [item.EndDate]);
 
   const yearString = useMemo(() => {
     if (startYear && endYear) {
@@ -65,27 +74,22 @@ export const SeriesHeader = memo(function SeriesHeader({
     [item],
   );
 
+  const extraMeta = useMemo(
+    () => [
+      yearString,
+      seasons ? t("item.seasons_count", { count: seasons }) : null,
+      episodes ? t("item.episodes_count", { count: episodes }) : null,
+    ],
+    [yearString, seasons, episodes, t],
+  );
+
   return (
     <View>
-      <ItemSlate
-        item={slateItem}
-        title={title}
-        extraMeta={[
-          yearString,
-          seasons ? t("item.seasons_count", { count: seasons }) : null,
-          episodes ? t("item.episodes_count", { count: episodes }) : null,
-        ]}
-      />
+      <ItemSlate item={slateItem} title={title} extraMeta={extraMeta} />
       <OverviewText
         text={overview ?? item?.Overview}
         accent={typeAccent(item)}
-        style={{
-          paddingHorizontal: Sizes.gutter,
-          paddingTop: 12,
-          paddingBottom: 6,
-          borderBottomWidth: 0,
-          borderBottomColor: NeonBoard.line,
-        }}
+        style={OVERVIEW_STYLE}
       />
     </View>
   );

@@ -1,9 +1,10 @@
 import type { PublicSystemInfo } from "@jellyfin/sdk/lib/generated-client/models";
 import { getLocalizationApi, getSystemApi } from "@jellyfin/sdk/lib/utils/api";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
+import { useFocusEffect } from "expo-router";
 import { t } from "i18next";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { InteractionManager, Platform } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { ListGroup } from "@/components/list/ListGroup";
@@ -25,6 +26,7 @@ import {
   requestsTabVisibleAtom,
 } from "@/utils/atoms/requestStatus";
 import { useSetting } from "@/utils/atoms/settings";
+import { scheduleSettingsSubpageModuleWarm } from "@/utils/idleModuleWarm";
 import { storage } from "@/utils/mmkv";
 import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
 import {
@@ -103,7 +105,7 @@ function RequestNotificationsSection() {
 }
 
 // Mobile settings component
-function SettingsMobile() {
+const SettingsMobile = memo(function SettingsMobile() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const api = useAtomValue(apiAtom);
@@ -112,6 +114,20 @@ function SettingsMobile() {
 
   useNavTimingStage("settings", "hub", "content", true);
   useNavTimingStage("settings", "hub", "full", true);
+
+  // Warm the 4 Settings subpage JS modules at idle on Android phones so tapping
+  // any Settings row avoids cold `inlineRequires` evaluation; cancel on blur/unmount.
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "android" || Platform.isTV) return;
+      let cancelled = false;
+      const cancelWarm = scheduleSettingsSubpageModuleWarm(() => !cancelled);
+      return () => {
+        cancelled = true;
+        cancelWarm();
+      };
+    }, []),
+  );
 
   useEffect(() => {
     if (showBelowFold) return;
@@ -225,7 +241,7 @@ function SettingsMobile() {
       )}
     </SettingsScrollPage>
   );
-}
+});
 
 export default function settings() {
   // Use TV settings component on TV platforms

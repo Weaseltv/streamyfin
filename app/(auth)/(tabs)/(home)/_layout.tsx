@@ -7,6 +7,7 @@ import {
   neonRootScreenOptions,
   nestedTabPageScreenOptions,
   settingsScreenOptions,
+  stackScreenListeners,
   stackScreenOptions,
 } from "@/components/stacks/NestedTabPageStack";
 import { ItemNavigationProvider } from "@/providers/ItemNavigationProvider";
@@ -165,7 +166,10 @@ function TabStack() {
   );
 
   return (
-    <Stack screenOptions={stackScreenOptions}>
+    <Stack
+      screenOptions={stackScreenOptions}
+      screenListeners={stackScreenListeners}
+    >
       <Stack.Screen name='index' options={screenOptions.index} />
       <Stack.Screen name='downloads/index' options={screenOptions.downloads} />
       <Stack.Screen name='sessions/index' options={screenOptions.sessions} />

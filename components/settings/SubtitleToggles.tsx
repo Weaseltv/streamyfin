@@ -1,6 +1,6 @@
 import { SubtitlePlaybackMode } from "@jellyfin/sdk/lib/generated-client";
 import { useAtomValue } from "jotai";
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
@@ -37,9 +37,15 @@ const scaleLabel = (scale: number) => {
   return `${hundredths % 10 === 0 ? scale.toFixed(1) : hundredths / 100}x`;
 };
 
-interface Props extends ViewProps {}
+interface Props extends ViewProps {
+  /** Mount below-fold switch rows and note when true; defaults to true. */
+  showExtended?: boolean;
+}
 
-export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
+export const SubtitleToggles: React.FC<Props> = memo(function SubtitleToggles({
+  showExtended = true,
+  ...props
+}) {
   const isTv = Platform.isTV;
 
   const media = useMedia();
@@ -173,21 +179,23 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
           )}
         </ListItem>
 
-        <ListItem
-          title={t("home.settings.subtitles.remember_track")}
-          subtitle={t("home.settings.subtitles.remember_track_hint")}
-          disabled={pluginSettings?.rememberSubtitleSelections?.locked}
-        >
-          <SettingSwitch
-            value={settings.rememberSubtitleSelections}
+        {showExtended && (
+          <ListItem
+            title={t("home.settings.subtitles.remember_track")}
+            subtitle={t("home.settings.subtitles.remember_track_hint")}
             disabled={pluginSettings?.rememberSubtitleSelections?.locked}
-            onValueChange={(value) =>
-              updateSettings({ rememberSubtitleSelections: value })
-            }
-          />
-        </ListItem>
+          >
+            <SettingSwitch
+              value={settings.rememberSubtitleSelections}
+              disabled={pluginSettings?.rememberSubtitleSelections?.locked}
+              onValueChange={(value) =>
+                updateSettings({ rememberSubtitleSelections: value })
+              }
+            />
+          </ListItem>
+        )}
 
-        {!Platform.isTV && (
+        {showExtended && !Platform.isTV && (
           <ListItem
             title={t("home.settings.subtitles.subtitles_on_mute")}
             subtitle={t("home.settings.subtitles.subtitles_on_mute_hint")}
@@ -203,7 +211,11 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
           </ListItem>
         )}
       </ListGroup>
-      <SettingsNote>{t("home.settings.subtitles.subtitle_hint")}</SettingsNote>
+      {showExtended && (
+        <SettingsNote>
+          {t("home.settings.subtitles.subtitle_hint")}
+        </SettingsNote>
+      )}
     </View>
   );
-};
+});

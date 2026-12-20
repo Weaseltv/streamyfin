@@ -107,7 +107,7 @@ const zeroRevisionAtom = atom(0);
 const episodeKeyExtractor = (episode: BaseItemDto) => episode.Id!;
 const EMPTY_EPISODES: BaseItemDto[] = [];
 const EPISODES_OVERRIDE_PROPS =
-  Platform.OS === "android" ? { initialDrawBatchSize: 8 } : undefined;
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 const BACKDROP_CONTAINER_STYLE = {
   height: 210,
   backgroundColor: NeonBoard.stage,

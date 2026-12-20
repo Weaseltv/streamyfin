@@ -8,6 +8,8 @@ import { SubtitleToggles } from "@/components/settings/SubtitleToggles";
 import { useDismissKeyboardOnLeave } from "@/hooks/useDismissKeyboardOnLeave";
 import { useNavTimingStage } from "@/utils/navTiming";
 
+const IS_ANDROID_PHONE = Platform.OS === "android" && !Platform.isTV;
+
 function AudioSubtitlesTimingProbe() {
   const { isReady } = useMedia();
   useNavTimingStage("settings-audio", "page", "content", true);
@@ -40,7 +42,7 @@ export default function AudioSubtitlesPage() {
       <MediaProvider>
         <AudioSubtitlesTimingProbe />
         <AudioToggles />
-        <SubtitleToggles />
+        <SubtitleToggles showExtended={!IS_ANDROID_PHONE || showBelowFold} />
         {showBelowFold && <MpvSubtitleSettings />}
       </MediaProvider>
     </SettingsScrollPage>

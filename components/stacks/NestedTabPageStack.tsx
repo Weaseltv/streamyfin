@@ -1,7 +1,6 @@
 import type { Stack } from "expo-router";
-import { type ComponentProps, memo, useEffect } from "react";
+import { type ComponentProps, memo } from "react";
 import { Platform } from "react-native";
-import { useChristmas } from "@/components/common/Christmas";
 import { NeonHeader } from "@/components/common/NeonHeader";
 import { SettingsHeading } from "@/components/settings/SettingsLook";
 import {
@@ -28,21 +27,6 @@ const SettingsStackHeader = memo(function SettingsStackHeader({
   back,
   root,
 }: PhoneStackHeaderProps & { root: boolean }) {
-  const christmas = useChristmas();
-  useEffect(() => {
-    if (!christmas) return;
-    const unsubStart = navigation.addListener("transitionStart", () => {
-      pauseSnowfallForTransition();
-    });
-    const unsubEnd = navigation.addListener("transitionEnd", () => {
-      resumeSnowfallAfterTransition();
-    });
-    return () => {
-      unsubStart();
-      unsubEnd();
-    };
-  }, [christmas, navigation]);
-
   const canGoBack = Boolean(back || navigation.canGoBack());
 
   return (

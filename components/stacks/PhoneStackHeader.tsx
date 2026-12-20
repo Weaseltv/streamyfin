@@ -5,22 +5,16 @@ import {
   memo,
   type ReactNode,
   useCallback,
-  useEffect,
   useState,
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useChristmas } from "@/components/common/Christmas";
 import { NeonBoard } from "@/constants/Colors";
 import {
   type HeaderRightRenderer,
   useCustomHeaderRight,
 } from "@/utils/customHeaderSlot";
-import {
-  pauseSnowfallForTransition,
-  resumeSnowfallAfterTransition,
-} from "@/utils/snowfallTransition";
 
 type ScreenOptions = Extract<
   NonNullable<ComponentProps<typeof Stack.Screen>["options"]>,
@@ -96,20 +90,6 @@ export const PhoneStackHeader = memo(function PhoneStackHeader({
   back,
 }: PhoneStackHeaderProps) {
   const insets = useSafeAreaInsets();
-  const christmas = useChristmas();
-  useEffect(() => {
-    if (!christmas) return;
-    const unsubStart = navigation.addListener("transitionStart", () => {
-      pauseSnowfallForTransition();
-    });
-    const unsubEnd = navigation.addListener("transitionEnd", () => {
-      resumeSnowfallAfterTransition();
-    });
-    return () => {
-      unsubStart();
-      unsubEnd();
-    };
-  }, [christmas, navigation]);
 
   const tintColor = options.headerTintColor ?? NeonBoard.text;
   const titleText =

@@ -1,7 +1,7 @@
 import { FlashList } from "@shopify/flash-list";
 import type React from "react";
 import { memo, type PropsWithChildren, useCallback } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { RAIL_GAP } from "@/components/home/ItemCard";
 import { Sizes } from "@/constants/neon";
@@ -27,6 +27,9 @@ const CONTENT_CONTAINER_STYLE = {
   paddingHorizontal: Sizes.gutter,
   paddingBottom: 8,
 };
+const ANDROID_DRAW_DISTANCE = Platform.OS === "android" ? 120 : undefined;
+const ANDROID_OVERRIDE_PROPS =
+  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
 
 function extractSearchItemKey<T extends SearchItemIdentity>(
   item: T,
@@ -65,6 +68,8 @@ function SearchItemWrapperInner<T extends SearchItemIdentity>({
         showsHorizontalScrollIndicator={false}
         keyExtractor={extractSearchItemKey}
         data={items}
+        drawDistance={ANDROID_DRAW_DISTANCE}
+        overrideProps={ANDROID_OVERRIDE_PROPS}
         onEndReachedThreshold={1}
         onEndReached={onEndReached}
         renderItem={renderResult}

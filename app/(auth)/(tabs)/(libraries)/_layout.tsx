@@ -9,6 +9,7 @@ import { NeonHeader } from "@/components/common/NeonHeader";
 import { PlatformDropdown } from "@/components/PlatformDropdown";
 import {
   nestedTabPageScreenOptions,
+  stackScreenListeners,
   stackScreenOptions,
 } from "@/components/stacks/NestedTabPageStack";
 import { NeonBoard } from "@/constants/Colors";
@@ -248,7 +249,10 @@ function TabStack() {
   );
 
   return (
-    <Stack screenOptions={stackScreenOptions}>
+    <Stack
+      screenOptions={stackScreenOptions}
+      screenListeners={stackScreenListeners}
+    >
       <Stack.Screen name='index' options={indexOptions} />
       <Stack.Screen name='[libraryId]' options={LIBRARY_DETAIL_OPTIONS} />
       {NESTED_TAB_SCREENS.map(([name, options]) => (

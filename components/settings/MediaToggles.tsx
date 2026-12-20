@@ -1,6 +1,6 @@
 import { useAtomValue } from "jotai";
 import type React from "react";
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewProps } from "react-native";
 import { PlatformDropdown } from "@/components/PlatformDropdown";
@@ -41,7 +41,9 @@ const SKIP_STEP = 5;
 
 interface Props extends ViewProps {}
 
-export const MediaToggles: React.FC<Props> = ({ ...props }) => {
+export const MediaToggles: React.FC<Props> = memo(function MediaToggles({
+  ...props
+}) {
   const { t } = useTranslation();
 
   const forwardSkipTime = useSetting("forwardSkipTime");
@@ -141,4 +143,4 @@ export const MediaToggles: React.FC<Props> = ({ ...props }) => {
       </ListGroup>
     </DisabledSetting>
   );
-};
+});

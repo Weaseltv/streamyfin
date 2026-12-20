@@ -68,7 +68,11 @@ export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
             ) {
               const nextIconTint = child.props.iconTint ?? accent;
               const divider = index > 0 ? styles.settingsDivider : undefined;
-              if (child.props.iconTint === nextIconTint && !divider) {
+              if (
+                !divider &&
+                (child.props.iconTint === nextIconTint ||
+                  (!child.props.iconTint && accent === NeonBoard.settings))
+              ) {
                 return child;
               }
               return cloneElement(child as any, {
