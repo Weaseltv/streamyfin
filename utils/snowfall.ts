@@ -1,12 +1,22 @@
+/** Cap mobile snowflake count to keep Reanimated worklet & GPU cost bounded. */
+export const MAX_MOBILE_SNOWFLAKES = 22;
+
 // A stable field for a given viewport. Depth links shape, speed, and size,
 // with more soft flecks in the distance than nearby branching crystals.
-export function snowField(width: number, height: number) {
+export function snowField(
+  width: number,
+  height: number,
+  maxCount = MAX_MOBILE_SNOWFLAKES,
+) {
   let seed = 1225;
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  const count = Math.max(22, Math.min(82, Math.round((width * height) / 9600)));
+  const count = Math.max(
+    Math.min(16, maxCount),
+    Math.min(maxCount, Math.round((width * height) / 9600)),
+  );
   return Array.from({ length: count }, (_, index) => {
     const depth = random() ** 2;
     return {
@@ -26,15 +36,26 @@ export function snowField(width: number, height: number) {
 
 export type Snowflake = ReturnType<typeof snowField>[number];
 
-export function snowPose(flake: Snowflake, seconds: number, height: number) {
+/** Shared per-frame wind offset; hoist once per frame instead of per flake. */
+export function snowBreeze(seconds: number) {
+  "worklet";
+  return Math.sin(seconds * 0.38) * 16 + Math.sin(seconds * 0.17) * 23;
+}
+
+export function snowPose(
+  flake: Snowflake,
+  seconds: number,
+  height: number,
+  breeze?: number,
+) {
   "worklet";
   const phase = seconds * flake.frequency + flake.phase;
   const drift = Math.sin(phase);
   const flutter = Math.sin(phase * 1.7);
-  const breeze = Math.sin(seconds * 0.38) * 16 + Math.sin(seconds * 0.17) * 23;
+  const effectiveBreeze = breeze ?? snowBreeze(seconds);
   const travel = height + 2 * flake.size;
   return {
-    x: flake.x + breeze + flake.sway * drift,
+    x: flake.x + effectiveBreeze + flake.sway * drift,
     y:
       ((flake.start * travel + seconds * flake.speed) % travel) -
       flake.size +

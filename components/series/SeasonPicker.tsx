@@ -1,9 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList, type ListRenderItem } from "@shopify/flash-list";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LinearGradient } from "expo-linear-gradient";
-import { atom, useAtom } from "jotai";
+import { atom, useAtom, useAtomValue } from "jotai";
 import {
   type ReactElement,
   type ReactNode,
@@ -34,20 +34,25 @@ import {
   EpisodeRow,
   getEpisodePillLabel,
 } from "@/components/series/EpisodeRow";
-import type { SeasonIndexState } from "@/components/series/SeasonDropdown";
 import { NeonBoard } from "@/constants/Colors";
 import { Scrims, Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import { useSeriesSeasons } from "@/hooks/useSeriesSeasons";
-import { useDownload } from "@/providers/DownloadProvider";
+import {
+  downloadsRefreshAtom,
+  useDownloadActions,
+} from "@/providers/DownloadProvider";
 import { useGlobalModal } from "@/providers/GlobalModalProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
+import { seasonIndexAtom } from "@/utils/atoms/seasonIndex";
 import { getDownloadedEpisodesForSeason } from "@/utils/downloads/offline-series";
 import { getEpisodePillColumnWidth } from "@/utils/episodePill";
 import { useNavTimingStage } from "@/utils/navTiming";
 import {
   fetchSeasonEpisodes,
   seasonEpisodesQueryKey,
+  seasonNumberEpisodesQueryKey,
 } from "@/utils/query/seasonEpisodes";
 import { isSeasonSettled } from "@/utils/seasonSettled";
 import { Text } from "../common/Text";
@@ -56,6 +61,8 @@ import { PlayedStatus } from "../PlayedStatus";
 
 type Props = {
   item: BaseItemDto;
+  /** The route's seasonId (when opened from a Season card), fetched immediately in RTT 1. */
+  initialSeasonId?: string;
   /** The season the link names: shown instead of the remembered season. */
   initialSeasonIndex?: number;
   /**
@@ -72,12 +79,13 @@ type Props = {
   pageFooter?: ReactNode;
   /**
    * Called once the season on screen has been drawn, or when there is no
-   * season to draw. The show page holds its whole-show request until then.
+   * season to draw.
    */
   onSeasonShown?: () => void;
   /**
    * False while `item` is a tapped card standing in for the show: the
-   * season's Download and Played buttons wait for the show's own details.
+   * season's Download and Played buttons (and `full` timing) wait for the
+   * show's own details.
    */
   seasonActionsReady?: boolean;
   /** The season on screen, once known and whenever it changes. */
@@ -88,10 +96,21 @@ const AnimatedEpisodes = Animated.createAnimatedComponent(
   FlashList<BaseItemDto>,
 );
 
-export const seasonIndexAtom = atom<SeasonIndexState>({});
+export { seasonIndexAtom };
+
+const zeroRevisionAtom = atom(0);
+const episodeKeyExtractor = (episode: BaseItemDto) => episode.Id!;
+
+const SeasonMissingDownloadIcon = () => (
+  <HeaderIcon name='downloads' size={20} tintColor={NeonBoard.mid} />
+);
+const SeasonDownloadedIcon = () => (
+  <HeaderIcon name='downloaded' tintColor={NeonBoard.green} size={20} />
+);
 
 export const SeasonPicker: React.FC<Props> = ({
   item,
+  initialSeasonId,
   initialSeasonIndex,
   currentEpisodeId,
   headerImage,
@@ -102,12 +121,13 @@ export const SeasonPicker: React.FC<Props> = ({
   onSeasonChange,
   onInitialSeasonUsed,
 }) => {
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const queryClient = useQueryClient();
   const [seasonIndexState, setSeasonIndexState] = useAtom(seasonIndexAtom);
   const { t } = useTranslation();
   const isOffline = useOfflineMode();
-  const { getDownloadedItems, downloadedItems } = useDownload();
+  const { getDownloadedItems } = useDownloadActions();
   const { showModal, hideModal } = useGlobalModal();
 
   // The season this show was left on, for visits that name none
@@ -116,19 +136,22 @@ export const SeasonPicker: React.FC<Props> = ({
     [item.Id, seasonIndexState],
   );
   // A season the link names (a Season card opens its show at that season)
-  // wins over the remembered one. Before, a show last left on Season 2 kept
-  // opening at Season 2 from its Season 4 card. Held until the season list
-  // has been checked for it; from then on the remembered season (now the
-  // linked one, or whatever the viewer picks) is the choice.
+  // wins over the remembered one. Held until the season list resolves or the
+  // viewer switches seasons.
   const [requestedSeason, setRequestedSeason] = useState(() =>
     initialSeasonIndex !== undefined && !Number.isNaN(initialSeasonIndex)
       ? initialSeasonIndex
       : undefined,
   );
-  const seasonIndex = requestedSeason ?? rememberedSeason;
+  const [requestedSeasonId, setRequestedSeasonId] = useState<
+    string | undefined
+  >(() => initialSeasonId || undefined);
+  const [userSwitchedSeason, setUserSwitchedSeason] = useState(false);
 
-  // Online queries must not depend on the download count: see series/[id].
-  const offlineRevision = isOffline ? downloadedItems.length : 0;
+  // Online queries must not subscribe to download changes: see series/[id].
+  const offlineRevision = useAtomValue(
+    isOffline ? downloadsRefreshAtom : zeroRevisionAtom,
+  );
 
   // The show page starts this same request alongside the show's own
   const {
@@ -136,68 +159,6 @@ export const SeasonPicker: React.FC<Props> = ({
     isPending: seasonsPending,
     isLoading: seasonsLoading,
   } = useSeriesSeasons(item.Id, isOffline);
-
-  const selectedSeasonId: string | null = useMemo(() => {
-    const season: BaseItemDto = seasons?.find(
-      (s: BaseItemDto) =>
-        s.IndexNumber === seasonIndex || s.Name === seasonIndex,
-    );
-
-    if (!season?.Id) return null;
-
-    return season.Id!;
-  }, [seasons, seasonIndex]);
-
-  // For offline mode, we use season index number instead of ID
-  const selectedSeasonNumber = useMemo(() => {
-    if (!isOffline) return null;
-    const season = seasons?.find(
-      (s: BaseItemDto) =>
-        s.IndexNumber === seasonIndex || s.Name === seasonIndex,
-    );
-    return season?.IndexNumber ?? null;
-  }, [isOffline, seasons, seasonIndex]);
-
-  const {
-    data: episodes,
-    isPending,
-    isLoading: episodesLoading,
-  } = useQuery({
-    // Online, the episode page's strip reads this same entry
-    queryKey: isOffline
-      ? ["episodes", item.Id, selectedSeasonNumber, isOffline, offlineRevision]
-      : seasonEpisodesQueryKey(item.Id, selectedSeasonId),
-    queryFn: async (context) => {
-      if (isOffline) {
-        return getDownloadedEpisodesForSeason(
-          getDownloadedItems(),
-          item.Id!,
-          selectedSeasonNumber!,
-        );
-      }
-
-      if (!api || !user?.Id || !item.Id || !selectedSeasonId) {
-        return [];
-      }
-
-      return fetchSeasonEpisodes({
-        api,
-        userId: user.Id,
-        seriesId: item.Id,
-        seasonId: selectedSeasonId,
-        // Switching season, or leaving the page, cancels a list still on
-        // its way
-        signal: context.signal,
-      });
-    },
-    staleTime: isOffline ? Infinity : 0,
-    enabled: isOffline
-      ? !!item.Id && selectedSeasonNumber !== null
-      : !!api && !!user?.Id && !!item.Id && !!selectedSeasonId,
-  });
-
-  // The show page is complete once the visible season's episodes are here
-  useNavTimingStage("series", item.Id, "full", !!episodes);
 
   const sortedSeasons: BaseItemDto[] = useMemo(
     () =>
@@ -208,57 +169,304 @@ export const SeasonPicker: React.FC<Props> = ({
     [seasons],
   );
 
-  const selectedSeason = useMemo(
-    () =>
-      sortedSeasons.find(
-        (s) =>
-          Number(s.IndexNumber) === Number(seasonIndex) ||
-          s.Name === seasonIndex,
-      ),
-    [sortedSeasons, seasonIndex],
-  );
-
-  const selectSeason = (season: BaseItemDto) => {
-    if (!item.Id) return;
-    setSeasonIndexState((prev) => ({
-      ...prev,
-      [item.Id!]: season.IndexNumber ?? season.Name,
-    }));
-  };
-
-  // Pick the initial season once: the requested index, else the remembered
-  // season, else season 1 / 0 / first.
-  useEffect(() => {
-    if (!sortedSeasons.length) return;
+  // Compute the active season synchronously from seasons + linked/remembered
+  // target (no useEffect null -> season state bounce).
+  const selectedSeason = useMemo<BaseItemDto | undefined>(() => {
+    if (!sortedSeasons.length) return undefined;
+    if (requestedSeasonId) {
+      const byId = sortedSeasons.find((s) => s.Id === requestedSeasonId);
+      if (byId) return byId;
+    }
     if (requestedSeason !== undefined) {
-      setRequestedSeason(undefined);
-      onInitialSeasonUsed?.();
-      const requested = sortedSeasons.find(
+      const byIdx = sortedSeasons.find(
         (s) => s.IndexNumber === requestedSeason,
       );
-      if (requested) {
-        selectSeason(requested);
-        return;
-      }
+      if (byIdx) return byIdx;
     }
-    if (rememberedSeason !== undefined) return;
-    const fallback =
+    if (rememberedSeason !== undefined) {
+      const byRemembered = sortedSeasons.find(
+        (s) =>
+          Number(s.IndexNumber) === Number(rememberedSeason) ||
+          s.Name === rememberedSeason,
+      );
+      if (byRemembered) return byRemembered;
+    }
+    return (
       sortedSeasons.find((s) => s.IndexNumber === 1) ??
       sortedSeasons.find((s) => s.IndexNumber === 0) ??
-      sortedSeasons[0];
-    selectSeason(fallback);
-  }, [sortedSeasons, rememberedSeason, requestedSeason]);
+      sortedSeasons[0]
+    );
+  }, [sortedSeasons, requestedSeasonId, requestedSeason, rememberedSeason]);
+
+  const selectSeason = useCallback(
+    (season: BaseItemDto) => {
+      if (!item.Id) return;
+      setUserSwitchedSeason(true);
+      setRequestedSeason(undefined);
+      setRequestedSeasonId(undefined);
+      onInitialSeasonUsed?.();
+      setSeasonIndexState((prev) => ({
+        ...prev,
+        [item.Id!]: season.IndexNumber ?? season.Name,
+      }));
+    },
+    [item.Id, onInitialSeasonUsed, setSeasonIndexState],
+  );
+
+  // Once a linked season has been resolved against the season list, persist it
+  // into seasonIndexAtom so a later remount keeps it (and clear the one-shot
+  // link target without causing any selection bounce).
+  useEffect(() => {
+    if (!sortedSeasons.length) return;
+    if (requestedSeason === undefined && requestedSeasonId === undefined)
+      return;
+    setRequestedSeason(undefined);
+    setRequestedSeasonId(undefined);
+    onInitialSeasonUsed?.();
+    const matched =
+      (requestedSeasonId
+        ? sortedSeasons.find((s) => s.Id === requestedSeasonId)
+        : undefined) ??
+      (requestedSeason !== undefined
+        ? sortedSeasons.find((s) => s.IndexNumber === requestedSeason)
+        : undefined);
+    if (matched && item.Id) {
+      setSeasonIndexState((prev) => ({
+        ...prev,
+        [item.Id!]: matched.IndexNumber ?? matched.Name,
+      }));
+    }
+  }, [
+    sortedSeasons,
+    requestedSeason,
+    requestedSeasonId,
+    item.Id,
+    onInitialSeasonUsed,
+    setSeasonIndexState,
+  ]);
 
   useEffect(() => {
     if (selectedSeason) onSeasonChange?.(selectedSeason);
   }, [selectedSeason, onSeasonChange]);
+
+  // Online: when opened from a Season card (`requestedSeasonId`), we already
+  // know the exact seasonId on Render 1 and fetch immediately in RTT 1.
+  const effectiveSeasonId: string | null = isOffline
+    ? null
+    : (selectedSeason?.Id ?? requestedSeasonId ?? null);
+
+  // For offline mode, we use season index number instead of ID
+  const selectedSeasonNumber = useMemo(() => {
+    if (!isOffline) return null;
+    return selectedSeason?.IndexNumber ?? null;
+  }, [isOffline, selectedSeason]);
+
+  // Parallel RTT-1 fetch by season number when no route `seasonId` is present:
+  // runs alongside `seasons` (or adopts `prefetchItemRoute`'s in-flight fetch)
+  // and seeds `seasonEpisodesQueryKey(seriesId, actualSeasonId)` on resolve so
+  // there is ZERO 2nd RTT. Gracefully falls back to `effectiveSeasonId` if the
+  // show starts on Season 0 or Season 2.
+  const speculativeSeasonNumber = useMemo<number | undefined>(() => {
+    if (isOffline || requestedSeasonId || userSwitchedSeason) return undefined;
+    if (requestedSeason !== undefined) return requestedSeason;
+    if (typeof rememberedSeason === "number" && !Number.isNaN(rememberedSeason))
+      return rememberedSeason;
+    if (
+      typeof rememberedSeason === "string" &&
+      rememberedSeason.trim() !== "" &&
+      !Number.isNaN(Number(rememberedSeason))
+    ) {
+      return Number(rememberedSeason);
+    }
+    if (rememberedSeason === undefined) return 1;
+    return undefined;
+  }, [
+    isOffline,
+    requestedSeasonId,
+    userSwitchedSeason,
+    requestedSeason,
+    rememberedSeason,
+  ]);
+
+  const speculativeKey = seasonNumberEpisodesQueryKey(
+    item.Id,
+    speculativeSeasonNumber,
+  );
+  const hasSpeculativeQuery =
+    speculativeSeasonNumber !== undefined &&
+    queryClient.getQueryState(speculativeKey) !== undefined;
+  const hasCachedById =
+    !isOffline &&
+    !!effectiveSeasonId &&
+    queryClient.getQueryData(
+      seasonEpisodesQueryKey(item.Id, effectiveSeasonId),
+    ) !== undefined;
+  const matchesSpeculative = selectedSeason
+    ? selectedSeason.IndexNumber === speculativeSeasonNumber
+    : seasonsPending;
+  const speculativeEnabled =
+    !isOffline &&
+    !requestedSeasonId &&
+    !userSwitchedSeason &&
+    !hasCachedById &&
+    speculativeSeasonNumber !== undefined &&
+    matchesSpeculative &&
+    (seasonsPending || hasSpeculativeQuery) &&
+    !!api &&
+    !!user?.Id &&
+    !!item.Id;
+
+  const speculativeQuery = useQuery<BaseItemDto[]>({
+    queryKey: speculativeKey,
+    queryFn: async (context) => {
+      if (!api || !user?.Id || !item.Id || speculativeSeasonNumber == null) {
+        return [];
+      }
+      const items = await fetchSeasonEpisodes({
+        api,
+        userId: user.Id,
+        seriesId: item.Id,
+        season: speculativeSeasonNumber,
+        signal: context.signal,
+      });
+      // Immediately seed the canonical seasonId cache key so SeasonPicker and
+      // SeasonEpisodesCarousel share the exact same entry with zero 2nd RTT.
+      const resolvedSeasonId = items[0]?.SeasonId;
+      if (resolvedSeasonId) {
+        queryClient.setQueryData(
+          seasonEpisodesQueryKey(item.Id, resolvedSeasonId),
+          items,
+        );
+      }
+      return items;
+    },
+    staleTime: Freshness.detail,
+    enabled: speculativeEnabled,
+  });
+
+  // Also seed when speculativeQuery was already resolved by tap-time prefetch
+  // or when the confirmed season genuinely has 0 episodes.
+  useEffect(() => {
+    if (
+      isOffline ||
+      !item.Id ||
+      speculativeQuery.status !== "success" ||
+      !speculativeQuery.data
+    ) {
+      return;
+    }
+    const targetId =
+      selectedSeason &&
+      speculativeSeasonNumber !== undefined &&
+      selectedSeason.IndexNumber === speculativeSeasonNumber
+        ? selectedSeason.Id
+        : speculativeQuery.data[0]?.SeasonId;
+    if (!targetId) return;
+    const byIdKey = seasonEpisodesQueryKey(item.Id, targetId);
+    if (queryClient.getQueryData(byIdKey) === undefined) {
+      queryClient.setQueryData(byIdKey, speculativeQuery.data);
+    }
+  }, [
+    isOffline,
+    item.Id,
+    speculativeQuery.status,
+    speculativeQuery.data,
+    selectedSeason?.Id,
+    selectedSeason?.IndexNumber,
+    speculativeSeasonNumber,
+    queryClient,
+  ]);
+
+  const waitingOnSpeculative = speculativeEnabled && speculativeQuery.isPending;
+  const seededSpeculativeData =
+    !isOffline &&
+    speculativeEnabled &&
+    speculativeQuery.status === "success" &&
+    speculativeQuery.data &&
+    selectedSeason &&
+    speculativeSeasonNumber !== undefined &&
+    selectedSeason.IndexNumber === speculativeSeasonNumber
+      ? speculativeQuery.data
+      : undefined;
+
+  const {
+    data: episodesById,
+    isPending: isPendingById,
+    isLoading: episodesLoadingById,
+  } = useQuery({
+    // Online, the episode page's strip reads this same entry
+    queryKey: isOffline
+      ? ["episodes", item.Id, selectedSeasonNumber, isOffline, offlineRevision]
+      : seasonEpisodesQueryKey(item.Id, effectiveSeasonId),
+    queryFn: async (context) => {
+      if (isOffline) {
+        return getDownloadedEpisodesForSeason(
+          getDownloadedItems(),
+          item.Id!,
+          selectedSeasonNumber!,
+        );
+      }
+
+      if (!api || !user?.Id || !item.Id || !effectiveSeasonId) {
+        return [];
+      }
+
+      return fetchSeasonEpisodes({
+        api,
+        userId: user.Id,
+        seriesId: item.Id,
+        seasonId: effectiveSeasonId,
+        // Switching season, or leaving the page, cancels a list still on
+        // its way
+        signal: context.signal,
+      });
+    },
+    initialData: seededSpeculativeData,
+    initialDataUpdatedAt: seededSpeculativeData
+      ? speculativeQuery.dataUpdatedAt
+      : undefined,
+    staleTime: isOffline ? Infinity : Freshness.detail,
+    enabled: isOffline
+      ? !!item.Id && selectedSeasonNumber !== null
+      : !!api &&
+        !!user?.Id &&
+        !!item.Id &&
+        !!effectiveSeasonId &&
+        !waitingOnSpeculative,
+  });
+
+  // While `seasons` is still pending, only display a non-empty speculative
+  // result so a show starting on Season 0 or Season 2 never flashes an empty
+  // state before falling back to its real first season.
+  const usableSpeculativeEpisodes =
+    speculativeEnabled && speculativeQuery.data
+      ? !seasonsPending
+        ? selectedSeason &&
+          speculativeSeasonNumber !== undefined &&
+          selectedSeason.IndexNumber === speculativeSeasonNumber
+          ? speculativeQuery.data
+          : undefined
+        : speculativeQuery.data.length > 0
+          ? speculativeQuery.data
+          : undefined
+      : undefined;
+
+  const episodes = episodesById ?? usableSpeculativeEpisodes;
+  const isPending =
+    episodes !== undefined
+      ? false
+      : waitingOnSpeculative
+        ? true
+        : isPendingById;
+  const episodesLoading =
+    episodesLoadingById || (speculativeEnabled && speculativeQuery.isLoading);
 
   // The list (and the page head it carries) is rebuilt when the viewer moves
   // from one season to another, which opens the new season at the top. It is
   // not rebuilt when the first season becomes known: keying the list on the
   // season id alone built the whole head twice on every visit, once while the
   // season list was loading and again when it arrived.
-  const shownSeason = isOffline ? selectedSeasonNumber : selectedSeasonId;
+  const shownSeason = isOffline ? selectedSeasonNumber : effectiveSeasonId;
   const [listSeason, setListSeason] = useState({
     season: shownSeason,
     switches: 0,
@@ -273,10 +481,24 @@ export const SeasonPicker: React.FC<Props> = ({
   const seasonSettled = isSeasonSettled({
     seasonsPending,
     seasonCount: sortedSeasons.length,
-    seasonChosen: seasonIndex !== undefined,
+    seasonChosen:
+      !!selectedSeason ||
+      rememberedSeason !== undefined ||
+      requestedSeason !== undefined ||
+      !!requestedSeasonId,
     seasonFound: shownSeason !== null,
     episodesPending: isPending,
   });
+
+  // The show page is complete once BOTH real show details (`seasonActionsReady`)
+  // AND the visible season's episodes (or settled empty/failed season) are here.
+  useNavTimingStage(
+    "series",
+    item.Id,
+    "full",
+    Boolean(seasonActionsReady && (episodes || seasonSettled)),
+  );
+
   // An effect runs after the commit that put the episode rows on screen
   useEffect(() => {
     if (seasonSettled) onSeasonShown?.();
@@ -325,175 +547,200 @@ export const SeasonPicker: React.FC<Props> = ({
     ),
     [currentEpisodeId, pillColumnWidth],
   );
-  const header = (
-    <View>
-      <NearScreenAnchor anchor={nearScreen.anchor} />
-      <Animated.View
-        style={[
-          { height: 210, backgroundColor: NeonBoard.stage },
-          backdropStyle,
-        ]}
-      >
-        {headerImage}
-      </Animated.View>
-      <View style={{ marginTop: -40 }}>
-        <LinearGradient
-          colors={Scrims.backdrop}
-          locations={Scrims.backdropLocations}
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: -170,
-            height: 210,
-          }}
-        />
-        <View
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: 40,
-            bottom: 0,
-            backgroundColor: NeonBoard.stage,
-          }}
-        />
-        {pageHeader}
-        <SectionHeader title={t("item_card.seasons")} accent={NeonBoard.show} />
-        <View
-          className='flex flex-row items-center'
-          style={{ paddingLeft: Sizes.gutter, paddingRight: 4, gap: 8 }}
+
+  const openSeasonMenu = useCallback(() => {
+    showModal(
+      <NeonListMenu
+        title={t("item_card.seasons")}
+        accent={NeonBoard.show}
+        options={sortedSeasons.map((season) => ({
+          value: season.Id ?? String(season.IndexNumber),
+          title:
+            season.Name || `${t("item_card.season")} ${season.IndexNumber}`,
+        }))}
+        selection={selectedSeason?.Id ?? String(selectedSeason?.IndexNumber)}
+        onSelect={(value) => {
+          const season = sortedSeasons.find(
+            (s) => (s.Id ?? String(s.IndexNumber)) === value,
+          );
+          if (season) selectSeason(season);
+        }}
+        onClose={hideModal}
+      />,
+      { menu: true },
+    );
+  }, [showModal, hideModal, t, sortedSeasons, selectedSeason, selectSeason]);
+
+  const header = useMemo(
+    () => (
+      <View>
+        <NearScreenAnchor anchor={nearScreen.anchor} />
+        <Animated.View
+          style={[
+            { height: 210, backgroundColor: NeonBoard.stage },
+            backdropStyle,
+          ]}
         >
-          {/* One trigger in place of the horizontal chip strip. With 18
-            seasons the strip scrolled under the download and played icons
-            and clipped whichever chips sat beneath them; a single trigger
-            has a fixed width and never reaches them. It opens the list
-            menu WeaselTV uses for playlists and groups. */}
-          <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-            <TouchableOpacity
-              accessibilityRole='button'
-              accessibilityLabel={t("item_card.seasons")}
-              disabled={sortedSeasons.length === 0}
-              onPress={() =>
-                showModal(
-                  <NeonListMenu
-                    title={t("item_card.seasons")}
-                    accent={NeonBoard.show}
-                    options={sortedSeasons.map((season) => ({
-                      value: season.Id ?? String(season.IndexNumber),
-                      title:
-                        season.Name ||
-                        `${t("item_card.season")} ${season.IndexNumber}`,
-                    }))}
-                    selection={
-                      selectedSeason?.Id ?? String(selectedSeason?.IndexNumber)
-                    }
-                    onSelect={(value) => {
-                      const season = sortedSeasons.find(
-                        (s) => (s.Id ?? String(s.IndexNumber)) === value,
-                      );
-                      if (season) selectSeason(season);
-                    }}
-                    onClose={hideModal}
-                  />,
-                  { menu: true },
-                )
-              }
-            >
-              {/* Styled like the TV's season tabs: the chosen season in
-                  red on the dark backing the TV puts behind buttons */}
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  height: Sizes.chip,
-                  paddingLeft: 11,
-                  paddingRight: 8,
-                  borderWidth: 1,
-                  borderColor: NeonBoard.show,
-                  backgroundColor: "rgba(0,0,0,0.8)",
-                  opacity: sortedSeasons.length === 0 ? 0.5 : 1,
-                }}
-              >
-                <Text
-                  variant='chip'
-                  allowFontScaling={false}
-                  numberOfLines={1}
-                  style={{ color: NeonBoard.show, maxWidth: 200 }}
-                >
-                  {selectedSeason
-                    ? selectedSeason.Name ||
-                      `${t("item_card.season")} ${selectedSeason.IndexNumber}`
-                    : t("item_card.seasons")}
-                </Text>
-                <Feather name='chevron-down' size={16} color={NeonBoard.show} />
-              </View>
-            </TouchableOpacity>
-          </View>
-          {episodes?.length && !isOffline && seasonActionsReady ? (
-            <View className='flex flex-row items-center' style={{ gap: 4 }}>
-              <DownloadItems
-                title={t("item_card.download.download_season")}
-                items={episodes || []}
-                MissingDownloadIconComponent={() => (
-                  <HeaderIcon
-                    name='downloads'
-                    size={20}
-                    tintColor={NeonBoard.mid}
-                  />
-                )}
-                DownloadedIconComponent={() => (
-                  <HeaderIcon
-                    name='downloaded'
-                    tintColor={NeonBoard.green}
-                    size={20}
-                  />
-                )}
-              />
-              <PlayedStatus items={episodes || []} />
-            </View>
-          ) : null}
-        </View>
-        <View style={{ marginTop: 10 }}>
-          {/* Sweeps while a request is under way. A season list that failed
-              leaves the episodes un-asked-for ("pending" for good), which
-              must not read as loading. */}
-          <LoadingLine
-            accent={NeonBoard.show}
-            active={seasonsLoading || episodesLoading}
+          {headerImage}
+        </Animated.View>
+        <View style={{ marginTop: -40 }}>
+          <LinearGradient
+            colors={Scrims.backdrop}
+            locations={Scrims.backdropLocations}
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: -170,
+              height: 210,
+            }}
           />
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 40,
+              bottom: 0,
+              backgroundColor: NeonBoard.stage,
+            }}
+          />
+          {pageHeader}
+          <SectionHeader
+            title={t("item_card.seasons")}
+            accent={NeonBoard.show}
+          />
+          <View
+            className='flex flex-row items-center'
+            style={{ paddingLeft: Sizes.gutter, paddingRight: 4, gap: 8 }}
+          >
+            {/* One trigger in place of the horizontal chip strip. With 18
+              seasons the strip scrolled under the download and played icons
+              and clipped whichever chips sat beneath them; a single trigger
+              has a fixed width and never reaches them. It opens the list
+              menu WeaselTV uses for playlists and groups. */}
+            <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
+              <TouchableOpacity
+                accessibilityRole='button'
+                accessibilityLabel={t("item_card.seasons")}
+                disabled={sortedSeasons.length === 0}
+                onPress={openSeasonMenu}
+              >
+                {/* Styled like the TV's season tabs: the chosen season in
+                    red on the dark backing the TV puts behind buttons */}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    height: Sizes.chip,
+                    paddingLeft: 11,
+                    paddingRight: 8,
+                    borderWidth: 1,
+                    borderColor: NeonBoard.show,
+                    backgroundColor: "rgba(0,0,0,0.8)",
+                    opacity: sortedSeasons.length === 0 ? 0.5 : 1,
+                  }}
+                >
+                  <Text
+                    variant='chip'
+                    allowFontScaling={false}
+                    numberOfLines={1}
+                    style={{ color: NeonBoard.show, maxWidth: 200 }}
+                  >
+                    {selectedSeason
+                      ? selectedSeason.Name ||
+                        `${t("item_card.season")} ${selectedSeason.IndexNumber}`
+                      : t("item_card.seasons")}
+                  </Text>
+                  <Feather
+                    name='chevron-down'
+                    size={16}
+                    color={NeonBoard.show}
+                  />
+                </View>
+              </TouchableOpacity>
+            </View>
+            {episodes?.length && !isOffline && seasonActionsReady ? (
+              <View className='flex flex-row items-center' style={{ gap: 4 }}>
+                <DownloadItems
+                  title={t("item_card.download.download_season")}
+                  items={episodes}
+                  MissingDownloadIconComponent={SeasonMissingDownloadIcon}
+                  DownloadedIconComponent={SeasonDownloadedIcon}
+                />
+                <PlayedStatus items={episodes} />
+              </View>
+            ) : null}
+          </View>
+          <View style={{ marginTop: 10 }}>
+            {/* Sweeps while a request is under way. A season list that failed
+                leaves the episodes un-asked-for ("pending" for good), which
+                must not read as loading. */}
+            <LoadingLine
+              accent={NeonBoard.show}
+              active={seasonsLoading || episodesLoading}
+            />
+          </View>
         </View>
       </View>
-    </View>
+    ),
+    [
+      nearScreen.anchor,
+      backdropStyle,
+      headerImage,
+      pageHeader,
+      t,
+      sortedSeasons.length,
+      openSeasonMenu,
+      selectedSeason,
+      episodes,
+      isOffline,
+      seasonActionsReady,
+      seasonsLoading,
+      episodesLoading,
+    ],
   );
+
+  const footerElement = useMemo(
+    () => (pageFooter ? <View>{pageFooter}</View> : null),
+    [pageFooter],
+  );
+
+  const emptyElement = useMemo(
+    () =>
+      !isPending && !seasonsPending ? (
+        <View style={{ paddingHorizontal: Sizes.gutter, paddingVertical: 16 }}>
+          <Text variant='meta' muted>
+            {t("item_card.no_episodes_for_this_season")}
+          </Text>
+        </View>
+      ) : null,
+    [isPending, seasonsPending, t],
+  );
+
+  const listContentStyle = useMemo(
+    () => ({ paddingBottom: insets.bottom + 32 }),
+    [insets.bottom],
+  );
+
   return (
     <View style={{ flex: 1 }}>
       <NearScreenProvider value={nearScreen.value}>
         <AnimatedEpisodes
           key={listSeason.switches}
           data={isPending ? [] : (episodes ?? [])}
-          keyExtractor={(episode) => episode.Id!}
+          keyExtractor={episodeKeyExtractor}
           renderItem={renderEpisode}
           extraData={pillColumnWidth}
           ListHeaderComponent={header}
-          ListFooterComponent={pageFooter ? <View>{pageFooter}</View> : null}
-          ListEmptyComponent={
-            !isPending ? (
-              <View
-                style={{ paddingHorizontal: Sizes.gutter, paddingVertical: 16 }}
-              >
-                <Text variant='meta' muted>
-                  {t("item_card.no_episodes_for_this_season")}
-                </Text>
-              </View>
-            ) : null
-          }
+          ListFooterComponent={footerElement}
+          ListEmptyComponent={emptyElement}
           drawDistance={128}
           onScroll={onScroll}
           onContentSizeChange={nearScreen.onContentSizeChange}
           scrollEventThrottle={16}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+          contentContainerStyle={listContentStyle}
         />
       </NearScreenProvider>
     </View>

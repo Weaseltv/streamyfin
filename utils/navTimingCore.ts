@@ -1,5 +1,36 @@
 /** Page types whose opening time is logged. */
-export type NavTimingKind = "series" | "item" | "collection" | "library";
+export type NavTimingKind =
+  | "home-cold"
+  | "home"
+  | "home-switch"
+  | "profile-chooser"
+  | "profile-pin"
+  | "login-connect"
+  | "login-approve"
+  | "series"
+  | "item"
+  | "collection"
+  | "library"
+  | "libraries"
+  | "search"
+  | "search-query"
+  | "favorites"
+  | "requests"
+  | "jellyseerr"
+  | "person"
+  | "jellyseerr-person"
+  | "settings"
+  | "settings-playback"
+  | "settings-audio"
+  | "settings-appearance"
+  | "settings-hide-libraries"
+  | "settings-logs"
+  | "downloads"
+  | "sessions"
+  | "livetv"
+  | "livetv-guide"
+  | "livetv-channels"
+  | "quick-connect-scan";
 
 /**
  * `content`: the page first shows something of its own (a title, a head).
@@ -42,27 +73,32 @@ export function createNavTiming({
     emit(parts.join(" "));
   };
 
+  const tapAt = (kind: NavTimingKind, id: string, at: number) => {
+    // A repeated tap on the same card is dropped by navigation: the page
+    // being opened is still the first tap's
+    if (
+      pending &&
+      pending.kind === kind &&
+      pending.id === id &&
+      pending.content === undefined &&
+      now() - pending.at < 1000
+    )
+      return;
+    // A page left before it finished still reports what it reached
+    if (pending) report(pending);
+    pending = { kind, id, at };
+  };
+
   return {
     tap(kind: NavTimingKind, id: string) {
-      // A repeated tap on the same card is dropped by navigation: the page
-      // being opened is still the first tap's
-      if (
-        pending &&
-        pending.kind === kind &&
-        pending.id === id &&
-        pending.content === undefined &&
-        now() - pending.at < 1000
-      )
-        return;
-      // A page left before it finished still reports what it reached
-      if (pending) report(pending);
-      pending = { kind, id, at: now() };
+      tapAt(kind, id, now());
     },
+    tapAt,
     stage(kind: NavTimingKind, id: string, stage: NavTimingStage) {
       const entry = pending;
       if (!entry || entry.kind !== kind || entry.id !== id) return;
       if (entry[stage] !== undefined) return;
-      const elapsed = Math.round(now() - entry.at);
+      const elapsed = Math.max(0, Math.round(now() - entry.at));
       if (elapsed > staleAfterMs) {
         report(entry);
         pending = null;

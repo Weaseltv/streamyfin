@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -31,17 +32,35 @@ interface GlobalModalState {
   options?: ModalOptions;
 }
 
-interface GlobalModalContextType {
+interface GlobalModalActions {
   showModal: (content: ReactNode, options?: ModalOptions) => void;
   hideModal: () => void;
+}
+
+interface GlobalModalContextType extends GlobalModalActions {
   isVisible: boolean;
   modalState: GlobalModalState;
   modalRef: React.RefObject<BottomSheetModal | null>;
 }
 
+const GlobalModalActionsContext = createContext<GlobalModalActions | undefined>(
+  undefined,
+);
+
 const GlobalModalContext = createContext<GlobalModalContextType | undefined>(
   undefined,
 );
+
+/** Stable modal actions that never re-render when a sheet opens or closes. */
+export const useGlobalModalActions = (): GlobalModalActions => {
+  const context = useContext(GlobalModalActionsContext);
+  if (!context) {
+    throw new Error(
+      "useGlobalModalActions must be used within GlobalModalProvider",
+    );
+  }
+  return context;
+};
 
 export const useGlobalModal = () => {
   const context = useContext(GlobalModalContext);
@@ -101,19 +120,29 @@ export const GlobalModalProvider: React.FC<GlobalModalProviderProps> = ({
     return () => subscription.remove();
   }, [isVisible, hideModal]);
 
-  const value = {
-    showModal,
-    hideModal,
-    isVisible,
-    modalState,
-    modalRef,
-  };
+  const actions = useMemo<GlobalModalActions>(
+    () => ({ showModal, hideModal }),
+    [showModal, hideModal],
+  );
+
+  const value = useMemo<GlobalModalContextType>(
+    () => ({
+      showModal,
+      hideModal,
+      isVisible,
+      modalState,
+      modalRef,
+    }),
+    [showModal, hideModal, isVisible, modalState],
+  );
 
   return (
-    <GlobalModalContext.Provider value={value}>
-      {children}
-    </GlobalModalContext.Provider>
+    <GlobalModalActionsContext.Provider value={actions}>
+      <GlobalModalContext.Provider value={value}>
+        {children}
+      </GlobalModalContext.Provider>
+    </GlobalModalActionsContext.Provider>
   );
 };
 
-export type { GlobalModalContextType, ModalOptions };
+export type { GlobalModalActions, GlobalModalContextType, ModalOptions };

@@ -1,15 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BottomSheetView } from "@gorhom/bottom-sheet";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Platform, TouchableOpacity, View } from "react-native";
 import Animated, {
   Easing,
   interpolate,
-  useAnimatedReaction,
   useAnimatedStyle,
-  useDerivedValue,
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
@@ -21,7 +19,7 @@ import { usePlayMedia } from "@/hooks/usePlayMedia";
 import { getDownloadedItemById } from "@/providers/Downloads/database";
 import { useGlobalModal } from "@/providers/GlobalModalProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting } from "@/utils/atoms/settings";
 import type { PlayRequest } from "@/utils/nativePlayer/playRequest";
 import { formatDuration, runtimeTicksToMinutes } from "@/utils/time";
 import { Button } from "./Button";
@@ -41,6 +39,56 @@ interface Props extends React.ComponentProps<typeof TouchableOpacity> {
 const ANIMATION_DURATION = 500;
 const MIN_PLAYBACK_WIDTH = 15;
 
+/**
+ * Mounted ONLY when an item actually has resume progress (`positionTicks > 0`)
+ * so unwatched items pay zero Reanimated shared values, animations, or timers.
+ */
+const PlayProgressFill: React.FC<{ targetPercent: number }> = ({
+  targetPercent,
+}) => {
+  const startWidth = useSharedValue(0);
+  const targetWidth = useSharedValue(targetPercent);
+  const widthProgress = useSharedValue(0);
+
+  useEffect(() => {
+    targetWidth.value = targetPercent;
+    widthProgress.value = 0;
+    widthProgress.value = withTiming(1, {
+      duration: ANIMATION_DURATION,
+      easing: Easing.bezier(0.7, 0, 0.3, 1.0),
+    });
+    const settle = setTimeout(() => {
+      startWidth.value = targetPercent;
+    }, ANIMATION_DURATION);
+    return () => {
+      clearTimeout(settle);
+    };
+  }, [targetPercent, startWidth, targetWidth, widthProgress]);
+
+  const animatedWidthStyle = useAnimatedStyle(() => ({
+    width: `${interpolate(
+      widthProgress.value,
+      [0, 1],
+      [startWidth.value, targetWidth.value],
+    )}%`,
+  }));
+
+  return (
+    <Animated.View
+      style={[
+        animatedWidthStyle,
+        {
+          position: "absolute",
+          left: 0,
+          top: 0,
+          bottom: 0,
+          backgroundColor: "rgba(5,6,8,0.18)",
+        },
+      ]}
+    />
+  );
+};
+
 export const PlayButton: React.FC<Props> = ({
   item,
   selectedOptions,
@@ -48,12 +96,7 @@ export const PlayButton: React.FC<Props> = ({
   const isOffline = useOfflineMode();
   const { t } = useTranslation();
   const { showModal, hideModal } = useGlobalModal();
-
-  const startWidth = useSharedValue(0);
-  const targetWidth = useSharedValue(0);
-  const widthProgress = useSharedValue(0);
-  const [pillWidth, setPillWidth] = useState(0);
-  const { settings } = useSettings();
+  const showResumeDialog = useSetting("showResumeDialog");
   const lightHapticFeedback = useHaptic("light");
   const playMedia = usePlayMedia();
 
@@ -203,7 +246,7 @@ export const PlayButton: React.FC<Props> = ({
     // to resume or restart instead of silently resuming. Users can turn the
     // prompt off in settings, in which case playback resumes right away.
     const progressTicks = item.UserData?.PlaybackPositionTicks ?? 0;
-    if (progressTicks > 0 && !settings.showResumeDialog) {
+    if (progressTicks > 0 && !showResumeDialog) {
       void startPlayback(progressTicks);
       return;
     }
@@ -233,58 +276,19 @@ export const PlayButton: React.FC<Props> = ({
     }
 
     void startPlayback(0);
-  }, [item, lightHapticFeedback, startPlayback, t, settings.showResumeDialog]);
-
-  const derivedTargetWidth = useDerivedValue(() => {
-    if (!item?.RunTimeTicks) return 0;
-    const userData = item.UserData;
-    if (userData?.PlaybackPositionTicks) {
-      return userData.PlaybackPositionTicks > 0
-        ? Math.max(
-            (userData.PlaybackPositionTicks / item.RunTimeTicks) * 100,
-            MIN_PLAYBACK_WIDTH,
-          )
-        : 0;
-    }
-    return 0;
-  }, [item]);
-
-  useAnimatedReaction(
-    () => derivedTargetWidth.value,
-    (newWidth) => {
-      targetWidth.value = newWidth;
-      widthProgress.value = 0;
-      widthProgress.value = withTiming(1, {
-        duration: ANIMATION_DURATION,
-        easing: Easing.bezier(0.7, 0, 0.3, 1.0),
-      });
-    },
-    [item],
-  );
-
-  useEffect(() => {
-    const settle = setTimeout(() => {
-      startWidth.value = targetWidth.value;
-    }, ANIMATION_DURATION);
-
-    return () => {
-      clearTimeout(settle);
-    };
-  }, [item]);
-
-  const animatedWidthStyle = useAnimatedStyle(() => ({
-    width: `${interpolate(
-      widthProgress.value,
-      [0, 1],
-      [startWidth.value, targetWidth.value],
-    )}%`,
-  }));
+  }, [item, lightHapticFeedback, startPlayback, t, showResumeDialog]);
 
   const accent = typeAccent(item);
   const positionTicks = item?.UserData?.PlaybackPositionTicks || 0;
-  const remaining = runtimeTicksToMinutes(
-    (item?.RunTimeTicks || 0) - positionTicks,
-  );
+  const runtimeTicks = item?.RunTimeTicks || 0;
+  const targetPercent =
+    positionTicks > 0 && runtimeTicks > 0
+      ? Math.min(
+          100,
+          Math.max((positionTicks / runtimeTicks) * 100, MIN_PLAYBACK_WIDTH),
+        )
+      : 0;
+  const remaining = runtimeTicksToMinutes(runtimeTicks - positionTicks);
   const label =
     positionTicks > 0
       ? t("item.resume_left", { time: remaining })
@@ -298,7 +302,6 @@ export const PlayButton: React.FC<Props> = ({
       onPress={onPress}
       activeOpacity={0.85}
       className='relative flex-1'
-      onLayout={(e) => setPillWidth(e.nativeEvent.layout.width)}
       style={[
         {
           height: Sizes.button,
@@ -311,20 +314,7 @@ export const PlayButton: React.FC<Props> = ({
       ]}
     >
       {/* Watched progress: a darker run from the left edge. */}
-      {pillWidth > 0 && (
-        <Animated.View
-          style={[
-            animatedWidthStyle,
-            {
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              backgroundColor: "rgba(5,6,8,0.18)",
-            },
-          ]}
-        />
-      )}
+      {targetPercent > 0 && <PlayProgressFill targetPercent={targetPercent} />}
       <View className='flex flex-row items-center' style={{ gap: 10 }}>
         <Ionicons name='play' size={18} color={NeonBoard.onAccent} />
         <Text

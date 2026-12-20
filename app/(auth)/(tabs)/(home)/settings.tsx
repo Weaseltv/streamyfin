@@ -1,6 +1,10 @@
+import type { PublicSystemInfo } from "@jellyfin/sdk/lib/generated-client/models";
+import { getLocalizationApi, getSystemApi } from "@jellyfin/sdk/lib/utils/api";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { t } from "i18next";
 import { useAtomValue } from "jotai";
-import { Platform } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { InteractionManager, Platform } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
 import { ListGroup } from "@/components/list/ListGroup";
 import { ListItem } from "@/components/list/ListItem";
@@ -13,24 +17,136 @@ import { UserGuideSection } from "@/components/settings/UserGuideSection";
 import { UserInfo } from "@/components/settings/UserInfo";
 import { sectionAccent } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
-import { useRequestUpdatesSetting } from "@/hooks/useRequestStatus";
-import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
+import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { notificationPermissionAtom } from "@/utils/atoms/requestPush";
-import { requestsTabVisibleAtom } from "@/utils/atoms/requestStatus";
+import {
+  requestQueueAtom,
+  requestsTabVisibleAtom,
+} from "@/utils/atoms/requestStatus";
+import { useSetting } from "@/utils/atoms/settings";
+import { storage } from "@/utils/mmkv";
+import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
+import {
+  journalsEqual,
+  setEnabled,
+  writeJournal,
+} from "@/utils/requestStatus/journal";
+import {
+  readUpdatesEnabled,
+  writeUpdatesEnabled,
+} from "@/utils/requestStatus/native/runtime";
+import { accountKey } from "@/utils/requestStatus/session";
+import { store } from "@/utils/store";
 
 // TV-specific settings component
 const SettingsTV = Platform.isTV ? require("./settings.tv").default : null;
 
 const ACCENT = sectionAccent("settings");
+const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+
+function RequestNotificationsControls() {
+  const user = useAtomValue(userAtom);
+  const jellyseerrServerUrl = useSetting("jellyseerrServerUrl");
+  const permission = useAtomValue(notificationPermissionAtom);
+  const account = accountKey(user?.Id, jellyseerrServerUrl);
+  const [updatesEnabled, setLocal] = useState(() =>
+    readUpdatesEnabled(account),
+  );
+
+  useEffect(() => setLocal(readUpdatesEnabled(account)), [account]);
+
+  const setUpdatesEnabled = useCallback(
+    (next: boolean) => {
+      if (!account) return;
+      writeUpdatesEnabled(account, next);
+      setLocal(next);
+      // Off turns pending updates into acknowledged ones; the badge still counts.
+      store.set(requestQueueAtom, (q) => {
+        if (!q.verified || !q.scopeKey) return q;
+        const journal = setEnabled(q.journal, next);
+        if (journalsEqual(journal, q.journal)) return q;
+        writeJournal(storage, q.scopeKey, journal);
+        return { ...q, journal };
+      });
+    },
+    [account],
+  );
+
+  return (
+    // Phones only (never a kid profile): the request update card and, from pull request 7,
+    // phone notifications (plan 5.9). Stored per account; off acknowledges pending updates.
+    <ListGroup title={t("request_status.settings.group")} accent={ACCENT}>
+      <ListItem
+        title={t("request_status.settings.notifications")}
+        subtitle={t("request_status.settings.notifications_subtitle")}
+      >
+        <SettingSwitch
+          value={updatesEnabled}
+          onValueChange={setUpdatesEnabled}
+        />
+      </ListItem>
+      {updatesEnabled && permission === false ? (
+        <ListItem
+          title={t("request_status.settings.permission_off")}
+          subtitleColor='red'
+        />
+      ) : null}
+    </ListGroup>
+  );
+}
+
+function RequestNotificationsSection() {
+  const requestsVisible = useAtomValue(requestsTabVisibleAtom);
+  if (!requestsVisible) return null;
+  return <RequestNotificationsControls />;
+}
 
 // Mobile settings component
 function SettingsMobile() {
   const router = useRouter();
-  const requestsVisible = useAtomValue(requestsTabVisibleAtom);
-  const permission = useAtomValue(notificationPermissionAtom);
-  const [updatesEnabled, setUpdatesEnabled] = useRequestUpdatesSetting();
+  const queryClient = useQueryClient();
+  const api = useAtomValue(apiAtom);
+  const isOffline = useOfflineMode();
+  const [showBelowFold, setShowBelowFold] = useState(() => Platform.isTV);
 
-  useSetPageAccent(ACCENT);
+  useNavTimingStage("settings", "hub", "content", true);
+  useNavTimingStage("settings", "hub", "full", true);
+
+  useEffect(() => {
+    if (showBelowFold) return;
+    const raf = requestAnimationFrame(() => setShowBelowFold(true));
+    return () => cancelAnimationFrame(raf);
+  }, [showBelowFold]);
+
+  // Idle-prefetch cultures and serverInfo while the member is on the Settings
+  // hub so Audio & Subtitles opens with `isReady === true` at 0ms.
+  useEffect(() => {
+    if (!api || isOffline || !onlineManager.isOnline()) return;
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (cancelled) return;
+      void queryClient.prefetchQuery({
+        queryKey: ["cultures"],
+        queryFn: async ({ signal }) => {
+          const res = await getLocalizationApi(api).getCultures({ signal });
+          return res.data;
+        },
+        staleTime: TWELVE_HOURS_MS,
+      });
+      void queryClient.prefetchQuery({
+        queryKey: ["jellyfin", "serverInfo"],
+        queryFn: async ({ signal }): Promise<PublicSystemInfo | null> => {
+          return (await getSystemApi(api).getPublicSystemInfo({ signal })).data;
+        },
+        staleTime: TWELVE_HOURS_MS,
+      });
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+    };
+  }, [api, isOffline, queryClient]);
 
   // The WeaselTV app's Settings (owner mockup, 2026-12-03): Help, Quick
   // Connect, the Status card, then the settings, Storage, About and Log out.
@@ -47,19 +163,28 @@ function SettingsMobile() {
 
       <ListGroup title={t("home.settings.categories.title")} accent={ACCENT}>
         <ListItem
-          onPress={() => router.push("/settings/playback-controls/page")}
+          onPress={() => {
+            markNavStart("settings-playback", "page");
+            router.push("/settings/playback-controls/page");
+          }}
           icon='play-circle-outline'
           showArrow
           title={t("home.settings.playback_controls.title")}
         />
         <ListItem
-          onPress={() => router.push("/settings/audio-subtitles/page")}
+          onPress={() => {
+            markNavStart("settings-audio", "page");
+            router.push("/settings/audio-subtitles/page");
+          }}
           icon='chatbox-ellipses-outline'
           showArrow
           title={t("home.settings.audio_subtitles.title")}
         />
         <ListItem
-          onPress={() => router.push("/settings/appearance/page")}
+          onPress={() => {
+            markNavStart("settings-appearance", "page");
+            router.push("/settings/appearance/page");
+          }}
           icon='text-outline'
           showArrow
           title={t("home.settings.appearance.title")}
@@ -69,38 +194,25 @@ function SettingsMobile() {
             deep-links straight to the Streamystats plugin page, and the
             first-launch intro still shows itself via hasShownIntro. */}
         <ListItem
-          onPress={() => router.push("/settings/logs/page")}
+          onPress={() => {
+            markNavStart("settings-logs", "page");
+            router.push("/settings/logs/page");
+          }}
           icon='list-outline'
           showArrow
           title={t("home.settings.logs.logs_title")}
         />
       </ListGroup>
 
-      {requestsVisible && (
-        // Phones only (never a kid profile): the request update card and, from pull request 7,
-        // phone notifications (plan 5.9). Stored per account; off acknowledges pending updates.
-        <ListGroup title={t("request_status.settings.group")} accent={ACCENT}>
-          <ListItem
-            title={t("request_status.settings.notifications")}
-            subtitle={t("request_status.settings.notifications_subtitle")}
-          >
-            <SettingSwitch
-              value={updatesEnabled}
-              onValueChange={setUpdatesEnabled}
-            />
-          </ListItem>
-          {updatesEnabled && permission === false ? (
-            <ListItem
-              title={t("request_status.settings.permission_off")}
-              subtitleColor='red'
-            />
-          ) : null}
-        </ListGroup>
+      {showBelowFold && (
+        <>
+          <RequestNotificationsSection />
+
+          <StorageSettings />
+
+          <UserInfo accent={ACCENT} />
+        </>
       )}
-
-      <StorageSettings />
-
-      <UserInfo accent={ACCENT} />
     </SettingsScrollPage>
   );
 }

@@ -10,7 +10,7 @@ import { useFavorite } from "@/hooks/useFavorite";
 import { useMarkAsPlayed } from "@/hooks/useMarkAsPlayed";
 import { usePlayMedia } from "@/hooks/usePlayMedia";
 import { useShuffleQueue } from "@/hooks/useShuffleQueue";
-import { useDownload } from "@/providers/DownloadProvider";
+import { useDownloadActions } from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useDismissedNextUp } from "@/utils/atoms/dismissedNextUp";
 import {
@@ -89,7 +89,7 @@ function ItemActionSheet({
   );
   // The server's Watchlist state, read when the menu opens (see below).
   const serverIsFavorite = useRef<boolean | undefined>(undefined);
-  const { deleteFile } = useDownload();
+  const { deleteFile } = useDownloadActions();
   const { dismiss: dismissSeriesFromNextUp } = useDismissedNextUp();
   const router = useRouter();
   const playMedia = usePlayMedia();

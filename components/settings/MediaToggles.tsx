@@ -1,13 +1,15 @@
+import { useAtomValue } from "jotai";
 import type React from "react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewProps } from "react-native";
-import {
-  DropdownTrigger,
-  PlatformDropdown,
-} from "@/components/PlatformDropdown";
+import { PlatformDropdown } from "@/components/PlatformDropdown";
 import DisabledSetting from "@/components/settings/DisabledSetting";
-import { useSettings } from "@/utils/atoms/settings";
+import {
+  pluginSettingsAtom,
+  useSetting,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
@@ -42,7 +44,10 @@ interface Props extends ViewProps {}
 export const MediaToggles: React.FC<Props> = ({ ...props }) => {
   const { t } = useTranslation();
 
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const forwardSkipTime = useSetting("forwardSkipTime");
+  const rewindSkipTime = useSetting("rewindSkipTime");
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
+  const updateSettings = useUpdateSettings();
 
   const disabled = useMemo(
     () =>
@@ -57,51 +62,49 @@ export const MediaToggles: React.FC<Props> = ({ ...props }) => {
   const secondsLabel = (count: number) =>
     t("home.settings.media_controls.seconds_count", { count });
 
-  const forwardOptions = useMemo(
+  const getForwardGroups = useCallback(
     () => [
       {
         options: stepPickerValues(
           SKIP_MIN,
           SKIP_MAX,
           SKIP_STEP,
-          settings?.forwardSkipTime,
+          forwardSkipTime,
         ).map((seconds) => ({
           type: "radio" as const,
           label: t("home.settings.media_controls.seconds_count", {
             count: seconds,
           }),
           value: seconds,
-          selected: seconds === settings?.forwardSkipTime,
+          selected: seconds === forwardSkipTime,
           onPress: () => updateSettings({ forwardSkipTime: seconds }),
         })),
       },
     ],
-    [settings?.forwardSkipTime, t, updateSettings],
+    [forwardSkipTime, t, updateSettings],
   );
 
-  const rewindOptions = useMemo(
+  const getRewindGroups = useCallback(
     () => [
       {
         options: stepPickerValues(
           SKIP_MIN,
           SKIP_MAX,
           SKIP_STEP,
-          settings?.rewindSkipTime,
+          rewindSkipTime,
         ).map((seconds) => ({
           type: "radio" as const,
           label: t("home.settings.media_controls.seconds_count", {
             count: seconds,
           }),
           value: seconds,
-          selected: seconds === settings?.rewindSkipTime,
+          selected: seconds === rewindSkipTime,
           onPress: () => updateSettings({ rewindSkipTime: seconds }),
         })),
       },
     ],
-    [settings?.rewindSkipTime, t, updateSettings],
+    [rewindSkipTime, t, updateSettings],
   );
-
-  if (!settings) return null;
 
   return (
     <DisabledSetting disabled={disabled} {...props}>
@@ -115,12 +118,8 @@ export const MediaToggles: React.FC<Props> = ({ ...props }) => {
               stepper it replaces couldn't be pressed. */}
           <View pointerEvents={forwardLocked ? "none" : "auto"}>
             <PlatformDropdown
-              groups={forwardOptions}
-              trigger={
-                <DropdownTrigger
-                  value={secondsLabel(settings.forwardSkipTime)}
-                />
-              }
+              getGroups={getForwardGroups}
+              triggerLabel={secondsLabel(forwardSkipTime)}
               title={t("home.settings.media_controls.forward_skip_length")}
             />
           </View>
@@ -133,12 +132,8 @@ export const MediaToggles: React.FC<Props> = ({ ...props }) => {
         >
           <View pointerEvents={rewindLocked ? "none" : "auto"}>
             <PlatformDropdown
-              groups={rewindOptions}
-              trigger={
-                <DropdownTrigger
-                  value={secondsLabel(settings.rewindSkipTime)}
-                />
-              }
+              getGroups={getRewindGroups}
+              triggerLabel={secondsLabel(rewindSkipTime)}
               title={t("home.settings.media_controls.rewind_length")}
             />
           </View>

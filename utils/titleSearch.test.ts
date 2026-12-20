@@ -6,8 +6,11 @@ import type {
 } from "@jellyfin/sdk/lib/generated-client/models";
 import axios, { type AxiosRequestConfig } from "axios";
 import {
+  loadBatchedIndexedTitles,
   loadIndexedTitles,
   loadTitleIndex,
+  MAX_MATCHES,
+  MAX_TYPOS,
   matchTitles,
   mergeSearchResults,
   parseTitleIndex,
@@ -179,7 +182,7 @@ describe("matchTitles", () => {
     expect(everything("M.")).toEqual([]);
   });
 
-  test("matches rank by tier, then key length, then name, at most 50", () => {
+  test("matches rank by tier, then key length, then name, at most 15", () => {
     const titles = [
       title("Zeta Mash"),
       title("Mash Up"),
@@ -197,10 +200,11 @@ describe("matchTitles", () => {
       "Zeta Mash",
     ]);
     const many = Array.from({ length: 80 }, (_, i) => title(`Mash ${i}`));
-    expect(matchTitles(many, "mash").Movie.matches).toHaveLength(50);
+    expect(MAX_MATCHES).toBe(15);
+    expect(matchTitles(many, "mash").Movie.matches).toHaveLength(15);
   });
 
-  test("typos rank by distance, then key length, then name, at most 10; only from a word start", () => {
+  test("typos rank by distance, then key length, then name, at most 5; only from a word start", () => {
     const titles = [
       title("Abcdefgxyj"),
       title("The Abcdefghxj"),
@@ -221,7 +225,8 @@ describe("matchTitles", () => {
     const many = Array.from({ length: 30 }, (_, i) =>
       title(`Interstelar ${i}`),
     );
-    expect(matchTitles(many, "interstellar").Movie.typos).toHaveLength(10);
+    expect(MAX_TYPOS).toBe(5);
+    expect(matchTitles(many, "interstellar").Movie.typos).toHaveLength(5);
   });
 
   test("remaining ties keep the index's sort-name order", () => {
@@ -449,10 +454,44 @@ describe("the title index", () => {
     expect(requests[0].getAll("ids").join(",")).toBe(
       "mash,hidden,aftermash,breaking",
     );
+    expect(requests[0].get("enableTotalRecordCount")).toBe("false");
+    expect(requests[0].get("imageTypeLimit")).toBe("1");
+    expect(requests[0].getAll("enableImageTypes")).toEqual([
+      "Primary",
+      "Backdrop",
+    ]);
     expect(await loadIndexedTitles(api, "member", [], [])).toEqual({
       matches: [],
       typos: [],
     });
     expect(requests).toHaveLength(1);
+  });
+
+  test("batches Movie, Series, and BoxSet index matches into one trimmed request", async () => {
+    const { api, requests } = server(() => ({
+      Items: [
+        { Id: "Movie:Spider-Man", Name: "Spider-Man", Type: "Movie" },
+        {
+          Id: "BoxSet:Spider-Man Collection",
+          Name: "Spider-Man Collection",
+          Type: "BoxSet",
+        },
+        { Id: "Series:M*A*S*H", Name: "M*A*S*H", Type: "Series" },
+      ],
+    }));
+    const found = matchTitles(LIBRARY, "spiderman");
+    const batched = await loadBatchedIndexedTitles(api, "member", found);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].get("enableTotalRecordCount")).toBe("false");
+    expect(requests[0].get("imageTypeLimit")).toBe("1");
+    expect(requests[0].getAll("enableImageTypes")).toEqual([
+      "Primary",
+      "Backdrop",
+    ]);
+    expect(batched.Movie.matches.map((i) => i.Name)).toEqual(["Spider-Man"]);
+    expect(batched.BoxSet.matches.map((i) => i.Name)).toEqual([
+      "Spider-Man Collection",
+    ]);
+    expect(batched.Series.matches).toEqual([]);
   });
 });

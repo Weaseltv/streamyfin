@@ -13,6 +13,11 @@ import { Button } from "@/components/Button";
 import { Input } from "@/components/common/Input";
 import { ServerUrlStatusText } from "@/components/common/ServerUrlStatusText";
 import { Text } from "@/components/common/Text";
+import {
+  getExpoCamera,
+  isIosCameraPermissionCached,
+  markIosCameraPermissionGranted,
+} from "@/components/settings/QuickConnectScanScreen";
 import { NeonBoard } from "@/constants/Colors";
 import { glowRule, Scrims, Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
@@ -34,53 +39,66 @@ interface ParsedPairingCode {
   code: string;
 }
 
-type ExpoCameraModule = typeof import("expo-camera");
-
-const ExpoCamera: ExpoCameraModule | null = Platform.isTV
-  ? null
-  : require("expo-camera");
-
 export const CompanionLoginScreen: React.FC = () => {
   const { t } = useTranslation();
   const router = useRouter();
   const [api] = useAtom(apiAtom);
   const [user] = useAtom(userAtom);
+  const ExpoCamera = getExpoCamera();
 
   const [screenState, setScreenState] = useState<ScreenState>(
     Platform.isTV ? "form" : "scanning",
   );
+  const [cameraPermissionGranted, setCameraPermissionGranted] = useState(() =>
+    isIosCameraPermissionCached(),
+  );
   const [pairingCode, setPairingCode] = useState<string>("");
-  const [serverUrl, setServerUrl] = useState("");
-  const [username, setUsername] = useState("");
+  const [serverUrl, setServerUrl] = useState(() => api?.basePath ?? "");
+  const [username, setUsername] = useState(() => user?.Name ?? "");
   const [password, setPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const serverResolver = useServerUrlResolver(jellyfinProbe);
 
-  // Pre-fill server URL and username from current session
+  // Sync server URL and username only if session values hydrate after mount
   useEffect(() => {
     if (api?.basePath) {
-      setServerUrl(api.basePath);
+      setServerUrl((prev) => (prev ? prev : api.basePath));
     }
-
     if (user?.Name) {
-      setUsername(user.Name);
+      setUsername((prev) => (prev ? prev : (user.Name ?? "")));
     }
   }, [api?.basePath, user?.Name]);
 
-  // Request camera permission
+  // Request camera permission (with mounted guard; Android waits before mounting CameraView)
   useEffect(() => {
     if (!ExpoCamera) return;
-
-    ExpoCamera.Camera.getCameraPermissionsAsync().then((response) => {
-      if (!response.granted) {
-        ExpoCamera.Camera.requestCameraPermissionsAsync().then((result) => {
-          if (!result.granted) {
-            setScreenState("no-permission");
-          }
-        });
+    let mounted = true;
+    const checkPermission = async () => {
+      try {
+        let permission = await ExpoCamera.Camera.getCameraPermissionsAsync();
+        if (!mounted) return;
+        if (!permission.granted) {
+          permission = await ExpoCamera.Camera.requestCameraPermissionsAsync();
+        }
+        if (!mounted) return;
+        markIosCameraPermissionGranted(permission.granted);
+        setCameraPermissionGranted(permission.granted);
+        if (!permission.granted) {
+          setScreenState("no-permission");
+        }
+      } catch {
+        if (mounted) {
+          markIosCameraPermissionGranted(false);
+          setCameraPermissionGranted(false);
+          setScreenState("no-permission");
+        }
       }
-    });
-  }, []);
+    };
+    void checkPermission();
+    return () => {
+      mounted = false;
+    };
+  }, [ExpoCamera]);
 
   const validateAndParseQR = useCallback(
     (data: string): ParsedPairingCode | null => {
@@ -499,20 +517,23 @@ export const CompanionLoginScreen: React.FC = () => {
 
   return (
     <View className='flex-1 bg-video items-center justify-center'>
-      {/* Camera full screen */}
-      <CameraView
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-        }}
-        onBarcodeScanned={handleBarCodeScanned}
-        barcodeScannerSettings={{
-          barcodeTypes: ["qr"],
-        }}
-      />
+      {/* Camera full screen (mounted on frame 1 only on iOS when cached granted;
+          Android waits for runtime permission so the native camera never stays black) */}
+      {cameraPermissionGranted && (
+        <CameraView
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+          }}
+          onBarcodeScanned={handleBarCodeScanned}
+          barcodeScannerSettings={{
+            barcodeTypes: ["qr"],
+          }}
+        />
+      )}
 
       {/* Flat stage scrim over the camera */}
       <View

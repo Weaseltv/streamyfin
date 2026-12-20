@@ -1,6 +1,6 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client";
-import { memo, useMemo } from "react";
-import { View } from "react-native";
+import { memo, useCallback, useMemo } from "react";
+import { Pressable, type StyleProp, View, type ViewStyle } from "react-native";
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -8,10 +8,47 @@ import Animated, {
 import { NeonBoard } from "@/constants/Colors";
 import { glowRule, rgba, Sizes } from "@/constants/neon";
 import { Text } from "../common/Text";
-import { TouchableItemRouter } from "../common/TouchableItemRouter";
 import { GUIDE_HOUR_WIDTH } from "./HourHeader";
 
 export const GUIDE_ROW_HEIGHT = 64;
+
+const LIVE_BG = rgba(NeonBoard.cyan, 0.09);
+
+const ROW_STYLE = {
+  height: GUIDE_ROW_HEIGHT,
+  flexDirection: "row",
+  borderBottomWidth: 1,
+  borderBottomColor: NeonBoard.line,
+} as const;
+
+const HIDDEN_ROW_STYLE = { height: GUIDE_ROW_HEIGHT } as const;
+
+const CELL_BASE_STYLE = {
+  height: "100%",
+  position: "absolute",
+  top: 0,
+  bottom: 0,
+  borderLeftWidth: 1,
+  borderLeftColor: NeonBoard.line,
+  overflow: "hidden",
+  justifyContent: "center",
+} as const;
+
+const LIVE_TALLY_STYLE: StyleProp<ViewStyle> = [
+  {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: Sizes.tally,
+    backgroundColor: NeonBoard.cyan,
+  },
+  glowRule(NeonBoard.cyan),
+];
+
+const LABEL_BASE_STYLE = { paddingHorizontal: 10 } as const;
+const LIVE_TIME_STYLE = { color: NeonBoard.cyan, marginTop: 2 } as const;
+const IDLE_TIME_STYLE = { color: NeonBoard.mid, marginTop: 2 } as const;
 
 const timeRange = (s?: string | null, e?: string | null) => {
   if (!s || !e) return "";
@@ -20,7 +57,8 @@ const timeRange = (s?: string | null, e?: string | null) => {
   return `${f(new Date(s))} – ${f(new Date(e))}`;
 };
 
-type PositionedProgram = BaseItemDto & {
+type PositionedProgram = {
+  item: BaseItemDto;
   position: number;
   width: number;
   /** Precomputed once per programme, not on every render. */
@@ -30,150 +68,145 @@ type PositionedProgram = BaseItemDto & {
 };
 
 /**
- * One programme cell. Its label is pinned to the left edge of the viewport
- * while the cell is partly scrolled off, driven by the scroll offset on the
- * UI thread: scrolling the guide no longer re-renders any React row.
+ * One programme cell. Uses a lightweight `Pressable` delegating to the page's
+ * shared tap/long-press callbacks instead of mounting a full
+ * `TouchableItemRouter` per cell.
  */
-const GuideCell = memo(
-  ({
-    program: p,
-    live,
-    scrollX,
-  }: {
-    program: PositionedProgram;
-    live: boolean;
-    scrollX?: SharedValue<number>;
-  }) => {
-    const labelStyle = useAnimatedStyle(() => {
-      const x = scrollX?.value ?? 0;
-      const shift = x > p.position ? x - p.position : 0;
-      // Stop pinning once the label would run out of its own cell.
-      return {
-        transform: [{ translateX: Math.min(shift, Math.max(p.width - 40, 0)) }],
-      };
-    }, [p.position, p.width]);
+const GuideCell = memo(function GuideCell({
+  program: p,
+  live,
+  scrollX,
+  onPress,
+  onLongPress,
+}: {
+  program: PositionedProgram;
+  live: boolean;
+  scrollX?: SharedValue<number>;
+  onPress?: (program: BaseItemDto) => void;
+  onLongPress?: (program: BaseItemDto) => void;
+}) {
+  const labelStyle = useAnimatedStyle(() => {
+    const x = scrollX?.value ?? 0;
+    const shift = x > p.position ? x - p.position : 0;
+    // Stop pinning once the label would run out of its own cell.
+    return {
+      transform: [{ translateX: Math.min(shift, Math.max(p.width - 40, 0)) }],
+    };
+  }, [p.position, p.width]);
 
-    return (
-      <TouchableItemRouter item={p}>
-        <View
-          style={{
-            width: p.width,
-            height: "100%",
-            position: "absolute",
-            left: p.position,
-            backgroundColor: live ? rgba(NeonBoard.cyan, 0.09) : "transparent",
-            borderLeftWidth: 1,
-            borderLeftColor: NeonBoard.line,
-            overflow: "hidden",
-            justifyContent: "center",
-          }}
+  const handlePress = useCallback(() => {
+    onPress?.(p.item);
+  }, [onPress, p.item]);
+
+  const handleLongPress = useCallback(() => {
+    onLongPress?.(p.item);
+  }, [onLongPress, p.item]);
+
+  return (
+    <Pressable
+      onPress={onPress ? handlePress : undefined}
+      onLongPress={onLongPress ? handleLongPress : undefined}
+      style={[
+        CELL_BASE_STYLE,
+        {
+          width: p.width,
+          left: p.position,
+          backgroundColor: live ? LIVE_BG : "transparent",
+        },
+      ]}
+    >
+      {live ? <View style={LIVE_TALLY_STYLE} /> : null}
+      <Animated.View style={[LABEL_BASE_STYLE, labelStyle]}>
+        <Text variant='cardTitle' numberOfLines={1}>
+          {p.item.Name}
+        </Text>
+        <Text
+          variant='caption'
+          numberOfLines={1}
+          style={live ? LIVE_TIME_STYLE : IDLE_TIME_STYLE}
         >
-          {live ? (
-            <View
-              style={[
-                {
-                  position: "absolute",
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: Sizes.tally,
-                  backgroundColor: NeonBoard.cyan,
-                },
-                glowRule(NeonBoard.cyan),
-              ]}
-            />
-          ) : null}
-          <Animated.View style={[{ paddingHorizontal: 10 }, labelStyle]}>
-            <Text variant='cardTitle' numberOfLines={1}>
-              {p.Name}
-            </Text>
-            <Text
-              variant='caption'
-              numberOfLines={1}
-              style={{
-                color: live ? NeonBoard.cyan : NeonBoard.mid,
-                marginTop: 2,
-              }}
-            >
-              {p.timeLabel}
-            </Text>
-          </Animated.View>
-        </View>
-      </TouchableItemRouter>
-    );
-  },
-);
+          {p.timeLabel}
+        </Text>
+      </Animated.View>
+    </Pressable>
+  );
+});
 
 /**
  * One channel row: programme cells laid out by absolute time from the grid
  * start (216 per hour), 1pt `line` left border, title 13/600, time 11 `mid`;
  * the current programme fills cyan at 0.09 with a 3pt cyan tally.
  *
- * `scrollX` is a Reanimated shared value. It used to be React state updated
- * about every 32 ms during a horizontal scroll and passed to every row, so
- * each scroll step re-rendered every row and re-formatted every programme's
- * times on the JS thread. `now` is minute-granular and owned by the page.
+ * Accepts pre-grouped channel programs from `guide.tsx` (eliminating O(C*N)
+ * scans across all channels) and shared press handlers.
  */
-export const LiveTVGuideRow = ({
+export const LiveTVGuideRow = memo(function LiveTVGuideRow({
   channel,
   programs,
   gridStart,
   scrollX,
   now,
+  nowMs: nowMsProp,
   isVisible = true,
+  onProgramPress,
+  onProgramLongPress,
 }: {
   channel: BaseItemDto;
   programs?: BaseItemDto[] | null;
   gridStart: Date;
   scrollX?: SharedValue<number>;
   now?: Date;
+  nowMs?: number;
   isVisible?: boolean;
-}) => {
+  onProgramPress?: (program: BaseItemDto) => void;
+  onProgramLongPress?: (program: BaseItemDto) => void;
+}) {
+  const start0 = gridStart.getTime();
   const programsWithPositions = useMemo<PositionedProgram[]>(() => {
-    const start0 = gridStart.getTime();
-    return (programs ?? [])
-      .filter((p) => p.ChannelId === channel.Id && p.StartDate && p.EndDate)
-      .map((p) => {
-        const startMs = new Date(p.StartDate!).getTime();
-        const endMs = new Date(p.EndDate!).getTime();
-        const s = Math.max(startMs, start0);
-        const position = ((s - start0) / 3600000) * GUIDE_HOUR_WIDTH;
-        const width = Math.max(((endMs - s) / 3600000) * GUIDE_HOUR_WIDTH, 0);
-        return {
-          ...p,
-          width,
-          position,
-          startMs,
-          endMs,
-          timeLabel: timeRange(p.StartDate, p.EndDate),
-        };
-      })
-      .filter((p) => p.width > 0);
-  }, [programs, channel.Id, gridStart]);
+    if (!programs?.length) return [];
+    const positioned: PositionedProgram[] = [];
+    for (const p of programs) {
+      if (
+        (p.ChannelId && channel.Id && p.ChannelId !== channel.Id) ||
+        !p.StartDate ||
+        !p.EndDate
+      ) {
+        continue;
+      }
+      const startMs = new Date(p.StartDate).getTime();
+      const endMs = new Date(p.EndDate).getTime();
+      const s = Math.max(startMs, start0);
+      const width = Math.max(((endMs - s) / 3600000) * GUIDE_HOUR_WIDTH, 0);
+      if (width <= 0) continue;
+      positioned.push({
+        item: p,
+        width,
+        position: ((s - start0) / 3600000) * GUIDE_HOUR_WIDTH,
+        startMs,
+        endMs,
+        timeLabel: timeRange(p.StartDate, p.EndDate),
+      });
+    }
+    return positioned;
+  }, [programs, channel.Id, start0]);
 
   if (!isVisible) {
-    return <View style={{ height: GUIDE_ROW_HEIGHT }} />;
+    return <View style={HIDDEN_ROW_STYLE} />;
   }
 
-  const nowMs = (now ?? new Date()).getTime();
+  const nowMs = nowMsProp ?? (now ?? new Date()).getTime();
   return (
-    <View
-      key={channel.ChannelNumber}
-      style={{
-        height: GUIDE_ROW_HEIGHT,
-        flexDirection: "row",
-        borderBottomWidth: 1,
-        borderBottomColor: NeonBoard.line,
-      }}
-    >
+    <View style={ROW_STYLE}>
       {programsWithPositions.map((p) => (
         <GuideCell
-          key={p.Id}
+          key={p.item.Id ?? `${p.startMs}`}
           program={p}
           live={nowMs >= p.startMs && nowMs <= p.endMs}
           scrollX={scrollX}
+          onPress={onProgramPress}
+          onLongPress={onProgramLongPress}
         />
       ))}
     </View>
   );
-};
+});

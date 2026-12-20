@@ -1,9 +1,13 @@
 import { Platform } from "react-native";
 import { Libraries } from "@/components/library/Libraries";
-import { TVLibraries } from "@/components/library/TVLibraries";
+
+const TVLibraries = Platform.isTV
+  ? (require("@/components/library/TVLibraries")
+      .TVLibraries as typeof import("@/components/library/TVLibraries").TVLibraries)
+  : null;
 
 export default function LibrariesPage() {
-  if (Platform.isTV) {
+  if (Platform.isTV && TVLibraries) {
     return <TVLibraries />;
   }
 

@@ -1,7 +1,8 @@
 import * as Notifications from "expo-notifications";
 import { useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { DEFAULT_SERVER_URL } from "@/constants/DefaultServer";
 import {
   acknowledgeRequestEvents,
@@ -15,8 +16,13 @@ import {
 import {
   requestAccessAtom,
   requestQueueAtom,
+  requestQueueVisibleAtom,
 } from "@/utils/atoms/requestStatus";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting } from "@/utils/atoms/settings";
+import {
+  startupReadySessionAtom,
+  startupSessionKey,
+} from "@/utils/atoms/startupReady";
 import { getOrSetDeviceId } from "@/utils/device";
 import { storage } from "@/utils/mmkv";
 import {
@@ -39,9 +45,21 @@ import { itemEventKey } from "@/utils/requestStatus/stage";
 import { store } from "@/utils/store";
 
 const TRAY_READ_TIMEOUT_MS = 3_000;
+const STARTUP_GATE_FALLBACK_MS = 6_000;
 const sameUrl = (a: string | null | undefined, b: string) =>
   (a ?? "").trim().replace(/\/+$/, "").toLowerCase() ===
   b.trim().replace(/\/+$/, "").toLowerCase();
+
+const pushQueueSliceAtom = selectAtom(
+  requestQueueAtom,
+  (q) => ({
+    verified: q.verified,
+    pinned: q.pinned,
+    items: q.items,
+  }),
+  (a, b) =>
+    a.verified === b.verified && a.pinned === b.pinned && a.items === b.items,
+);
 
 /**
  * Phones: keeps this phone's registration with the website's push service matching the inputs
@@ -55,14 +73,35 @@ export function RequestPushController() {
   const adult = useAtomValue(requestAccessAtom);
   const token = useAtomValue(expoPushTokenAtom);
   const permission = useAtomValue(notificationPermissionAtom);
-  const queue = useAtomValue(requestQueueAtom);
-  const { settings } = useSettings();
+  const queue = useAtomValue(pushQueueSliceAtom);
+  const queueVisible = useAtomValue(requestQueueVisibleAtom);
+  const startupReadySession = useAtomValue(startupReadySessionAtom);
+  const jellyseerrServerUrl = useSetting("jellyseerrServerUrl");
   const [switchOn] = useRequestUpdatesSetting();
   const [foregroundTick, setForegroundTick] = useState(0);
   const lastTick = useRef(0);
 
-  // Permission is rechecked at start and on every return; a change registers or unregisters.
+  const startupKey = startupSessionKey(api?.basePath, user?.Id);
+  const [startupFallbackReady, setStartupFallbackReady] = useState(false);
   useEffect(() => {
+    setStartupFallbackReady(false);
+    if (Platform.isTV || !startupKey) return;
+    const timer = setTimeout(
+      () => setStartupFallbackReady(true),
+      STARTUP_GATE_FALLBACK_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [startupKey]);
+
+  const startupGateOpen =
+    Platform.isTV ||
+    (!!startupKey && startupReadySession === startupKey) ||
+    queueVisible ||
+    startupFallbackReady;
+
+  // Permission is rechecked once startup settles and on every foreground return.
+  useEffect(() => {
+    if (!startupGateOpen) return;
     const check = () =>
       Notifications.getPermissionsAsync()
         .then(({ status }) =>
@@ -76,7 +115,7 @@ export function RequestPushController() {
       setForegroundTick((n) => n + 1);
     });
     return () => sub.remove();
-  }, []);
+  }, [startupGateOpen]);
 
   // The sign-in server, not a local address the app may switch to (not an account change).
   const signInServer = storage.getString("serverUrl") ?? api?.basePath ?? null;
@@ -87,7 +126,7 @@ export function RequestPushController() {
       wantedRegistration({
         weaselPlexServer,
         adult,
-        pinned: isPinnedOrigin(settings?.jellyseerrServerUrl),
+        pinned: isPinnedOrigin(jellyseerrServerUrl),
         permission: permission === true,
         switchOn,
         expoToken: token,
@@ -97,7 +136,7 @@ export function RequestPushController() {
     [
       weaselPlexServer,
       adult,
-      settings?.jellyseerrServerUrl,
+      jellyseerrServerUrl,
       permission,
       switchOn,
       token,
@@ -112,6 +151,7 @@ export function RequestPushController() {
   );
 
   useEffect(() => {
+    if (!startupGateOpen) return;
     const mediaToken = api?.accessToken;
     if (!mediaToken || permission === null) return;
     const foreground = foregroundTick !== lastTick.current;
@@ -134,11 +174,19 @@ export function RequestPushController() {
       void unregisterPush(action.targets, mediaToken);
     }
     // wantedKey stands for `wanted`.
-  }, [wantedKey, sessionKey, foregroundTick, api?.accessToken, permission]);
+  }, [
+    startupGateOpen,
+    wantedKey,
+    sessionKey,
+    foregroundTick,
+    api?.accessToken,
+    permission,
+  ]);
 
   // Notifications still listed on the phone (step 5): candidates for the current person, in memory.
   const [candidates, setCandidates] = useState<RequestPush[]>([]);
   useEffect(() => {
+    if (!startupGateOpen) return;
     let cancelled = false;
     const userId = store.get(userAtom)?.Id;
     Promise.race([
@@ -158,7 +206,7 @@ export function RequestPushController() {
     return () => {
       cancelled = true;
     };
-  }, [foregroundTick, user?.Id]);
+  }, [startupGateOpen, foregroundTick, user?.Id]);
 
   // A candidate is recorded as delivered only when a fresh own row's event has exactly its key.
   useEffect(() => {

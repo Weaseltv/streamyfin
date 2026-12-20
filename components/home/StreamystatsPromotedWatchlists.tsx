@@ -1,27 +1,38 @@
-import type {
-  BaseItemDto,
-  PublicSystemInfo,
-} from "@jellyfin/sdk/lib/generated-client/models";
-import { getItemsApi, getSystemApi } from "@jellyfin/sdk/lib/utils/api";
-import { useQuery } from "@tanstack/react-query";
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { View, type ViewProps } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { HomeRowScrollView } from "@/components/home/HomeRowScrollView";
 import { ItemCard, RAIL_GAP, railCardWidth } from "@/components/home/ItemCard";
 import { RailSkeleton } from "@/components/home/RailSkeleton";
 import { Sizes } from "@/constants/neon";
+import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
+import {
+  useJellyfinServerId,
+  watchlistItemIdsQueryKey,
+  watchlistItemsQueryKey,
+} from "@/hooks/useWatchlists";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting } from "@/utils/atoms/settings";
+import { phoneSignal } from "@/utils/query/phoneSignal";
 import { createStreamystatsApi } from "@/utils/streamystats/api";
 import type { StreamystatsWatchlist } from "@/utils/streamystats/types";
 import { TouchableItemRouter } from "../common/TouchableItemRouter";
 import { ItemCardText } from "../ItemCardText";
 
-const ITEM_WIDTH = railCardWidth("vertical") + RAIL_GAP;
+const CARD_WIDTH = railCardWidth("vertical");
+const ITEM_WIDTH = CARD_WIDTH + RAIL_GAP;
+const CARD_WRAPPER_STYLE = { width: CARD_WIDTH };
+const ROW_INNER_STYLE = {
+  paddingHorizontal: Sizes.gutter,
+  flexDirection: "row" as const,
+  gap: RAIL_GAP,
+};
 
 interface WatchlistSectionProps extends ViewProps {
   watchlist: StreamystatsWatchlist;
@@ -35,52 +46,71 @@ const WatchlistSection: React.FC<WatchlistSectionProps> = ({
 }) => {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
-  const { settings } = useSettings();
+  const queryClient = useQueryClient();
+  const streamyStatsServerUrl = useSetting("streamyStatsServerUrl");
   const router = useRouter();
   const { t } = useTranslation();
 
   const { data: items, isLoading } = useQuery({
-    queryKey: [
-      "streamystats",
-      "watchlist",
+    queryKey: watchlistItemsQueryKey(
       watchlist.id,
       jellyfinServerId,
-      settings?.streamyStatsServerUrl,
-    ],
-    queryFn: async (): Promise<BaseItemDto[]> => {
-      if (!settings?.streamyStatsServerUrl || !api?.accessToken || !user?.Id) {
+      undefined,
+      streamyStatsServerUrl,
+    ),
+    queryFn: async (context): Promise<BaseItemDto[]> => {
+      if (!streamyStatsServerUrl || !api?.accessToken || !user?.Id) {
         return [];
       }
 
+      const signal = phoneSignal(context, Platform.isTV);
       const streamystatsApi = createStreamystatsApi({
-        serverUrl: settings.streamyStatsServerUrl,
+        serverUrl: streamyStatsServerUrl,
         jellyfinToken: api.accessToken,
       });
 
-      const watchlistDetail = await streamystatsApi.getWatchlistItemIds({
-        watchlistId: watchlist.id,
-        jellyfinServerId,
-      });
+      const watchlistDetail = await streamystatsApi.getWatchlistItemIds(
+        {
+          watchlistId: watchlist.id,
+          jellyfinServerId,
+        },
+        signal,
+      );
 
       const itemIds = watchlistDetail.data?.items;
+      if (itemIds) {
+        queryClient.setQueryData(
+          watchlistItemIdsQueryKey(
+            watchlist.id,
+            jellyfinServerId,
+            streamyStatsServerUrl,
+          ),
+          itemIds,
+        );
+      }
       if (!itemIds?.length) {
         return [];
       }
 
-      const response = await getItemsApi(api).getItems({
-        userId: user.Id,
-        ids: itemIds,
-        fields: ["PrimaryImageAspectRatio", "Genres"],
-        enableImageTypes: ["Primary", "Backdrop", "Thumb"],
-      });
+      const response = await getItemsApi(api).getItems(
+        {
+          userId: user.Id,
+          ids: itemIds,
+          fields: ["PrimaryImageAspectRatio"],
+          enableTotalRecordCount: false,
+          imageTypeLimit: 1,
+          enableImageTypes: ["Primary", "Backdrop"],
+        },
+        { signal },
+      );
 
       return response.data.Items || [];
     },
     enabled:
-      Boolean(settings?.streamyStatsServerUrl) &&
+      Boolean(streamyStatsServerUrl) &&
       Boolean(api?.accessToken) &&
       Boolean(user?.Id),
-    staleTime: 5 * 60 * 1000,
+    staleTime: Freshness.catalog,
     refetchOnWindowFocus: false,
   });
 
@@ -88,12 +118,22 @@ const WatchlistSection: React.FC<WatchlistSectionProps> = ({
     return items?.map((_, index) => index * ITEM_WIDTH) ?? [];
   }, [items]);
 
-  const handleSeeAll = () => {
+  const itemKeys = useMemo(
+    () => items?.map((item) => item.Id ?? "") ?? [],
+    [items],
+  );
+
+  const rowKey = useMemo(
+    () => JSON.stringify(["promoted-watchlist", watchlist.id]),
+    [watchlist.id],
+  );
+
+  const handleSeeAll = useCallback(() => {
     router.push({
       pathname: "/(auth)/(tabs)/(watchlists)/[watchlistId]",
       params: { watchlistId: watchlist.id.toString() },
     } as any);
-  };
+  }, [router, watchlist.id]);
 
   if (!isLoading && (!items || items.length === 0)) return null;
 
@@ -109,24 +149,18 @@ const WatchlistSection: React.FC<WatchlistSectionProps> = ({
         <RailSkeleton orientation='vertical' />
       ) : (
         <HomeRowScrollView
-          rowKey={JSON.stringify(["promoted-watchlist", watchlist.id])}
-          itemKeys={items?.map((item) => item.Id ?? "") ?? []}
+          rowKey={rowKey}
+          itemKeys={itemKeys}
           showsHorizontalScrollIndicator={false}
           snapToOffsets={snapOffsets}
           decelerationRate='fast'
         >
-          <View
-            style={{
-              paddingHorizontal: Sizes.gutter,
-              flexDirection: "row",
-              gap: RAIL_GAP,
-            }}
-          >
+          <View style={ROW_INNER_STYLE}>
             {items?.map((item) => (
               <TouchableItemRouter
                 item={item}
                 key={item.Id}
-                style={{ width: railCardWidth("vertical") }}
+                style={CARD_WRAPPER_STYLE}
               >
                 <ItemCard item={item} orientation='vertical' />
                 <ItemCardText item={item} />
@@ -148,26 +182,11 @@ export const StreamystatsPromotedWatchlists: React.FC<
 > = ({ enabled = true, ...props }) => {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
-  const { settings } = useSettings();
+  const streamyStatsServerUrl = useSetting("streamyStatsServerUrl");
   const { t } = useTranslation();
 
-  const streamyStatsEnabled = useMemo(() => {
-    return Boolean(settings?.streamyStatsServerUrl);
-  }, [settings?.streamyStatsServerUrl]);
-
-  // Fetch server info to get the Jellyfin server ID
-  const { data: serverInfo } = useQuery({
-    queryKey: ["jellyfin", "serverInfo"],
-    queryFn: async (): Promise<PublicSystemInfo | null> => {
-      if (!api) return null;
-      const response = await getSystemApi(api).getPublicSystemInfo();
-      return response.data;
-    },
-    enabled: enabled && Boolean(api) && streamyStatsEnabled,
-    staleTime: 60 * 60 * 1000,
-  });
-
-  const jellyfinServerId = serverInfo?.Id;
+  const streamyStatsEnabled = Boolean(streamyStatsServerUrl);
+  const { jellyfinServerId } = useJellyfinServerId();
 
   const {
     data: watchlists,
@@ -178,26 +197,25 @@ export const StreamystatsPromotedWatchlists: React.FC<
       "streamystats",
       "promotedWatchlists",
       jellyfinServerId,
-      settings?.streamyStatsServerUrl,
+      streamyStatsServerUrl,
     ],
-    queryFn: async (): Promise<StreamystatsWatchlist[]> => {
-      if (
-        !settings?.streamyStatsServerUrl ||
-        !api?.accessToken ||
-        !jellyfinServerId
-      ) {
+    queryFn: async (context): Promise<StreamystatsWatchlist[]> => {
+      if (!streamyStatsServerUrl || !api?.accessToken || !jellyfinServerId) {
         return [];
       }
 
       const streamystatsApi = createStreamystatsApi({
-        serverUrl: settings.streamyStatsServerUrl,
+        serverUrl: streamyStatsServerUrl,
         jellyfinToken: api.accessToken,
       });
 
-      const response = await streamystatsApi.getPromotedWatchlists({
-        jellyfinServerId,
-        includePreview: false,
-      });
+      const response = await streamystatsApi.getPromotedWatchlists(
+        {
+          jellyfinServerId,
+          includePreview: false,
+        },
+        phoneSignal(context, Platform.isTV),
+      );
 
       return response.data || [];
     },
@@ -207,7 +225,7 @@ export const StreamystatsPromotedWatchlists: React.FC<
       Boolean(api?.accessToken) &&
       Boolean(jellyfinServerId) &&
       Boolean(user?.Id),
-    staleTime: 5 * 60 * 1000,
+    staleTime: Freshness.catalog,
     refetchOnWindowFocus: false,
   });
 

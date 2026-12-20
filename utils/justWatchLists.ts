@@ -25,6 +25,8 @@ export const SERVICE_CODES_KEY = "service_codes";
 
 /** Ids per request, so the URL stays short. */
 const IDS_PER_REQUEST = 50;
+/** Extra ids fetched beyond a row's visible size in case some are hidden for a member. */
+const RANKED_FETCH_BUFFER = 10;
 
 /**
  * Home's four server-made rows, as on the TV (`JustWatchHomeList.kt`, Nov 3): the list
@@ -61,12 +63,37 @@ export const JUSTWATCH_HOME_ROWS = [
   },
 ] as const;
 
+export type JustWatchRowSpec = {
+  readonly key: string;
+  readonly size: number;
+};
+
 /** The lists are read once for all of a page's rows and reused this long, as on the TV. */
 const REUSE_FOR_MS = 5 * 60 * 1000;
 const cache = new Map<
   string,
   { at: number; lists: Promise<Record<string, string[]>> }
 >();
+const batchedHomeCache = new Map<
+  string,
+  { at: number; rows: Promise<Record<string, BaseItemDto[]>> }
+>();
+
+/** Clear cached JustWatch preferences & batched Home rows (e.g. pull-to-refresh). */
+export function clearJustWatchCache(basePath?: string, userId?: string): void {
+  if (!basePath && !userId) {
+    cache.clear();
+    batchedHomeCache.clear();
+    return;
+  }
+  const prefix = `${basePath ?? ""}|${userId ?? ""}|`;
+  for (const key of cache.keys()) {
+    if (key.startsWith(prefix)) cache.delete(key);
+  }
+  for (const key of batchedHomeCache.keys()) {
+    if (key.startsWith(prefix)) batchedHomeCache.delete(key);
+  }
+}
 
 /** [loadJustWatchLists], shared by every row that reads the same member's lists. */
 export function cachedJustWatchLists(
@@ -151,18 +178,14 @@ export async function cachedServiceCodes(
   return parseServiceCodes(lists[SERVICE_CODES_KEY]);
 }
 
-/**
- * The items for [ids] as the member sees them (anything they can't see drops
- * out), in ranked order, at most [size] of them.
- */
-export async function loadRankedItems(
+async function fetchItemsChunked(
   api: Api,
   userId: string,
   ids: readonly string[],
-  size: number,
+  byId: Map<string, BaseItemDto>,
   signal?: AbortSignal,
-): Promise<BaseItemDto[]> {
-  if (ids.length === 0) return [];
+): Promise<void> {
+  if (ids.length === 0) return;
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += IDS_PER_REQUEST) {
     chunks.push(ids.slice(i, i + IDS_PER_REQUEST));
@@ -173,6 +196,7 @@ export async function loadRankedItems(
         {
           userId,
           ids: chunk,
+          imageTypeLimit: 1,
           enableImageTypes: ["Primary", "Backdrop", "Thumb"],
           fields: ["PrimaryImageAspectRatio"],
           enableTotalRecordCount: false,
@@ -181,15 +205,155 @@ export async function loadRankedItems(
       ),
     ),
   );
-  const byId = new Map<string, BaseItemDto>();
   for (const page of pages) {
     for (const item of page.data.Items ?? []) {
-      if (item.Id) byId.set(item.Id.replace(/-/g, ""), item);
+      if (item.Id) byId.set(collectionKey(item.Id), item);
     }
   }
-  // The server returns them in its own order, so put them back in ranked order
-  return ids
-    .map((id) => byId.get(id.replace(/-/g, "")))
-    .filter((item): item is BaseItemDto => item !== undefined)
-    .slice(0, size);
+}
+
+function projectRanked(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, BaseItemDto>,
+  size: number,
+): BaseItemDto[] {
+  const result: BaseItemDto[] = [];
+  for (const id of ids) {
+    const item = byId.get(collectionKey(id));
+    if (item !== undefined) {
+      result.push(item);
+      if (result.length >= size) break;
+    }
+  }
+  return result;
+}
+
+/**
+ * The items for [ids] as the member sees them (anything they can't see drops
+ * out), in ranked order, at most [size] of them.
+ *
+ * Slices to `size + 10` before 50-ID chunking so lists with >50 server IDs
+ * avoid unnecessary multi-chunk fetches; falls back to remaining IDs only if
+ * fewer than `size` items were visible to the member.
+ */
+export async function loadRankedItems(
+  api: Api,
+  userId: string,
+  ids: readonly string[],
+  size: number,
+  signal?: AbortSignal,
+): Promise<BaseItemDto[]> {
+  if (ids.length === 0 || size <= 0) return [];
+  const initialLimit = Math.min(ids.length, size + RANKED_FETCH_BUFFER);
+  const byId = new Map<string, BaseItemDto>();
+  await fetchItemsChunked(
+    api,
+    userId,
+    ids.slice(0, initialLimit),
+    byId,
+    signal,
+  );
+  let ranked = projectRanked(ids.slice(0, initialLimit), byId, size);
+  if (ranked.length < size && initialLimit < ids.length) {
+    await fetchItemsChunked(api, userId, ids.slice(initialLimit), byId, signal);
+    ranked = projectRanked(ids, byId, size);
+  }
+  return ranked;
+}
+
+/**
+ * Fetch multiple JustWatch rows in one deduplicated batch of `/Items?ids=...`
+ * calls instead of one request per row (Home's movie rows overlap heavily).
+ * Slices each row to `size + 10` before deduplicating & chunking by 50 IDs,
+ * and falls back only for rows where >10 items were hidden from the member.
+ */
+export async function loadBatchedJustWatchItems(
+  api: Api,
+  userId: string,
+  lists: Readonly<Record<string, readonly string[]>>,
+  rows: readonly JustWatchRowSpec[],
+  signal?: AbortSignal,
+): Promise<Record<string, BaseItemDto[]>> {
+  const initialIds: string[] = [];
+  const requested = new Set<string>();
+  const rowSlices = rows.map((row) => {
+    const allIds = lists[row.key] ?? [];
+    const limit =
+      row.size > 0
+        ? Math.min(allIds.length, row.size + RANKED_FETCH_BUFFER)
+        : 0;
+    const head = allIds.slice(0, limit);
+    for (const id of head) {
+      const normalized = collectionKey(id);
+      if (!requested.has(normalized)) {
+        requested.add(normalized);
+        initialIds.push(id);
+      }
+    }
+    return { row, allIds, limit };
+  });
+
+  const byId = new Map<string, BaseItemDto>();
+  await fetchItemsChunked(api, userId, initialIds, byId, signal);
+
+  const overflowIds: string[] = [];
+  for (const { row, allIds, limit } of rowSlices) {
+    if (limit >= allIds.length || row.size <= 0) continue;
+    const initialRanked = projectRanked(allIds.slice(0, limit), byId, row.size);
+    if (initialRanked.length < row.size) {
+      for (const id of allIds.slice(limit)) {
+        const normalized = collectionKey(id);
+        if (!requested.has(normalized)) {
+          requested.add(normalized);
+          overflowIds.push(id);
+        }
+      }
+    }
+  }
+  if (overflowIds.length > 0) {
+    await fetchItemsChunked(api, userId, overflowIds, byId, signal);
+  }
+
+  const out: Record<string, BaseItemDto[]> = {};
+  for (const { row, allIds } of rowSlices) {
+    out[row.key] = row.size > 0 ? projectRanked(allIds, byId, row.size) : [];
+  }
+  return out;
+}
+
+/**
+ * Deduplicated, per-server & per-user cached loader for Home's 4 JustWatch
+ * rows so all 4 rows share a single `justwatch-home` prefs call and one
+ * batched `/Items?ids=...` fetch.
+ */
+export function cachedBatchedJustWatchHomeRows(
+  api: Api,
+  userId: string,
+  rows: readonly JustWatchRowSpec[] = JUSTWATCH_HOME_ROWS,
+): Promise<Record<string, BaseItemDto[]>> {
+  const signature = rows.map((r) => `${r.key}:${r.size}`).join(",");
+  const key = `${api.basePath}|${userId}|${signature}`;
+  const hit = batchedHomeCache.get(key);
+  if (hit && Date.now() - hit.at < REUSE_FOR_MS) return hit.rows;
+  const pending = cachedJustWatchLists(api, userId, JUSTWATCH_HOME_PREFS).then(
+    (lists) => loadBatchedJustWatchItems(api, userId, lists, rows),
+  );
+  batchedHomeCache.set(key, { at: Date.now(), rows: pending });
+  pending.catch(() => {
+    if (batchedHomeCache.get(key)?.rows === pending) {
+      batchedHomeCache.delete(key);
+    }
+  });
+  return pending;
+}
+
+/** Read a single row from the shared batched Home JustWatch loader. */
+export async function cachedBatchedJustWatchHomeRow(
+  api: Api,
+  userId: string,
+  rowKey: string,
+  rows: readonly JustWatchRowSpec[] = JUSTWATCH_HOME_ROWS,
+): Promise<BaseItemDto[]> {
+  const all = await cachedBatchedJustWatchHomeRows(api, userId, rows);
+  return all[rowKey] ?? [];
 }

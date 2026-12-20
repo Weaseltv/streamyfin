@@ -1,23 +1,46 @@
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { getItemsApi, getTvShowsApi } from "@jellyfin/sdk/lib/utils/api";
+import {
+  onlineManager,
+  type QueryClient,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "axios";
-import { useAtomValue } from "jotai";
-import { useEffect, useRef, useState } from "react";
+import { useAtomValue, useStore } from "jotai";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, BackHandler, Pressable, ScrollView, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  AppState,
+  BackHandler,
+  Pressable,
+  ScrollView,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/Button";
 import { Text } from "@/components/common/Text";
 import { Login } from "@/components/login/Login";
 import { NeonBoard } from "@/constants/Colors";
+import { Freshness } from "@/constants/queryFreshness";
 import {
+  apiAtom,
   getServerUrlFromStorage,
   pendingPhoneProfileAtom,
   useJellyfin,
+  userAtom,
 } from "@/providers/JellyfinProvider";
+import { effectiveSettingsAtom } from "@/utils/atoms/settings";
 import { needsFirstAvatar } from "@/utils/avatars/avatarCatalog";
+import { getKidHomeCollections } from "@/utils/jellyfin/kidContentGuard";
+import { storage } from "@/utils/mmkv";
+import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
 import {
   disableKidProtection,
   grantIsCurrent,
   isKidProtected,
+  isPhoneKid,
   type KidSignIn,
   lockProfile,
   type PhoneProfile,
@@ -26,16 +49,190 @@ import {
   requiresParent,
   writePhonePin,
 } from "@/utils/profiles/phoneProfiles";
-import { addAccountToServer } from "@/utils/secureCredentials";
+import { userViewsQuery } from "@/utils/query/userViews";
+import {
+  addAccountToServer,
+  getPreviousServers,
+  type SavedServerAccount,
+} from "@/utils/secureCredentials";
+import { loadStreamingCollections } from "@/utils/streamingCollections";
+import { loadStreamingOrder } from "@/utils/streamingOrder";
 import { AddKidFlow } from "./AddKidFlow";
 import { ProfileAvatar } from "./ProfileAvatar";
 import { ProfilePicturePicker } from "./ProfilePicturePicker";
 import { ProfilePin } from "./ProfilePin";
 
+const PREPARED_TTL_MS = 30_000;
+const KID_COLLECTION_DISCOVERY_MS = 3 * 60 * 1000;
+
+function profileKey(account: Pick<PhoneProfile, "serverUrl" | "userId">) {
+  return `${account.serverUrl}:${account.userId}`;
+}
+
+/**
+ * Apply updated profile summaries from a mount pre-warm batch to MMKV
+ * `previousServers` in ONE read/write instead of N separate writes.
+ */
+function batchUpdateSavedAccounts(updates: readonly PhoneProfile[]): void {
+  if (updates.length === 0) return;
+  const previousServers = getPreviousServers();
+  const byServer = new Map<string, SavedServerAccount[]>();
+  for (const update of updates) {
+    const { serverUrl, ...summary } = update;
+    const list = byServer.get(serverUrl) ?? [];
+    list.push(summary);
+    byServer.set(serverUrl, list);
+  }
+
+  let changed = false;
+  const nextServers = previousServers.map((server) => {
+    const serverUpdates = byServer.get(server.address);
+    if (!serverUpdates) return server;
+    byServer.delete(server.address);
+    const updatedAccounts = [...server.accounts];
+    for (const summary of serverUpdates) {
+      const idx = updatedAccounts.findIndex((a) => a.userId === summary.userId);
+      if (idx >= 0) {
+        if (JSON.stringify(updatedAccounts[idx]) !== JSON.stringify(summary)) {
+          updatedAccounts[idx] = summary;
+          changed = true;
+        }
+      } else {
+        updatedAccounts.push(summary);
+        changed = true;
+      }
+    }
+    return { ...server, accounts: updatedAccounts };
+  });
+
+  for (const [address, accounts] of byServer.entries()) {
+    nextServers.push({ address, name: "", accounts });
+    changed = true;
+  }
+
+  if (changed) {
+    storage.set("previousServers", JSON.stringify(nextServers));
+  }
+}
+
+/**
+ * Overlap Home's Wave-1 fetches with the `/login -> /(auth)/(tabs)/(home)`
+ * transition. Runs strictly AFTER `enterPhoneProfile` has verified PIN/parent
+ * policy and published the authenticated `api` (with `installKidContentGuard`
+ * for kids) and scoped MMKV cache.
+ */
+function prefetchHomeWave1(
+  queryClient: QueryClient,
+  store: ReturnType<typeof useStore>,
+  expectedUserId: string,
+): void {
+  if (!onlineManager.isOnline()) return;
+  const activeApi = store.get(apiAtom);
+  const activeUser = store.get(userAtom);
+  if (!activeApi || !activeUser?.Id || activeUser.Id !== expectedUserId) return;
+
+  if (isPhoneKid(activeUser)) {
+    const ceiling = activeUser.Policy?.MaxParentalRating;
+    if (ceiling == null) return;
+    const userId = activeUser.Id;
+    void queryClient.prefetchQuery({
+      queryKey: ["kidHome", "collections", activeApi.basePath, userId, ceiling],
+      staleTime: KID_COLLECTION_DISCOVERY_MS,
+      queryFn: async ({ signal }) => {
+        const result = await getKidHomeCollections(activeApi, userId, signal);
+        return [
+          ...new Map(
+            result.flatMap(({ Id, Name }) =>
+              Id ? [[Id, { id: Id, name: Name }] as const] : [],
+            ),
+          ).values(),
+        ];
+      },
+    });
+    return;
+  }
+
+  const userId = activeUser.Id;
+  void queryClient.prefetchQuery(userViewsQuery(activeApi, userId));
+  void queryClient.prefetchQuery({
+    queryKey: ["home", "streaming", activeApi.basePath, userId],
+    queryFn: ({ signal }) =>
+      loadStreamingCollections(
+        activeApi,
+        userId,
+        signal,
+        loadStreamingOrder(userId),
+      ),
+    staleTime: Freshness.catalog,
+  });
+
+  if (store.get(effectiveSettingsAtom).mergeNextUpAndContinueWatching) {
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: ["home", "continueAndNextUp"],
+      initialPageParam: 0,
+      staleTime: Freshness.progression,
+      queryFn: async ({ signal }) => {
+        const [resumeResponse, nextUpResponse] = await Promise.all([
+          getItemsApi(activeApi).getResumeItems(
+            {
+              userId,
+              enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+              imageTypeLimit: 1,
+              enableTotalRecordCount: false,
+              mediaTypes: ["Video"],
+              includeItemTypes: ["Movie", "Episode"],
+              startIndex: 0,
+              limit: 20,
+            },
+            { signal },
+          ),
+          getTvShowsApi(activeApi).getNextUp(
+            {
+              userId,
+              startIndex: 0,
+              limit: 20,
+              imageTypeLimit: 1,
+              enableTotalRecordCount: false,
+              enableImageTypes: ["Primary", "Backdrop", "Thumb"],
+              enableResumable: false,
+            },
+            { signal },
+          ),
+        ]);
+        const resumeItems = resumeResponse.data.Items || [];
+        const nextUpItems = nextUpResponse.data.Items || [];
+        const resumingSeries = new Set(
+          resumeItems.map((item) => item.SeriesId).filter(Boolean),
+        );
+        const combined = [
+          ...resumeItems,
+          ...nextUpItems.filter(
+            (item) => !item.SeriesId || !resumingSeries.has(item.SeriesId),
+          ),
+        ];
+        const sorted = combined.sort((a, b) => {
+          const dateA = a.UserData?.LastPlayedDate || a.DateCreated || "";
+          const dateB = b.UserData?.LastPlayedDate || b.DateCreated || "";
+          return new Date(dateB).getTime() - new Date(dateA).getTime();
+        });
+        const seen = new Set<string>();
+        const deduped: BaseItemDto[] = [];
+        for (const item of sorted) {
+          if (!item.Id || seen.has(item.Id)) continue;
+          seen.add(item.Id);
+          deduped.push(item);
+        }
+        return deduped.slice(0, 10);
+      },
+    });
+  }
+}
+
 type PinScreen = {
   kind: "pin";
   profile: PreparedProfile;
   mode: "verify" | "create" | "change";
+  switchTargetUserId?: string;
   proceed: () => void | Promise<void>;
 };
 
@@ -44,6 +241,7 @@ type Screen =
   | { kind: "signIn" }
   | {
       kind: "parent";
+      switchTargetUserId?: string;
       proceed: (parent: PreparedProfile) => void | Promise<void>;
     }
   | { kind: "pinless"; profile: PreparedProfile }
@@ -70,12 +268,16 @@ export function ProfileChooser() {
     prepareSavedProfile,
     removeSavedCredential,
   } = useJellyfin();
+  const queryClient = useQueryClient();
+  const store = useStore();
   const pending = useAtomValue(pendingPhoneProfileAtom);
   const [profiles, setProfiles] = useState(() =>
     profilesFor(getServerUrlFromStorage()),
   );
   const [screen, setScreen] = useState<Screen>({ kind: "chooser" });
   const [busy, setBusy] = useState(false);
+  const [tappedProfileKey, setTappedProfileKey] = useState<string | null>(null);
+  const [prewarmSettled, setPrewarmSettled] = useState(false);
   const [error, setError] = useState("");
   const sequence = useRef(0);
   const working = useRef(false);
@@ -83,14 +285,78 @@ export function ProfileChooser() {
   const currentScreen = useRef<Screen>(screen);
   currentScreen.current = screen;
 
+  // Mount-scoped pre-warm cache (cleared on unmount, background, and restart()).
+  const preparedMapRef = useRef<
+    Map<string, { at: number; promise: Promise<PreparedProfile> }>
+  >(new Map());
+
+  const getOrPrepareProfile = useCallback(
+    (
+      account: PhoneProfile,
+      options?: { force?: boolean },
+    ): Promise<PreparedProfile> => {
+      const key = profileKey(account);
+      const existing = preparedMapRef.current.get(key);
+      if (
+        !options?.force &&
+        existing &&
+        Date.now() - existing.at < PREPARED_TTL_MS
+      ) {
+        return existing.promise;
+      }
+      const promise = prepareSavedProfile(account);
+      const entry = { at: Date.now(), promise };
+      preparedMapRef.current.set(key, entry);
+      promise.then(
+        (prepared) => {
+          if (preparedMapRef.current.get(key) === entry) {
+            entry.at = prepared.preparedAt || Date.now();
+          }
+        },
+        () => {
+          if (preparedMapRef.current.get(key) === entry) {
+            preparedMapRef.current.delete(key);
+          }
+        },
+      );
+      return promise;
+    },
+    [prepareSavedProfile],
+  );
+
   const refreshRows = () => setProfiles(profilesFor(getServerUrlFromStorage()));
 
-  // Cancel late PIN/session work when the chooser leaves the navigation stack.
+  // Cancel late PIN/session work and drop pre-warm cache when leaving chooser.
   useEffect(
     () => () => {
       sequence.current++;
+      preparedMapRef.current.clear();
     },
     [],
+  );
+
+  // Clear mount-scoped pre-warm cache if app backgrounds so stale PreparedProfile
+  // objects never outlive a chooser session.
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background" || state === "inactive") {
+        preparedMapRef.current.clear();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useNavTimingStage(
+    "profile-chooser",
+    "chooser",
+    "content",
+    screen.kind === "chooser" && profiles.length > 0,
+  );
+  useNavTimingStage(
+    "profile-chooser",
+    "chooser",
+    "full",
+    screen.kind === "chooser" && prewarmSettled,
   );
 
   const renewScreen = (next: Screen) => {
@@ -102,18 +368,25 @@ export function ProfileChooser() {
   const restart = () => {
     sequence.current++;
     working.current = false;
+    preparedMapRef.current.clear();
     setBusy(false);
+    setTappedProfileKey(null);
+    setPrewarmSettled(false);
     cancelPendingProfile();
     refreshRows();
     renewScreen({ kind: "chooser" });
   };
 
-  const run = async (action: (isCurrent: () => boolean) => Promise<void>) => {
+  const run = async (
+    action: (isCurrent: () => boolean) => Promise<void>,
+    activeKey?: string,
+  ) => {
     if (working.current) return;
     const revision = sequence.current;
     const isCurrent = () => revision === sequence.current;
     working.current = true;
     setBusy(true);
+    setTappedProfileKey(activeKey ?? null);
     setError("");
     try {
       await action(isCurrent);
@@ -126,6 +399,7 @@ export function ProfileChooser() {
       if (isCurrent()) {
         working.current = false;
         setBusy(false);
+        setTappedProfileKey(null);
       }
     }
   };
@@ -134,10 +408,29 @@ export function ProfileChooser() {
     profile: PreparedProfile,
     then: PinScreen["proceed"],
     mode: PinScreen["mode"] = "verify",
-  ) => renewScreen({ kind: "pin", profile, mode, proceed: then });
+    switchTargetUserId?: string,
+  ) =>
+    renewScreen({
+      kind: "pin",
+      profile,
+      mode,
+      switchTargetUserId,
+      proceed: then,
+    });
+
+  const enterAndWarm = async (
+    profile: PreparedProfile,
+    isCurrent: () => boolean,
+    parent?: PreparedProfile,
+  ) => {
+    await enterPhoneProfile(profile, isCurrent, parent);
+    if (isCurrent()) {
+      prefetchHomeWave1(queryClient, store, profile.user.Id);
+    }
+  };
 
   const enter = (profile: PreparedProfile, parent?: PreparedProfile) =>
-    run((isCurrent) => enterPhoneProfile(profile, isCurrent, parent));
+    run((isCurrent) => enterAndWarm(profile, isCurrent, parent));
 
   const pick = async (profile: PreparedProfile, isCurrent: () => boolean) => {
     if (!isCurrent()) return;
@@ -151,9 +444,10 @@ export function ProfileChooser() {
       return;
     }
     if (ceiling === null && profile.pinLength) {
-      askPin(profile, () => enter(profile));
+      askPin(profile, () => enter(profile), "verify", profile.user.Id);
     } else if (ceiling === null && isKidProtected()) {
-      if (profile.fresh) askPin(profile, () => enter(profile), "create");
+      if (profile.fresh)
+        askPin(profile, () => enter(profile), "create", profile.user.Id);
       else renewScreen({ kind: "pinless", profile });
     } else if (
       profile.fresh &&
@@ -163,25 +457,37 @@ export function ProfileChooser() {
           account.userId !== profile.user.Id && account.ceiling == null,
       )
     ) {
-      chooseParent((parent) =>
-        withAllAdultPins(parent, (proved) =>
-          enterPhoneProfile(profile, isCurrent, proved),
-        ),
+      chooseParent(
+        (parent) =>
+          withAllAdultPins(parent, (proved) =>
+            enterAndWarm(profile, isCurrent, proved),
+          ),
+        profile.user.Id,
       );
     } else if (ceiling != null && requiresParent(ceiling)) {
       renewScreen({
         kind: "parent",
+        switchTargetUserId: profile.user.Id,
         proceed: (parent) => enter(profile, parent),
       });
     } else {
-      await enterPhoneProfile(profile, isCurrent);
+      await enterAndWarm(profile, isCurrent);
     }
   };
 
-  const prepare = (account: PhoneProfile) =>
+  const prepare = (account: PhoneProfile) => {
+    if (account.ceiling == null && account.hasAccountPin === true) {
+      markNavStart("profile-pin", account.userId);
+    } else if (account.ceiling != null || account.hasAccountPin === false) {
+      markNavStart("home-switch", account.userId);
+    }
     void run(async (isCurrent) => {
       try {
-        const profile = await prepareSavedProfile(account);
+        const profile = await getOrPrepareProfile(account);
+        if (profile.account.ceiling === null && profile.pinLength) {
+          // Ensure profile-pin timing exists if hasAccountPin was unknown/changed.
+          markNavStart("profile-pin", profile.user.Id);
+        }
         await pick(profile, isCurrent);
       } catch (error) {
         if (isCurrent() && account.ceiling == null && isExpired(error)) {
@@ -190,33 +496,37 @@ export function ProfileChooser() {
           throw error;
         }
       }
-    });
+    }, profileKey(account));
+  };
 
   useEffect(() => {
     if (pending) void run((isCurrent) => pick(pending, isCurrent));
   }, [pending]);
 
   // A kid removed by the parent on the website disappears from the chooser.
-  // Refresh pictures at the same time, using each profile's own credential.
+  // Refresh pictures at the same time, retaining each PreparedProfile promise
+  // in `preparedMapRef` (30s TTL) and batching MMKV updates into one write.
   useEffect(() => {
     if (screen.kind !== "chooser" || !profiles.length) return;
     let alive = true;
+    setPrewarmSettled(false);
     const serverUrl = getServerUrlFromStorage();
     const rows = profilesFor(serverUrl);
     void Promise.all(
-      rows.map(async (account) => {
-        const profile = await prepareSavedProfile(account).catch(() => null);
-        if (!profile || !alive) return;
-        const { serverUrl: address, ...summary } = profile.account;
-        addAccountToServer(address, "", summary);
-      }),
-    ).then(() => {
-      if (alive) setProfiles(profilesFor(serverUrl));
+      rows.map((account) => getOrPrepareProfile(account).catch(() => null)),
+    ).then((results) => {
+      if (!alive) return;
+      const updated = results
+        .filter((profile): profile is PreparedProfile => profile !== null)
+        .map((profile) => profile.account);
+      batchUpdateSavedAccounts(updated);
+      setProfiles(profilesFor(serverUrl));
+      setPrewarmSettled(true);
     });
     return () => {
       alive = false;
     };
-  }, [screen.kind, prepareSavedProfile, profiles.length]);
+  }, [screen.kind, getOrPrepareProfile, profiles.length]);
 
   const confirmRemove = (account: PhoneProfile, onRemove: () => void) => {
     Alert.alert(
@@ -238,6 +548,7 @@ export function ProfileChooser() {
       account,
       () =>
         void run(async (isCurrent) => {
+          preparedMapRef.current.delete(profileKey(account));
           await removeSavedCredential(account.serverUrl, account.userId);
           if (isCurrent()) {
             refreshRows();
@@ -248,20 +559,26 @@ export function ProfileChooser() {
 
   const chooseParent = (
     then: (parent: PreparedProfile) => void | Promise<void>,
-  ) => renewScreen({ kind: "parent", proceed: then });
+    switchTargetUserId?: string,
+  ) => renewScreen({ kind: "parent", switchTargetUserId, proceed: then });
 
   const verifyParent = (
     account: PhoneProfile,
     then: (parent: PreparedProfile) => void | Promise<void>,
-  ) =>
+    switchTargetUserId?: string,
+  ) => {
+    markNavStart("profile-pin", account.userId);
     void run(async (isCurrent) => {
-      const parent = await prepareSavedProfile(account);
+      const parent = await getOrPrepareProfile(account);
       if (!isCurrent()) return;
       if (parent.account.ceiling !== null) throw new Error();
-      if (parent.pinLength) askPin(parent, () => then(parent));
-      else if (!isKidProtected()) askPin(parent, () => then(parent), "create");
+      if (parent.pinLength)
+        askPin(parent, () => then(parent), "verify", switchTargetUserId);
+      else if (!isKidProtected())
+        askPin(parent, () => then(parent), "create", switchTargetUserId);
       else renewScreen({ kind: "pinless", profile: parent });
-    });
+    }, profileKey(account));
+  };
 
   const withAllAdultPins = (
     parent: PreparedProfile,
@@ -269,24 +586,31 @@ export function ProfileChooser() {
   ) =>
     run(async (isCurrent) => {
       if (!grantIsCurrent(parent)) throw new Error();
-      for (const account of profilesFor()) {
-        if (account.userId === parent.user.Id || account.ceiling != null)
-          continue;
-        let other: PreparedProfile;
-        try {
-          other = await prepareSavedProfile(account);
-        } catch (error) {
-          if (!isExpired(error)) throw error;
-          if (isCurrent())
-            renewScreen({
-              kind: "setupAdults",
-              parent,
-              other: account,
-              proceed,
-            });
+      const otherAdults = profilesFor().filter(
+        (account) =>
+          account.userId !== parent.user.Id && account.ceiling == null,
+      );
+      const checked = await Promise.all(
+        otherAdults.map((account) =>
+          getOrPrepareProfile(account).then(
+            (prepared) => ({ ok: true as const, account, prepared }),
+            (error: unknown) => ({ ok: false as const, account, error }),
+          ),
+        ),
+      );
+      if (!isCurrent()) return;
+      for (const result of checked) {
+        if (!result.ok) {
+          if (!isExpired(result.error)) throw result.error;
+          renewScreen({
+            kind: "setupAdults",
+            parent,
+            other: result.account,
+            proceed,
+          });
           return;
         }
-        if (!isCurrent()) return;
+        const other = result.prepared;
         if (other.account.ceiling === null && !other.pinLength) {
           renewScreen({
             kind: "setupAdults",
@@ -316,7 +640,7 @@ export function ProfileChooser() {
       }
     }
     if (!isCurrent()) return;
-    const parent = await prepareSavedProfile(owner.account);
+    const parent = await getOrPrepareProfile(owner.account, { force: true });
     if (!isCurrent()) return;
     if (!parent.pinLength) throw new Error(t("profiles.could_not_unlock"));
     askPin(parent, () => run((current) => addPhoneKid(parent, kid, current)));
@@ -324,7 +648,7 @@ export function ProfileChooser() {
 
   const manage = (account: PhoneProfile) =>
     void run(async (isCurrent) => {
-      const profile = await prepareSavedProfile(account);
+      const profile = await getOrPrepareProfile(account);
       if (!isCurrent()) return;
       if (profile.account.ceiling !== null && isKidProtected()) {
         chooseParent(() => renewScreen({ kind: "actions", profile }));
@@ -335,42 +659,63 @@ export function ProfileChooser() {
       } else {
         renewScreen({ kind: "actions", profile });
       }
-    });
+    }, profileKey(account));
 
   const rows = (
     accounts: PhoneProfile[],
     onPick: (account: PhoneProfile) => void,
   ) => (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
-      {accounts.map((profile) => (
-        <Pressable
-          key={`${profile.serverUrl}:${profile.userId}`}
-          accessibilityRole='button'
-          accessibilityLabel={profile.username}
-          disabled={busy}
-          onPress={() => onPick(profile)}
-          style={({ pressed }) => ({
-            width: 98,
-            gap: 6,
-            alignItems: "center",
-            opacity: pressed || busy ? 0.6 : 1,
-          })}
-        >
-          <ProfileAvatar profile={profile} />
-          <Text
-            variant='body'
-            numberOfLines={2}
-            style={{ textAlign: "center" }}
+      {accounts.map((profile) => {
+        const key = profileKey(profile);
+        const isTapped = busy && tappedProfileKey === key;
+        return (
+          <Pressable
+            key={key}
+            accessibilityRole='button'
+            accessibilityLabel={profile.username}
+            disabled={busy}
+            onPress={() => onPick(profile)}
+            style={({ pressed }) => ({
+              width: 98,
+              gap: 6,
+              alignItems: "center",
+              opacity: isTapped ? 1 : pressed || busy ? 0.6 : 1,
+            })}
           >
-            {profile.username}
-          </Text>
-          {profile.ceiling != null ? (
-            <Text variant='meta' muted>
-              {t("profiles.kids")}
+            <View style={{ position: "relative" }}>
+              <ProfileAvatar profile={profile} />
+              {isTapped ? (
+                <View
+                  pointerEvents='none'
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    borderRadius: 34,
+                    backgroundColor: "rgba(5, 6, 8, 0.55)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <ActivityIndicator size='small' color={NeonBoard.volt} />
+                </View>
+              ) : null}
+            </View>
+            <Text
+              variant='body'
+              numberOfLines={2}
+              style={{ textAlign: "center" }}
+            >
+              {profile.username}
             </Text>
-          ) : null}
-        </Pressable>
-      ))}
+            {profile.ceiling != null ? (
+              <Text variant='meta' muted>
+                {t("profiles.kids")}
+              </Text>
+            ) : null}
+          </Pressable>
+        );
+      })}
     </View>
   );
 
@@ -473,6 +818,7 @@ export function ProfileChooser() {
             key={`${screen.profile.user.Id}:${screen.mode}`}
             profile={screen.profile}
             mode={screen.mode}
+            switchTargetUserId={screen.switchTargetUserId}
             onSuccess={screen.proceed}
             onBack={restart}
           />
@@ -517,7 +863,12 @@ export function ProfileChooser() {
             <Text variant='display'>{t("profiles.choose_grown_up")}</Text>
             {rows(
               profiles.filter((p) => p.ceiling == null),
-              (account) => verifyParent(account, screen.proceed),
+              (account) =>
+                verifyParent(
+                  account,
+                  screen.proceed,
+                  screen.switchTargetUserId,
+                ),
             )}
             {back}
           </>

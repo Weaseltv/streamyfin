@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ViewProps } from "react-native";
 import { Chip } from "@/components/common/Chip";
-import { useGlobalModal } from "@/providers/GlobalModalProvider";
+import { Freshness } from "@/constants/queryFreshness";
+import { useGlobalModalActions } from "@/providers/GlobalModalProvider";
 import { FilterSheetContent } from "./FilterSheetContent";
 
 interface FilterButtonProps<T> extends ViewProps {
@@ -37,12 +38,12 @@ export const FilterButton = <T,>({
   showValue = false,
   style,
 }: FilterButtonProps<T>) => {
-  const { showModal, hideModal } = useGlobalModal();
+  const { showModal, hideModal } = useGlobalModalActions();
 
   const { data: fetchedFilters } = useQuery<T[]>({
     queryKey: ["filters", title, queryKey, id],
     queryFn,
-    staleTime: 60_000,
+    staleTime: Freshness.person,
     enabled: options === undefined && !!id && !!queryFn && !!queryKey,
   });
 

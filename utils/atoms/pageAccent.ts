@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { atom, useAtomValue, useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect } from "react";
 import { NeonBoard } from "@/constants/Colors";
 
 /**
@@ -11,15 +11,16 @@ import { NeonBoard } from "@/constants/Colors";
  */
 export const pageAccentAtom = atom<string>(NeonBoard.volt);
 
+export const STATIC_NULL_ATOM = atom<string | null>(null);
+
 export const usePageAccent = () => useAtomValue(pageAccentAtom);
 
 /** An explicit accent, or the accent of the page on screen. */
-export const useAccent = (accent?: string | null) => {
-  const source = useMemo(
-    () => (accent == null ? pageAccentAtom : atom(accent)),
-    [accent],
+export const useAccent = (accent?: string | null): string => {
+  const liveAccent = useAtomValue(
+    accent == null ? pageAccentAtom : STATIC_NULL_ATOM,
   );
-  return useAtomValue(source);
+  return accent ?? liveAccent ?? NeonBoard.volt;
 };
 
 /**

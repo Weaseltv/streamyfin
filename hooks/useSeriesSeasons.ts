@@ -1,9 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { useAtom } from "jotai";
+import { atom, useAtomValue } from "jotai";
+import { Platform } from "react-native";
 import { Freshness } from "@/constants/queryFreshness";
-import { useDownload } from "@/providers/DownloadProvider";
+import {
+  downloadsRefreshAtom,
+  useDownloadActions,
+} from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { buildOfflineSeasons } from "@/utils/downloads/offline-series";
+import { fetchSeriesSeasons } from "@/utils/prefetchItemRoute";
+
+const zeroRevisionAtom = atom(0);
 
 /**
  * A show's season list. It needs only the show's id, so the show page asks
@@ -15,12 +22,14 @@ export function useSeriesSeasons(
   isOffline: boolean,
   options: { enabled?: boolean; silent?: boolean } = {},
 ) {
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
-  const { getDownloadedItems, downloadedItems } = useDownload();
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const { getDownloadedItems } = useDownloadActions();
 
-  // Online queries must not depend on the download count: see series/[id].
-  const offlineRevision = isOffline ? downloadedItems.length : 0;
+  // Online queries must not subscribe to download changes: see series/[id].
+  const offlineRevision = useAtomValue(
+    isOffline ? downloadsRefreshAtom : zeroRevisionAtom,
+  );
 
   return useQuery({
     queryKey: ["seasons", seriesId, isOffline, offlineRevision],
@@ -30,28 +39,16 @@ export function useSeriesSeasons(
       }
 
       if (!api || !user?.Id || !seriesId) return [];
-      const response = await api.axiosInstance.get(
-        `${api.basePath}/Shows/${seriesId}/Seasons`,
-        {
-          params: {
-            userId: user?.Id,
-            itemId: seriesId,
-            // Overview: a show page opened from a Season card shows the
-            // season's description
-            Fields:
-              "ItemCounts,PrimaryImageAspectRatio,CanDelete,MediaSourceCount,Overview",
-          },
-          headers: {
-            Authorization: `MediaBrowser DeviceId="${api.deviceInfo.id}", Token="${api.accessToken}"`,
-          },
-          // Leaving the show page before the list arrives cancels the request
-          signal: context.signal,
-        },
+      return fetchSeriesSeasons(
+        api,
+        user.Id,
+        seriesId,
+        // Leaving the show page before the list arrives cancels the request
+        context.signal,
+        Platform.isTV,
       );
-
-      return response.data.Items;
     },
-    staleTime: isOffline ? Infinity : Freshness.catalog,
+    staleTime: isOffline ? Infinity : Freshness.detail,
     enabled:
       options.enabled !== false &&
       (isOffline || (!!api && !!user?.Id && !!seriesId)),

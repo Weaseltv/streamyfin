@@ -1,9 +1,10 @@
 import { SubtitlePlaybackMode } from "@jellyfin/sdk/lib/generated-client";
-import { useMemo } from "react";
+import { useAtomValue } from "jotai";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
-import { useSettings } from "@/utils/atoms/settings";
+import { pluginSettingsAtom } from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 import { DropdownTrigger, PlatformDropdown } from "../PlatformDropdown";
@@ -13,6 +14,22 @@ import { SettingsNote } from "./SettingsLook";
 
 /** The former stepper's range: 0.1x to 3.0x in 0.1 steps. */
 const SUBTITLE_SCALE = { min: 0.1, max: 3.0, step: 0.1 };
+
+const SUBTITLE_MODES: SubtitlePlaybackMode[] = [
+  SubtitlePlaybackMode.Default,
+  SubtitlePlaybackMode.Smart,
+  SubtitlePlaybackMode.OnlyForced,
+  SubtitlePlaybackMode.Always,
+  SubtitlePlaybackMode.None,
+];
+
+const SUBTITLE_MODE_KEYS: Record<SubtitlePlaybackMode, string> = {
+  [SubtitlePlaybackMode.Default]: "home.settings.subtitles.modes.Default",
+  [SubtitlePlaybackMode.Smart]: "home.settings.subtitles.modes.Smart",
+  [SubtitlePlaybackMode.OnlyForced]: "home.settings.subtitles.modes.OnlyForced",
+  [SubtitlePlaybackMode.Always]: "home.settings.subtitles.modes.Always",
+  [SubtitlePlaybackMode.None]: "home.settings.subtitles.modes.None",
+};
 
 /** "1.0x", "0.5x", "1.25x", as the player's size menu writes them. */
 const scaleLabel = (scale: number) => {
@@ -26,29 +43,12 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
   const isTv = Platform.isTV;
 
   const media = useMedia();
-  const { pluginSettings } = useSettings();
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
   const { settings, updateSettings } = media;
   const cultures = media.cultures;
   const { t } = useTranslation();
 
-  const subtitleModes = [
-    SubtitlePlaybackMode.Default,
-    SubtitlePlaybackMode.Smart,
-    SubtitlePlaybackMode.OnlyForced,
-    SubtitlePlaybackMode.Always,
-    SubtitlePlaybackMode.None,
-  ];
-
-  const subtitleModeKeys = {
-    [SubtitlePlaybackMode.Default]: "home.settings.subtitles.modes.Default",
-    [SubtitlePlaybackMode.Smart]: "home.settings.subtitles.modes.Smart",
-    [SubtitlePlaybackMode.OnlyForced]:
-      "home.settings.subtitles.modes.OnlyForced",
-    [SubtitlePlaybackMode.Always]: "home.settings.subtitles.modes.Always",
-    [SubtitlePlaybackMode.None]: "home.settings.subtitles.modes.None",
-  };
-
-  const subtitleLanguageOptionGroups = useMemo(() => {
+  const getSubtitleLanguageGroups = useCallback(() => {
     const options = [
       {
         type: "radio" as const,
@@ -78,10 +78,10 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
     ];
   }, [cultures, settings?.defaultSubtitleLanguage, t, updateSettings]);
 
-  const subtitleModeOptionGroups = useMemo(() => {
-    const options = subtitleModes.map((mode) => ({
+  const getSubtitleModeGroups = useCallback(() => {
+    const options = SUBTITLE_MODES.map((mode) => ({
       type: "radio" as const,
-      label: t(subtitleModeKeys[mode]) || String(mode),
+      label: t(SUBTITLE_MODE_KEYS[mode]) || String(mode),
       value: String(mode),
       selected: mode === settings?.subtitleMode,
       onPress: () => updateSettings({ subtitleMode: mode }),
@@ -96,7 +96,7 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
 
   const subtitleScale = settings?.mpvSubtitleScale ?? 1.0;
   const subtitleSizeLocked = pluginSettings?.subtitleSize?.locked;
-  const subtitleSizeOptionGroups = useMemo(() => {
+  const getSubtitleSizeGroups = useCallback(() => {
     const options = steppedValues(
       SUBTITLE_SCALE.min,
       SUBTITLE_SCALE.max,
@@ -111,24 +111,14 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
     }));
     return [{ options }];
   }, [subtitleScale, updateSettings]);
-  const subtitleSizeTrigger = (
-    <DropdownTrigger
-      value={scaleLabel(subtitleScale)}
-      disabled={subtitleSizeLocked}
-    />
-  );
-
+  const subtitleSizeLabel = scaleLabel(subtitleScale);
   const subtitleModeLocked = pluginSettings?.subtitleMode?.locked;
-  const subtitleModeTrigger = (
-    <DropdownTrigger
-      value={
-        (settings?.subtitleMode &&
-          t(subtitleModeKeys[settings.subtitleMode])) ||
-        t("home.settings.subtitles.loading")
-      }
-      disabled={subtitleModeLocked}
-    />
-  );
+  const subtitleModeLabel =
+    (settings?.subtitleMode && t(SUBTITLE_MODE_KEYS[settings.subtitleMode])) ||
+    t("home.settings.subtitles.loading");
+  const subtitleLanguageLabel =
+    settings?.defaultSubtitleLanguage?.DisplayName ||
+    t("home.settings.subtitles.none");
 
   if (isTv) return null;
   if (!settings) return null;
@@ -141,15 +131,9 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
           title={t("home.settings.subtitles.subtitle_language")}
         >
           <PlatformDropdown
-            groups={subtitleLanguageOptionGroups}
-            trigger={
-              <DropdownTrigger
-                value={
-                  settings?.defaultSubtitleLanguage?.DisplayName ||
-                  t("home.settings.subtitles.none")
-                }
-              />
-            }
+            getGroups={getSubtitleLanguageGroups}
+            presentation='sheet'
+            triggerLabel={subtitleLanguageLabel}
             title={t("home.settings.subtitles.language")}
           />
         </ListItem>
@@ -161,11 +145,12 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
         >
           {/* A locked choice is discarded on write, so its picker stays shut. */}
           {subtitleModeLocked ? (
-            subtitleModeTrigger
+            <DropdownTrigger value={subtitleModeLabel} disabled />
           ) : (
             <PlatformDropdown
-              groups={subtitleModeOptionGroups}
-              trigger={subtitleModeTrigger}
+              getGroups={getSubtitleModeGroups}
+              triggerLabel={subtitleModeLabel}
+              triggerDisabled={subtitleModeLocked}
               title={t("home.settings.subtitles.subtitle_mode")}
             />
           )}
@@ -177,11 +162,12 @@ export const SubtitleToggles: React.FC<Props> = ({ ...props }) => {
           disabled={subtitleSizeLocked}
         >
           {subtitleSizeLocked ? (
-            subtitleSizeTrigger
+            <DropdownTrigger value={subtitleSizeLabel} disabled />
           ) : (
             <PlatformDropdown
-              groups={subtitleSizeOptionGroups}
-              trigger={subtitleSizeTrigger}
+              getGroups={getSubtitleSizeGroups}
+              triggerLabel={subtitleSizeLabel}
+              triggerDisabled={subtitleSizeLocked}
               title={t("home.settings.subtitles.subtitle_size")}
             />
           )}

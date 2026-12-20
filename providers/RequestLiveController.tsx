@@ -1,4 +1,5 @@
 import { useAtomValue, useSetAtom } from "jotai";
+import { selectAtom } from "jotai/utils";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Keyboard, Platform } from "react-native";
 import { useNetworkStatus } from "@/providers/NetworkStatusProvider";
@@ -39,6 +40,7 @@ import {
   markRateLimited,
   retryAfterMs,
 } from "@/utils/requestStatus/recovery";
+import { isTerminalStage } from "@/utils/requestStatus/stage";
 import { TitleClient } from "@/utils/requestStatus/titleClient";
 import { liveGateOpen } from "@/utils/requestStatus/visibility";
 
@@ -57,16 +59,42 @@ const PROOF_RETRY_MS = 60_000;
 /** The reopen floor and the per-account stop outlive scopes. */
 const shared = newRunnerShared();
 
+const liveScopeKeyAtom = selectAtom(requestQueueAtom, (q) =>
+  LIVE_LAYER_ENABLED && q.verified && q.pinned ? q.scopeKey : null,
+);
+const hasActiveNonTerminalRowsAtom = selectAtom(
+  requestQueueAtom,
+  (q) =>
+    LIVE_LAYER_ENABLED &&
+    q.verified &&
+    q.pinned &&
+    q.items.some((i) => !isTerminalStage(i.stage)),
+);
+const proofAtom = selectAtom(requestProgressAtom, (p) => p.proof);
+const hasTitleReadersAtom = selectAtom(titleReadersAtom, (n) => n > 0);
+const gateIndexFocusedAtom = selectAtom(
+  requestLiveGateAtom,
+  (g) => g.indexFocused,
+);
+const gateSearchEmptyAtom = selectAtom(
+  requestLiveGateAtom,
+  (g) => g.searchText.trim() === "",
+);
+const gateSheetOpenAtom = selectAtom(requestLiveGateAtom, (g) => g.sheetOpen);
+
 /**
  * Phones: live progress for the verified pinned-server scope (plan 5.3 rule 5, 5.4, 5.5). Runs only
  * while the queue is on screen, the keyboard is closed, no sheet is open, the app is active and
  * online, and the transport proof holds. Renders nothing.
  */
 export function RequestLiveController() {
-  const queue = useAtomValue(requestQueueAtom);
-  const gate = useAtomValue(requestLiveGateAtom);
-  const titleReaders = useAtomValue(titleReadersAtom);
-  const proof = useAtomValue(requestProgressAtom).proof;
+  const scopeKey = useAtomValue(liveScopeKeyAtom);
+  const hasActiveRows = useAtomValue(hasActiveNonTerminalRowsAtom);
+  const indexFocused = useAtomValue(gateIndexFocusedAtom);
+  const searchEmpty = useAtomValue(gateSearchEmptyAtom);
+  const sheetOpen = useAtomValue(gateSheetOpenAtom);
+  const hasTitleReaders = useAtomValue(hasTitleReadersAtom);
+  const proof = useAtomValue(proofAtom);
   const setProgress = useSetAtom(requestProgressAtom);
   const { isConnected } = useNetworkStatus();
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -78,11 +106,6 @@ export function RequestLiveController() {
   const proofRetry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proofCall = useRef<AbortController | null>(null);
   const offByAuth = useRef(false);
-
-  const scopeKey =
-    LIVE_LAYER_ENABLED && queue.verified && queue.pinned
-      ? queue.scopeKey
-      : null;
 
   const setProof = (next: TransportProof, retryInMs?: number) => {
     if (proofRetry.current) clearTimeout(proofRetry.current);
@@ -194,10 +217,10 @@ export function RequestLiveController() {
   }, [scopeKey, setProgress]);
 
   const gateOpen = liveGateOpen({
-    requestsIndexFocused: gate.indexFocused,
-    searchText: gate.searchText,
+    requestsIndexFocused: indexFocused,
+    searchText: searchEmpty ? "" : "1",
     keyboardOpen,
-    sheetOpen: gate.sheetOpen,
+    sheetOpen,
     appActive,
     online: isConnected,
     offlineMode: false,
@@ -205,12 +228,16 @@ export function RequestLiveController() {
     transportProof: true,
   });
 
-  // The transport proof: once per scope, the first time live progress would run.
+  // The transport proof: once per scope, when live progress would run, a title reader
+  // is active, or the verified queue has active non-terminal rows (subject to `canProve`).
   useEffect(() => {
     const bridge = requestScopeBridge();
     const transport = transportRef.current;
+    const shouldProve =
+      gateOpen ||
+      ((hasTitleReaders || hasActiveRows) && appActive && isConnected);
     if (
-      (!gateOpen && !(titleReaders > 0 && appActive && isConnected)) ||
+      !shouldProve ||
       proof !== "unknown" ||
       !bridge ||
       bridge.scopeKey !== scopeKey ||
@@ -269,7 +296,15 @@ export function RequestLiveController() {
         if (proofCall.current === controller) proofCall.current = null;
       }
     })();
-  }, [gateOpen, proof, scopeKey, titleReaders, appActive, isConnected]);
+  }, [
+    gateOpen,
+    proof,
+    scopeKey,
+    hasTitleReaders,
+    hasActiveRows,
+    appActive,
+    isConnected,
+  ]);
 
   // The live gate (plan 5.5): anything false stops the stream and keeps the rows as last known.
   useEffect(() => {

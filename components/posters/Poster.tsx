@@ -1,4 +1,5 @@
-import { View } from "react-native";
+import { memo, useMemo } from "react";
+import { Platform, View } from "react-native";
 import { Image } from "@/components/common/ServerImage";
 import { NeonBoard } from "@/constants/Colors";
 
@@ -9,52 +10,48 @@ type PosterProps = {
   blurhash?: string | null;
 };
 
-const Poster: React.FC<PosterProps> = ({ id, url, blurhash }) => {
-  if (!id && !url)
-    return (
-      <View
-        style={{
-          aspectRatio: "10/15",
-          borderWidth: 1,
-          borderColor: NeonBoard.line,
-          backgroundColor: NeonBoard.card2,
-        }}
-      />
-    );
+const EMPTY_STYLE = {
+  aspectRatio: "10/15",
+  borderWidth: 1,
+  borderColor: NeonBoard.line,
+  backgroundColor: NeonBoard.card2,
+} as const;
+
+const CONTAINER_STYLE = {
+  overflow: "hidden",
+  borderWidth: 1,
+  borderColor: NeonBoard.line,
+} as const;
+
+const IMAGE_STYLE = {
+  aspectRatio: "10/15",
+} as const;
+
+const DEFAULT_TRANSITION = Platform.isTV ? undefined : 0;
+
+const Poster = memo<PosterProps>(function Poster({ id, url, blurhash }) {
+  const placeholder = useMemo(
+    () => (blurhash ? { blurhash } : null),
+    [blurhash],
+  );
+  const source = useMemo(() => (url ? { uri: url } : null), [url]);
+
+  if (!id && !url) return <View style={EMPTY_STYLE} />;
 
   return (
-    <View
-      style={{
-        overflow: "hidden",
-        borderWidth: 1,
-        borderColor: NeonBoard.line,
-      }}
-    >
+    <View style={CONTAINER_STYLE}>
       <Image
-        placeholder={
-          blurhash
-            ? {
-                blurhash,
-              }
-            : null
-        }
-        recyclingKey={id ?? url}
+        placeholder={placeholder}
+        recyclingKey={id ?? url ?? undefined}
         id={id!}
-        source={
-          url
-            ? {
-                uri: url,
-              }
-            : null
-        }
-        cachePolicy={"memory-disk"}
+        source={source}
+        cachePolicy='memory-disk'
+        transition={DEFAULT_TRANSITION}
         contentFit='cover'
-        style={{
-          aspectRatio: "10/15",
-        }}
+        style={IMAGE_STYLE}
       />
     </View>
   );
-};
+});
 
 export default Poster;

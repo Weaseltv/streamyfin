@@ -74,5 +74,22 @@ test("the next page is asked for well before the last loaded title is reached", 
 test("the tiles are capped separately from the page size", () => {
   const data = { pages: [page(0, 60, 1890)], pageParams: [0] };
   expect(pagedGridAhead(data, 60, true).pending).toHaveLength(60);
+  expect(pagedGridAhead(data, 24, true).pending).toHaveLength(24);
   expect(pagedGridAhead(data, 18, true).pending).toHaveLength(18);
+});
+
+test("streaming 24-item first page holds page 2 until scrolled halfway", () => {
+  const data = { pages: [page(0, 24, 1890)], pageParams: [0] };
+  const { firstIndex, pending } = pagedGridAhead(data, 24, true);
+  expect(firstIndex).toBe(0);
+  expect(pending).toHaveLength(24);
+  expect(pending[0].Id).toBe("pending:24");
+  expect(pending.at(-1)?.Id).toBe("pending:47");
+  // Opening view shows <=12 cards: does not immediately request the 300-item page 2
+  expect(nearLoadedEnd(8, 24, 300)).toBe(false);
+  expect(nearLoadedEnd(11, 24, 300)).toBe(false);
+  expect(nearLoadedEnd(12, 24, 300)).toBe(true);
+  // Once 324 are loaded (24 + 300), asks again at halfway (index 162, since 162 < 180)
+  expect(nearLoadedEnd(161, 324, 300)).toBe(false);
+  expect(nearLoadedEnd(162, 324, 300)).toBe(true);
 });

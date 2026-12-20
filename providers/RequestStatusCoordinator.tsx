@@ -1,8 +1,14 @@
 import NetInfo from "@react-native-community/netinfo";
+import { useQueryClient } from "@tanstack/react-query";
+import { getLocales } from "expo-localization";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useRef, useState } from "react";
-import { AppState } from "react-native";
-import { type JellyseerrApi, useJellyseerr } from "@/hooks/useJellyseerr";
+import { AppState, InteractionManager, Platform } from "react-native";
+import {
+  type JellyseerrApi,
+  jellyseerrApiAtom,
+  jellyseerrUserAtom,
+} from "@/hooks/useJellyseerr";
 import { requestSilentReconnect } from "@/hooks/useWeaselSeerrAutoConnect";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import {
@@ -14,11 +20,16 @@ import {
   emptyQueueState,
   type RequestPhase,
   requestAccessAtom,
+  requestOpenIntentAtom,
   requestProgressAtom,
   requestQueueAtom,
   requestQueueVisibleAtom,
 } from "@/utils/atoms/requestStatus";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting } from "@/utils/atoms/settings";
+import {
+  startupReadySessionAtom,
+  startupSessionKey,
+} from "@/utils/atoms/startupReady";
 import { eventBus } from "@/utils/eventBus";
 import { writeErrorLog, writeInfoLog } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
@@ -43,6 +54,10 @@ import {
 } from "@/utils/requestStatus/journal";
 import { liveHint } from "@/utils/requestStatus/liveHints";
 import {
+  type TitleDetailsLike,
+  titleMetadata,
+} from "@/utils/requestStatus/metadata";
+import {
   getRecovery,
   readBinding,
   readUpdatesEnabled,
@@ -50,6 +65,11 @@ import {
   updateRecovery,
 } from "@/utils/requestStatus/native/runtime";
 import type { ProgressEffect } from "@/utils/requestStatus/progressReducer";
+import {
+  clearAllQueueSnapshots,
+  readQueueSnapshot,
+  writeQueueSnapshot,
+} from "@/utils/requestStatus/queueSnapshotCache";
 import {
   canProbe,
   canTriggerMismatch,
@@ -60,6 +80,10 @@ import {
   markRateLimited,
   retryAfterMs,
 } from "@/utils/requestStatus/recovery";
+import {
+  hasFreshRowMetadata,
+  setCachedRowMetadata,
+} from "@/utils/requestStatus/rowMetadataCache";
 import { nextFailures, syncDelayMs } from "@/utils/requestStatus/scheduler";
 import {
   accountKey,
@@ -69,7 +93,10 @@ import {
   journalKey,
   PINNED_REQUEST_ORIGIN,
 } from "@/utils/requestStatus/session";
-import { deriveRequestStage } from "@/utils/requestStatus/stage";
+import {
+  deriveRequestStage,
+  isTerminalStage,
+} from "@/utils/requestStatus/stage";
 import {
   httpStatus,
   type RequestReadApi,
@@ -77,8 +104,17 @@ import {
   replaceItem,
   syncOwnRequests,
 } from "@/utils/requestStatus/sync";
-import type { OwnRequest, Text } from "@/utils/requestStatus/types";
+import type {
+  OwnRequest,
+  RequestStatusItem,
+  Text,
+} from "@/utils/requestStatus/types";
 import { store } from "@/utils/store";
+
+const STARTUP_GATE_FALLBACK_MS = 6_000;
+const PERIODIC_IDLE_TIMEOUT_MS = 1_500;
+const METADATA_PREFETCH_LIMIT = 10;
+const METADATA_PREFETCH_CONCURRENCY = 4;
 
 /** Wake the request sync now (the queue opened, a submit or cancel finished, pull to refresh). */
 export const WAKE_REQUEST_SYNC = "requestStatusWake";
@@ -138,21 +174,65 @@ export function RequestStatusCoordinator() {
   const user = useAtomValue(userAtom);
   const access = useAtomValue(requestAccessAtom);
   const policyRunner = useAtomValue(requestPolicyRunnerAtom);
-  const { settings } = useSettings();
-  const { jellyseerrApi: client, jellyseerrUser } = useJellyseerr();
+  const jellyseerrServerUrl = useSetting("jellyseerrServerUrl");
+  const client = useAtomValue(jellyseerrApiAtom);
+  const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
   const queueVisible = useAtomValue(requestQueueVisibleAtom);
+  const openIntent = useAtomValue(requestOpenIntentAtom);
+  const startupReadySession = useAtomValue(startupReadySessionAtom);
   const setQueue = useSetAtom(requestQueueAtom);
+  const queryClient = useQueryClient();
   const [epoch, setEpoch] = useState(0);
   const generation = useRef(0);
+  const prevAccountRef = useRef<string | null>(null);
 
-  const url = settings?.jellyseerrServerUrl ?? "";
+  const sessionKey = startupSessionKey(api?.basePath, user?.Id);
+  const [startupFallbackReady, setStartupFallbackReady] = useState(false);
+  const [wokenBeforeStartup, setWokenBeforeStartup] = useState(false);
+
+  // Cold-start gate: defer background Seerr sync until Home finishes Wave 1 or the
+  // user opens Requests, with a 6s safety fallback so sync never stalls.
+  useEffect(() => {
+    setStartupFallbackReady(false);
+    setWokenBeforeStartup(false);
+    if (Platform.isTV || !sessionKey) return;
+    const timer = setTimeout(
+      () => setStartupFallbackReady(true),
+      STARTUP_GATE_FALLBACK_MS,
+    );
+    const offWake = eventBus.on(WAKE_REQUEST_SYNC, () =>
+      setWokenBeforeStartup(true),
+    );
+    return () => {
+      clearTimeout(timer);
+      offWake();
+    };
+  }, [sessionKey]);
+
+  const startupGateOpen =
+    Platform.isTV ||
+    (!!sessionKey && startupReadySession === sessionKey) ||
+    queueVisible ||
+    !!openIntent ||
+    startupFallbackReady ||
+    wokenBeforeStartup;
+
+  const url = jellyseerrServerUrl ?? "";
   const pinned = isPinnedOrigin(url);
   const account = accountKey(user?.Id, url);
   const seerrUserId =
     typeof jellyseerrUser?.id === "number" ? jellyseerrUser.id : null;
 
-  // A different person or request server: nothing of the previous one stays on screen.
+  // A different person or request server: nothing of the previous one stays on screen or persisted.
   useEffect(() => {
+    if (
+      !Platform.isTV &&
+      prevAccountRef.current !== null &&
+      prevAccountRef.current !== account
+    ) {
+      clearAllQueueSnapshots(storage);
+    }
+    prevAccountRef.current = account;
     setQueue((q) =>
       q.accountKey === account
         ? q
@@ -181,6 +261,16 @@ export function RequestStatusCoordinator() {
     if (phase === null) return;
     generation.current++;
     const next = phase;
+    if (!Platform.isTV && next === "idle" && !access) {
+      // Signed out or confirmed kid profile: wipe persisted queue snapshots (plan 5.3 rule 3).
+      if (
+        !user?.Id ||
+        !api?.accessToken ||
+        policyRunner.status === "confirmed"
+      ) {
+        clearAllQueueSnapshots(storage);
+      }
+    }
     setQueue((q) => {
       if (next === "idle" || next === "policy") {
         // No access (or no confirmed policy): nothing personal stays visible.
@@ -215,7 +305,14 @@ export function RequestStatusCoordinator() {
 
   // The scope: verify, then read the queue on a schedule.
   useEffect(() => {
-    if (!access || !client || seerrUserId === null || !account || !user?.Id)
+    if (
+      !startupGateOpen ||
+      !access ||
+      !client ||
+      seerrUserId === null ||
+      !account ||
+      !user?.Id
+    )
       return;
     const gen = ++generation.current;
     const viewerId = user.Id;
@@ -226,7 +323,9 @@ export function RequestStatusCoordinator() {
       store.get(requestAccessAtom);
 
     let wakeResolve: (() => void) | null = null;
+    let wokeManually = false;
     const wake = () => {
+      wokeManually = true;
       wakeResolve?.();
       wakeResolve = null;
     };
@@ -238,6 +337,90 @@ export function RequestStatusCoordinator() {
           resolve();
         };
       });
+    const waitForPeriodicIdle = () =>
+      new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(fallback);
+          resolve();
+        };
+        const fallback = setTimeout(finish, PERIODIC_IDLE_TIMEOUT_MS);
+        InteractionManager.runAfterInteractions(finish);
+      });
+    const prefetchedMetaKeys = new Set<string>();
+    const prefetchMissingMetadata = (items: readonly RequestStatusItem[]) => {
+      if (Platform.isTV || !isCurrent()) return;
+      const ordered = [
+        ...items.filter((i) => !isTerminalStage(i.stage)),
+        ...items.filter((i) => isTerminalStage(i.stage)),
+      ];
+      const targets: Array<{ type: "movie" | "tv"; tmdbId: number }> = [];
+      const seen = new Set<string>();
+      for (const item of ordered) {
+        if (targets.length >= METADATA_PREFETCH_LIMIT) break;
+        const tmdbId = item.request.media?.tmdbId;
+        const type = item.request.type;
+        if (typeof tmdbId !== "number" || (type !== "movie" && type !== "tv")) {
+          continue;
+        }
+        const key = `${type}:${tmdbId}`;
+        if (seen.has(key) || prefetchedMetaKeys.has(key)) continue;
+        seen.add(key);
+        if (hasFreshRowMetadata(storage, type, tmdbId)) continue;
+        targets.push({ type, tmdbId });
+      }
+      if (targets.length === 0) return;
+      for (const target of targets) {
+        prefetchedMetaKeys.add(`${target.type}:${target.tmdbId}`);
+      }
+      InteractionManager.runAfterInteractions(() => {
+        if (!isCurrent()) return;
+        const country = getLocales()[0]?.regionCode ?? null;
+        let nextIndex = 0;
+        const worker = async () => {
+          while (nextIndex < targets.length && isCurrent()) {
+            const target = targets[nextIndex++];
+            try {
+              const details =
+                target.type === "tv"
+                  ? await client.tvDetails(target.tmdbId)
+                  : await client.movieDetails(target.tmdbId);
+              if (!isCurrent() || !details) continue;
+              const meta = titleMetadata(
+                details as unknown as TitleDetailsLike,
+                target.type,
+                country,
+              );
+              setCachedRowMetadata(storage, target.type, target.tmdbId, meta);
+              queryClient.setQueryData(
+                [
+                  "requestStatus",
+                  "title",
+                  scopeKey,
+                  target.type,
+                  target.tmdbId,
+                ],
+                meta,
+              );
+              queryClient.setQueryData(
+                ["jellyseerr", "detail", target.type, Number(target.tmdbId)],
+                details,
+              );
+            } catch {
+              // Best-effort background warm; row query retries on tab open.
+            }
+          }
+        };
+        void Promise.all(
+          Array.from(
+            { length: Math.min(METADATA_PREFETCH_CONCURRENCY, targets.length) },
+            worker,
+          ),
+        );
+      });
+    };
     let appActive = AppState.currentState === "active";
     let online = true;
     const offWake = eventBus.on(WAKE_REQUEST_SYNC, wake);
@@ -398,6 +581,15 @@ export function RequestStatusCoordinator() {
             );
             if (!journalsEqual(journal, latest.journal))
               writeJournal(storage, scopeKey, journal);
+            if (!Platform.isTV) {
+              writeQueueSnapshot(
+                storage,
+                scopeKey,
+                seerrUserId,
+                items,
+                latest.syncComplete,
+              );
+            }
             return { ...latest, items, journal, lastUpdated: Date.now() };
           });
         }
@@ -451,6 +643,7 @@ export function RequestStatusCoordinator() {
       }
       if (!decision || !isCurrent()) return;
       if (decision.kind === "mismatch") {
+        if (!Platform.isTV) clearAllQueueSnapshots(storage);
         if (pinned) {
           if (canTriggerMismatch(getRecovery(), viewerId)) {
             updateRecovery((s) => markMismatchTriggered(s, viewerId));
@@ -503,18 +696,27 @@ export function RequestStatusCoordinator() {
         );
         writeJournal(storage, scopeKey, seeded);
         journal = seeded;
-        setQueue((latest) =>
-          latest.scopeKey === scopeKey
-            ? {
-                ...latest,
-                journal: seeded,
-                items: [
-                  { request, stage, fresh: true },
-                  ...latest.items.filter((i) => i.request.id !== request.id),
-                ],
-              }
-            : latest,
-        );
+        setQueue((latest) => {
+          if (latest.scopeKey !== scopeKey) return latest;
+          const items = [
+            { request, stage, fresh: true },
+            ...latest.items.filter((i) => i.request.id !== request.id),
+          ];
+          if (!Platform.isTV) {
+            writeQueueSnapshot(
+              storage,
+              scopeKey,
+              seerrUserId,
+              items,
+              latest.syncComplete,
+            );
+          }
+          return {
+            ...latest,
+            journal: seeded,
+            items,
+          };
+        });
         wake();
         return true;
       };
@@ -525,10 +727,20 @@ export function RequestStatusCoordinator() {
           const forgotten = forgetRequest(latest.journal, id);
           writeJournal(storage, scopeKey, forgotten);
           journal = forgotten;
+          const items = latest.items.filter((i) => i.request.id !== id);
+          if (!Platform.isTV) {
+            writeQueueSnapshot(
+              storage,
+              scopeKey,
+              seerrUserId,
+              items,
+              latest.syncComplete,
+            );
+          }
           return {
             ...latest,
             journal: forgotten,
-            items: latest.items.filter((i) => i.request.id !== id),
+            items,
           };
         });
         eventBus.emit(LIVE_FORGET_EVENT, id);
@@ -602,11 +814,27 @@ export function RequestStatusCoordinator() {
       }
       let missing = new Map<number, number>();
       let failures = 0;
+      // Plan 5.3 Rule 3: ONLY read a persisted snapshot AFTER verify() confirms ownership.
+      const snapshot = !Platform.isTV
+        ? readQueueSnapshot(storage, scopeKey, seerrUserId)
+        : null;
       setQueue((q) => {
         if (!isCurrent()) return q;
         const sameScope = q.scopeKey === scopeKey && q.verified;
+        if (sameScope) {
+          return {
+            ...q,
+            accountKey: account,
+            scopeKey,
+            seerrUserId,
+            verified: true,
+            pinned: decision?.kind === "pinned",
+            journal,
+            phase: "ready",
+          };
+        }
         return {
-          ...(sameScope ? q : emptyQueueState()),
+          ...emptyQueueState(),
           accountKey: account,
           scopeKey,
           seerrUserId,
@@ -614,14 +842,28 @@ export function RequestStatusCoordinator() {
           pinned: decision?.kind === "pinned",
           journal,
           phase: "ready",
+          ...(snapshot && snapshot.items.length > 0
+            ? {
+                items: snapshot.items,
+                lastUpdated: snapshot.savedAt,
+              }
+            : {}),
         };
       });
 
+      let firstSync = true;
       while (isCurrent()) {
         if (!appActive || !online) {
+          wokeManually = false;
           await sleep(60_000);
           continue;
         }
+        if (!firstSync && !wokeManually && !Platform.isTV) {
+          await waitForPeriodicIdle();
+          if (!isCurrent()) return;
+        }
+        firstSync = false;
+        wokeManually = false;
         setQueue((q) => (isCurrent() ? { ...q, loading: true } : q));
         const previous = store.get(requestQueueAtom);
         try {
@@ -653,6 +895,16 @@ export function RequestStatusCoordinator() {
             writeJournal(storage, scopeKey, next);
           journal = next;
           const now = Date.now();
+          if (!Platform.isTV) {
+            writeQueueSnapshot(
+              storage,
+              scopeKey,
+              seerrUserId,
+              result.items,
+              result.syncComplete,
+              now,
+            );
+          }
           setQueue((q) =>
             isCurrent()
               ? {
@@ -668,6 +920,7 @@ export function RequestStatusCoordinator() {
                 }
               : q,
           );
+          prefetchMissingMetadata(result.items);
           failures = nextFailures(failures, true);
         } catch (error) {
           if (!isCurrent()) return;
@@ -704,6 +957,7 @@ export function RequestStatusCoordinator() {
       wake();
     };
   }, [
+    startupGateOpen,
     access,
     client,
     seerrUserId,
@@ -713,6 +967,7 @@ export function RequestStatusCoordinator() {
     pinned,
     epoch,
     setQueue,
+    queryClient,
   ]);
 
   return null;

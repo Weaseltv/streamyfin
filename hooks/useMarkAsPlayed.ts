@@ -1,15 +1,21 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { getPlaystateApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQueryClient } from "@tanstack/react-query";
+import { useStore } from "jotai";
 import { useCallback } from "react";
+import { useDownloadActions } from "@/providers/DownloadProvider";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useDismissedNextUp } from "@/utils/atoms/dismissedNextUp";
 import { useHaptic } from "./useHaptic";
-import { usePlaybackManager } from "./usePlaybackManager";
+import { useNetworkStatus } from "./useNetworkStatus";
 import { useInvalidatePlaybackProgressCache } from "./useRevalidatePlaybackProgressCache";
 
 export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
   const queryClient = useQueryClient();
+  const store = useStore();
   const lightHapticFeedback = useHaptic("light");
-  const { markItemPlayed, markItemUnplayed } = usePlaybackManager();
+  const { isConnected } = useNetworkStatus();
+  const { getDownloadedItemById, updateDownloadedItem } = useDownloadActions();
   const invalidatePlaybackProgressCache = useInvalidatePlaybackProgressCache();
   const { undismiss: undismissSeriesFromNextUp } = useDismissedNextUp();
 
@@ -17,6 +23,8 @@ export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
     async (played: boolean) => {
       lightHapticFeedback();
 
+      const api = store.get(apiAtom);
+      const user = store.get(userAtom);
       const itemIds = items.map((item) => item.Id).filter(Boolean) as string[];
 
       const previousQueriesByItemId = itemIds.map((itemId) => ({
@@ -46,12 +54,55 @@ export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
         );
       }
 
+      const markOne = async (itemId: string) => {
+        const localItem = getDownloadedItemById(itemId);
+        if (localItem) {
+          updateDownloadedItem(itemId, {
+            ...localItem,
+            item: {
+              ...localItem.item,
+              UserData: {
+                ...localItem.item.UserData,
+                Played: played,
+                PlaybackPositionTicks: 0,
+                PlayedPercentage: 0,
+                LastPlayedDate: new Date().toISOString(),
+              },
+            },
+          });
+          queryClient.invalidateQueries({ queryKey: ["item", itemId] });
+          queryClient.invalidateQueries({ queryKey: ["episodes"] });
+        }
+
+        if (isConnected && api && user) {
+          try {
+            if (played) {
+              await getPlaystateApi(api).markPlayedItem({
+                itemId,
+                userId: user.Id,
+              });
+            } else {
+              await getPlaystateApi(api).markUnplayedItem({
+                itemId,
+                userId: user.Id,
+              });
+            }
+          } catch (error) {
+            console.error(
+              `Failed to mark item as ${played ? "played" : "unplayed"} on server`,
+              error,
+            );
+            throw error;
+          }
+        }
+      };
+
       // Process all items
       try {
         await Promise.all(
           items.map((item) => {
             if (!item.Id) return Promise.resolve();
-            return played ? markItemPlayed(item.Id) : markItemUnplayed(item.Id);
+            return markOne(item.Id);
           }),
         );
         // Clear the shared dismissal only after the played operation succeeds.
@@ -81,14 +132,16 @@ export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
       }
     },
     [
+      getDownloadedItemById,
       invalidatePlaybackProgressCache,
+      isConnected,
       items,
       lightHapticFeedback,
-      markItemPlayed,
-      markItemUnplayed,
       queryClient,
-      undismissSeriesFromNextUp,
+      store,
       throwOnError,
+      undismissSeriesFromNextUp,
+      updateDownloadedItem,
     ],
   );
 

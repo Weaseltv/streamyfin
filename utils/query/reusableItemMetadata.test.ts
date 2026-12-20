@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models";
 import { QueryClient } from "@tanstack/react-query";
-import { getReusableItemMetadata } from "./reusableItemMetadata";
+import {
+  DETAIL_ITEM_FIELDS,
+  getReusableItemMetadata,
+  REUSABLE_ITEM_METADATA_MAX_AGE_MS,
+} from "./reusableItemMetadata";
 
 const fields = [ItemFields.MediaSources, ItemFields.MediaStreams];
 const full = {
@@ -73,4 +77,25 @@ test("server invalidation and missing stream identity force a fresh DTO", () => 
       100_000,
     ),
   ).toBeUndefined();
+});
+test("DETAIL_ITEM_FIELDS retains playback/subtitle fields and keeps People separate", () => {
+  expect(REUSABLE_ITEM_METADATA_MAX_AGE_MS).toBe(60_000);
+  for (const required of [
+    ItemFields.MediaSources,
+    ItemFields.MediaStreams,
+    ItemFields.MediaSourceCount,
+    ItemFields.Overview,
+    ItemFields.Genres,
+    ItemFields.RemoteTrailers,
+    ItemFields.Chapters,
+    ItemFields.Trickplay,
+    ItemFields.ProviderIds,
+    ItemFields.ParentId,
+    ItemFields.PrimaryImageAspectRatio,
+    ItemFields.CanDownload,
+    ItemFields.PlayAccess,
+  ]) {
+    expect(DETAIL_ITEM_FIELDS).toContain(required);
+  }
+  expect(DETAIL_ITEM_FIELDS).not.toContain(ItemFields.People);
 });

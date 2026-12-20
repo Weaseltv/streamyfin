@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -18,48 +18,56 @@ interface Props {
   active?: boolean;
 }
 
-/**
- * The 2pt accent loading line that sits under the brand row while a page
- * loads. Never a spinner over content: the sweep runs on the `line2` track
- * and the content area stays on the stage.
- */
-export const LoadingLine: React.FC<Props> = ({
+const styles = StyleSheet.create({
+  track: {
+    height: 2,
+    backgroundColor: NeonBoard.line2,
+    overflow: "hidden",
+  },
+  bar: {
+    width: "40%",
+    height: 2,
+  },
+});
+
+const ActiveLoadingLine: React.FC<{ accent?: string }> = ({
   accent: accentProp,
-  active = true,
 }) => {
   const accent = useAccent(accentProp);
   const x = useSharedValue(-1);
   useEffect(() => {
     cancelAnimation(x);
     x.value = -1;
-    if (!active) return;
     x.value = withRepeat(
       withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.quad) }),
       -1,
       false,
     );
     return () => cancelAnimation(x);
-  }, [active, x]);
+  }, [x]);
   const style = useAnimatedStyle(() => ({
     transform: [{ translateX: `${x.value * 100}%` }],
   }));
-  if (!active) return null;
   return (
-    <View
-      accessibilityRole='progressbar'
-      style={{
-        height: 2,
-        backgroundColor: NeonBoard.line2,
-        overflow: "hidden",
-      }}
-    >
+    <View accessibilityRole='progressbar' style={styles.track}>
       <Animated.View
         style={[
-          { width: "40%", height: 2, backgroundColor: accent },
+          styles.bar,
+          { backgroundColor: accent },
           glowOverline(accent),
           style,
         ]}
       />
     </View>
   );
+};
+
+/**
+ * The 2pt accent loading line that sits under the brand row while a page
+ * loads. Never a spinner over content: the sweep runs on the `line2` track
+ * and the content area stays on the stage.
+ */
+export const LoadingLine: React.FC<Props> = ({ accent, active = true }) => {
+  if (!active) return null;
+  return <ActiveLoadingLine accent={accent} />;
 };

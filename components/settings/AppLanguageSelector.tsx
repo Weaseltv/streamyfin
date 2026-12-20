@@ -1,46 +1,49 @@
-import { useMemo } from "react";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, View, type ViewProps } from "react-native";
 import { APP_LANGUAGES } from "@/i18n";
-import { useSettings } from "@/utils/atoms/settings";
+import { useSetting, useUpdateSettings } from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
-import { DropdownTrigger, PlatformDropdown } from "../PlatformDropdown";
+import { PlatformDropdown } from "../PlatformDropdown";
 
 interface Props extends ViewProps {}
 
 export const AppLanguageSelector: React.FC<Props> = () => {
   const isTv = Platform.isTV;
-  const { settings, updateSettings } = useSettings();
+  const preferedLanguage = useSetting("preferedLanguage");
+  const updateSettings = useUpdateSettings();
   const { t } = useTranslation();
 
-  const optionGroups = useMemo(() => {
-    const options = [
+  const getOptionGroups = useCallback(
+    () => [
       {
-        type: "radio" as const,
-        label: t("home.settings.languages.system"),
-        value: "system",
-        selected: !settings?.preferedLanguage,
-        onPress: () => updateSettings({ preferedLanguage: undefined }),
+        options: [
+          {
+            type: "radio" as const,
+            label: t("home.settings.languages.system"),
+            value: "system",
+            selected: !preferedLanguage,
+            onPress: () => updateSettings({ preferedLanguage: undefined }),
+          },
+          ...APP_LANGUAGES.map((lang) => ({
+            type: "radio" as const,
+            label: lang.label,
+            value: lang.value,
+            selected: lang.value === preferedLanguage,
+            onPress: () => updateSettings({ preferedLanguage: lang.value }),
+          })),
+        ],
       },
-      ...APP_LANGUAGES.map((lang) => ({
-        type: "radio" as const,
-        label: lang.label,
-        value: lang.value,
-        selected: lang.value === settings?.preferedLanguage,
-        onPress: () => updateSettings({ preferedLanguage: lang.value }),
-      })),
-    ];
-
-    return [
-      {
-        options,
-      },
-    ];
-  }, [settings?.preferedLanguage, t, updateSettings]);
+    ],
+    [preferedLanguage, t, updateSettings],
+  );
 
   if (isTv) return null;
-  if (!settings) return null;
+
+  const currentLabel =
+    APP_LANGUAGES.find((l) => l.value === preferedLanguage)?.label ||
+    t("home.settings.languages.system");
 
   return (
     <View>
@@ -50,16 +53,8 @@ export const AppLanguageSelector: React.FC<Props> = () => {
           title={t("home.settings.languages.app_language")}
         >
           <PlatformDropdown
-            groups={optionGroups}
-            trigger={
-              <DropdownTrigger
-                value={
-                  APP_LANGUAGES.find(
-                    (l) => l.value === settings?.preferedLanguage,
-                  )?.label || t("home.settings.languages.system")
-                }
-              />
-            }
+            getGroups={getOptionGroups}
+            triggerLabel={currentLabel}
             title={t("home.settings.languages.title")}
           />
         </ListItem>

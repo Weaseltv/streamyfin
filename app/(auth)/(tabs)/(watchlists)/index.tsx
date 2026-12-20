@@ -1,7 +1,7 @@
 import { Feather, Ionicons } from "@expo/vector-icons";
 import { FlashList } from "@shopify/flash-list";
 import { useAtomValue } from "jotai";
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, RefreshControl, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,6 +29,23 @@ interface WatchlistCardProps {
   isOwner: boolean;
   onPress: () => void;
 }
+
+type WatchlistListItem =
+  | { type: "header"; title: string; count: number }
+  | { type: "watchlist"; data: StreamystatsWatchlist; isOwner: boolean };
+
+const STAGE_STYLE = { flex: 1, backgroundColor: NeonBoard.stage };
+const HEAD_STYLE = { marginBottom: 4 };
+const ROW_BORDER_STYLE = {
+  borderBottomWidth: 1,
+  borderBottomColor: NeonBoard.line,
+};
+const ROW_TRAILING_STYLE = { gap: 8 };
+
+const keyExtractor = (item: WatchlistListItem) =>
+  item.type === "header" ? `header-${item.title}` : `wl-${item.data.id}`;
+
+const getItemType = (item: WatchlistListItem) => item.type;
 
 /** TV keeps its card; see `WatchlistRow` for the phone. */
 const TVWatchlistCard: React.FC<WatchlistCardProps> = ({
@@ -91,11 +108,11 @@ const TVWatchlistCard: React.FC<WatchlistCardProps> = ({
 };
 
 /** A hairline row on the stage: name, "n items · Public" meta, volt chevron. */
-const WatchlistRow: React.FC<WatchlistCardProps> = ({
+const WatchlistRow: React.FC<WatchlistCardProps> = memo(function WatchlistRow({
   watchlist,
   isOwner,
   onPress,
-}) => {
+}) {
   const { t } = useTranslation();
   const count = watchlist.itemCount ?? 0;
   const meta = [
@@ -111,9 +128,12 @@ const WatchlistRow: React.FC<WatchlistCardProps> = ({
       title={watchlist.name}
       subtitle={meta}
       onPress={onPress}
-      style={{ borderBottomWidth: 1, borderBottomColor: NeonBoard.line }}
+      style={ROW_BORDER_STYLE}
       iconAfter={
-        <View className='flex flex-row items-center ml-auto' style={{ gap: 8 }}>
+        <View
+          className='flex flex-row items-center ml-auto'
+          style={ROW_TRAILING_STYLE}
+        >
           {isOwner ? (
             <Badge text={t("watchlists.you")} tint={NeonBoard.volt} />
           ) : null}
@@ -125,7 +145,7 @@ const WatchlistRow: React.FC<WatchlistCardProps> = ({
       }
     />
   );
-};
+});
 
 const NotConfiguredState: React.FC = () => {
   const { t } = useTranslation();
@@ -153,7 +173,7 @@ const NotConfiguredState: React.FC = () => {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+    <View style={STAGE_STYLE}>
       <PageHead title={t("watchlists.title")} />
       <EmptyState
         icon='settings'
@@ -211,10 +231,7 @@ export default function WatchlistsScreen() {
 
   // Combine into sections for FlashList
   const sections = useMemo(() => {
-    const result: Array<
-      | { type: "header"; title: string; count: number }
-      | { type: "watchlist"; data: StreamystatsWatchlist; isOwner: boolean }
-    > = [];
+    const result: WatchlistListItem[] = [];
 
     if (myWatchlists.length > 0) {
       result.push({
@@ -241,11 +258,78 @@ export default function WatchlistsScreen() {
     return result;
   }, [myWatchlists, publicWatchlists, t]);
 
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingBottom: 100,
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+    }),
+    [insets.left, insets.right],
+  );
+
+  const head = useMemo(
+    () => (
+      <PageHead
+        eyebrow={`${serverHost(api?.basePath)} · ${t("watchlists.watchlists_count", { count: watchlists?.length ?? 0 })}`}
+        title={t("watchlists.title")}
+        style={HEAD_STYLE}
+      />
+    ),
+    [api?.basePath, t, watchlists?.length],
+  );
+
+  const isEmpty = !isLoading && (!watchlists || watchlists.length === 0);
+
+  const emptyComponent = useMemo(
+    () =>
+      isEmpty ? (
+        <EmptyState
+          icon='list'
+          title={t("watchlists.empty_title")}
+          detail={t("watchlists.empty_description")}
+        />
+      ) : null,
+    [isEmpty, t],
+  );
+
+  const renderMobileItem = useCallback(
+    ({ item }: { item: WatchlistListItem }) => {
+      if (item.type === "header") {
+        return <SectionHeader title={item.title} count={item.count} />;
+      }
+
+      return (
+        <WatchlistRow
+          watchlist={item.data}
+          isOwner={item.isOwner}
+          onPress={() => handleWatchlistPress(item.data.id)}
+        />
+      );
+    },
+    [handleWatchlistPress],
+  );
+
+  const renderTVItem = useCallback(
+    ({ item }: { item: WatchlistListItem }) => {
+      if (item.type === "header") {
+        return (
+          <Text className='text-lg font-bold px-4 pt-4 pb-2'>{item.title}</Text>
+        );
+      }
+      return (
+        <TVWatchlistCard
+          watchlist={item.data}
+          isOwner={item.isOwner}
+          onPress={() => handleWatchlistPress(item.data.id)}
+        />
+      );
+    },
+    [handleWatchlistPress],
+  );
+
   if (!streamystatsEnabled) {
     return <NotConfiguredState />;
   }
-
-  const isEmpty = !isLoading && (!watchlists || watchlists.length === 0);
 
   if (Platform.isTV) {
     if (isEmpty) {
@@ -264,65 +348,28 @@ export default function WatchlistsScreen() {
     return (
       <FlashList
         data={sections}
+        keyExtractor={keyExtractor}
         contentInsetAdjustmentBehavior='automatic'
-        contentContainerStyle={{
-          paddingBottom: 100,
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-        }}
+        contentContainerStyle={contentContainerStyle}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
         }
-        renderItem={({ item }) => {
-          if (item.type === "header") {
-            return (
-              <Text className='text-lg font-bold px-4 pt-4 pb-2'>
-                {item.title}
-              </Text>
-            );
-          }
-          return (
-            <TVWatchlistCard
-              watchlist={item.data}
-              isOwner={item.isOwner}
-              onPress={() => handleWatchlistPress(item.data.id)}
-            />
-          );
-        }}
-        getItemType={(item) => item.type}
+        renderItem={renderTVItem}
+        getItemType={getItemType}
       />
     );
   }
 
-  const head = (
-    <PageHead
-      eyebrow={`${serverHost(api?.basePath)} · ${t("watchlists.watchlists_count", { count: watchlists?.length ?? 0 })}`}
-      title={t("watchlists.title")}
-      style={{ marginBottom: 4 }}
-    />
-  );
-
   return (
-    <View style={{ flex: 1, backgroundColor: NeonBoard.stage }}>
+    <View style={STAGE_STYLE}>
       <LoadingLine active={isLoading} />
       <FlashList
         data={sections}
+        keyExtractor={keyExtractor}
         contentInsetAdjustmentBehavior='automatic'
-        contentContainerStyle={{
-          paddingBottom: 100,
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-        }}
+        contentContainerStyle={contentContainerStyle}
         ListHeaderComponent={head}
-        ListEmptyComponent={
-          isEmpty ? (
-            <EmptyState
-              icon='list'
-              title={t("watchlists.empty_title")}
-              detail={t("watchlists.empty_description")}
-            />
-          ) : null
-        }
+        ListEmptyComponent={emptyComponent}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -332,20 +379,8 @@ export default function WatchlistsScreen() {
             progressBackgroundColor={NeonBoard.card}
           />
         }
-        renderItem={({ item }) => {
-          if (item.type === "header") {
-            return <SectionHeader title={item.title} count={item.count} />;
-          }
-
-          return (
-            <WatchlistRow
-              watchlist={item.data}
-              isOwner={item.isOwner}
-              onPress={() => handleWatchlistPress(item.data.id)}
-            />
-          );
-        }}
-        getItemType={(item) => item.type}
+        renderItem={renderMobileItem}
+        getItemType={getItemType}
       />
     </View>
   );

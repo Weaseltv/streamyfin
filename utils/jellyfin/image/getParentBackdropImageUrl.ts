@@ -1,38 +1,48 @@
 import type { Api } from "@jellyfin/sdk";
-import { type BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { BACKDROP_QUALITY, buildJellyfinImageUrl } from "@/utils/imageSizes";
 
 /**
- * Retrieves the primary image URL for a given item.
- *
- * @param api - The Jellyfin API instance.
- * @param item - The media item to retrieve the backdrop image URL for.
- * @param quality - The desired image quality (default: 90).
+ * Retrieves the parent backdrop image URL for a given item.
  */
 export const getParentBackdropImageUrl = ({
   api,
   item,
-  quality = 80,
-  width = 400,
+  quality = BACKDROP_QUALITY,
+  width,
+  fillWidth,
+  fillHeight,
 }: {
   api?: Api | null;
   item?: BaseItemDto | null;
   quality?: number | null;
   width?: number | null;
-}) => {
-  if (!item || !api) {
+  fillWidth?: number | null;
+  fillHeight?: number | null;
+}): string | null => {
+  if (!item || !api?.basePath) {
     return null;
   }
 
   const parentId = item.ParentBackdropItemId;
-  const tag = item.ParentBackdropImageTags?.[0] || "";
+  if (!parentId) {
+    return null;
+  }
 
-  const params = new URLSearchParams({
-    fillWidth: width ? String(width) : "500",
-    quality: quality ? String(quality) : "80",
-    tag: tag,
+  const resolvedQuality = quality ?? BACKDROP_QUALITY;
+  const hasExplicitFill =
+    (fillWidth != null && fillWidth > 0) ||
+    (fillHeight != null && fillHeight > 0);
+  const resolvedWidth = hasExplicitFill ? width : (width ?? 1000);
+
+  return buildJellyfinImageUrl({
+    basePath: api.basePath,
+    itemId: parentId,
+    imageType: "Backdrop/0",
+    quality: resolvedQuality,
+    tag: item.ParentBackdropImageTags?.[0],
+    width: resolvedWidth,
+    fillWidth,
+    fillHeight,
   });
-
-  return `${
-    api?.basePath
-  }/Items/${parentId}/Images/Backdrop/0?${params.toString()}`;
 };

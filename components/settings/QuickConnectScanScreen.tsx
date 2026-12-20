@@ -21,6 +21,7 @@ import { useHaptic } from "@/hooks/useHaptic";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useAccent } from "@/utils/atoms/pageAccent";
 import { quickConnectCodeEntryRequestAtom } from "@/utils/atoms/quickConnect";
+import { useNavTimingStage } from "@/utils/navTiming";
 import {
   authorizeQuickConnectCode,
   extractQuickConnectCode,
@@ -35,9 +36,49 @@ type ScreenState =
 
 type ExpoCameraModule = typeof import("expo-camera");
 
-const ExpoCamera: ExpoCameraModule | null = Platform.isTV
-  ? null
-  : require("expo-camera");
+let cachedExpoCamera: ExpoCameraModule | null | undefined;
+
+export function getExpoCamera(): ExpoCameraModule | null {
+  if (Platform.isTV) return null;
+  if (cachedExpoCamera === undefined) {
+    cachedExpoCamera = require("expo-camera") as ExpoCameraModule;
+  }
+  return cachedExpoCamera;
+}
+
+// iOS terminates the process if camera permission is revoked in System Settings,
+// so an in-process granted flag cannot go stale on iOS. Android MUST always
+// wait for runtime permission resolution before mounting `<CameraView>`.
+let iosCameraPermissionGranted = false;
+
+export function isIosCameraPermissionCached(): boolean {
+  return Platform.OS === "ios" && iosCameraPermissionGranted;
+}
+
+export function markIosCameraPermissionGranted(granted: boolean): void {
+  if (Platform.OS === "ios") {
+    iosCameraPermissionGranted = granted;
+  }
+}
+
+/**
+ * Check camera permission on iOS without prompting so `<CameraView>` can mount
+ * on frame 1 when the scanner opens. No-op on Android and TV.
+ */
+export function prewarmIosCameraPermission(): void {
+  if (Platform.OS !== "ios" || Platform.isTV || iosCameraPermissionGranted) {
+    return;
+  }
+  const cameraModule = getExpoCamera();
+  if (!cameraModule) return;
+  void cameraModule.Camera.getCameraPermissionsAsync()
+    .then((permission) => {
+      if (permission.granted) {
+        iosCameraPermissionGranted = true;
+      }
+    })
+    .catch(() => undefined);
+}
 
 /**
  * Full-screen camera that reads the Quick Connect QR code a TV shows on its
@@ -55,17 +96,34 @@ export const QuickConnectScanScreen: React.FC = () => {
   const errorHaptic = useHaptic("error");
   const requestCodeEntry = useSetAtom(quickConnectCodeEntryRequestAtom);
 
+  const ExpoCamera = getExpoCamera();
+  const CameraView = ExpoCamera?.CameraView;
+
   const [screenState, setScreenState] = useState<ScreenState>("scanning");
-  const [cameraPermissionGranted, setCameraPermissionGranted] = useState(false);
+  // On iOS, mount `<CameraView>` on frame 1 when permission was already granted
+  // in this process. On Android, ALWAYS wait for permission resolution so the
+  // native camera never stays black after Allow.
+  const [cameraPermissionGranted, setCameraPermissionGranted] = useState(() =>
+    isIosCameraPermissionCached(),
+  );
+  const [cameraReady, setCameraReady] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   // The camera keeps firing while a frame is in view; only the first read
   // goes through.
   const busyRef = useRef(false);
 
+  useNavTimingStage("quick-connect-scan", "page", "content", true);
+  useNavTimingStage(
+    "quick-connect-scan",
+    "page",
+    "full",
+    cameraReady || screenState === "no-permission" || !CameraView,
+  );
+
   useEffect(() => {
     if (!ExpoCamera) return;
     let mounted = true;
-    // Mount the native camera only after permission resolves. A camera
+    // Mount the native camera on Android only after permission resolves. A camera
     // mounted before Android's permission prompt stays black after Allow.
     const checkPermission = async () => {
       try {
@@ -75,16 +133,25 @@ export const QuickConnectScanScreen: React.FC = () => {
           permission = await ExpoCamera.Camera.requestCameraPermissionsAsync();
         }
         if (!mounted) return;
+        markIosCameraPermissionGranted(permission.granted);
         setCameraPermissionGranted(permission.granted);
         if (!permission.granted) setScreenState("no-permission");
       } catch {
-        if (mounted) setScreenState("no-permission");
+        if (mounted) {
+          markIosCameraPermissionGranted(false);
+          setCameraPermissionGranted(false);
+          setScreenState("no-permission");
+        }
       }
     };
     void checkPermission();
     return () => {
       mounted = false;
     };
+  }, [ExpoCamera]);
+
+  const handleCameraReady = useCallback(() => {
+    setCameraReady(true);
   }, []);
 
   const fail = useCallback(
@@ -204,8 +271,6 @@ export const QuickConnectScanScreen: React.FC = () => {
     );
   }
 
-  const CameraView = ExpoCamera?.CameraView;
-
   if (!CameraView) {
     // Builds without the camera module: nothing to scan with.
     return (
@@ -241,6 +306,7 @@ export const QuickConnectScanScreen: React.FC = () => {
             right: 0,
             bottom: 0,
           }}
+          onCameraReady={handleCameraReady}
           onBarcodeScanned={handleBarCodeScanned}
           barcodeScannerSettings={{
             barcodeTypes: ["qr"],

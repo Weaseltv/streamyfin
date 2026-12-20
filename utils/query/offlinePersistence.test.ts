@@ -3,9 +3,14 @@ import { dehydrate, QueryClient } from "@tanstack/query-core";
 import type { PersistedClient } from "@tanstack/react-query-persist-client";
 import {
   createOfflinePersister,
+  isOfflineCatalogKey,
   OFFLINE_CACHE_KEY,
   OFFLINE_CACHE_LIMITS,
+  offlineCacheKeyForScope,
+  offlineCacheScope,
   serializeOfflineCache,
+  shouldDehydrateOfflineQuery,
+  shouldMarkOfflineCacheDirty,
 } from "./offlinePersistence";
 
 const disposers: (() => void)[] = [];
@@ -82,7 +87,7 @@ describe("bounded offline snapshot", () => {
       pages: [{ Items: [1, 2] }, { Items: [3, 4] }, { Items: [5, 6] }],
       pageParams: [0, 2, 4],
     };
-    const client = snapshot([{ key: ["library-items", "movies"], data }]);
+    const client = snapshot([{ key: ["actor", "movies", "p1"], data }]);
     const saved = JSON.parse(serializeOfflineCache(client)!);
     expect(saved.clientState.queries[0].state.data).toEqual({
       pages: data.pages.slice(0, 2),
@@ -90,6 +95,65 @@ describe("bounded offline snapshot", () => {
     });
     expect(data.pages).toHaveLength(3);
     expect(client.clientState.queries[0].state.data).toBe(data);
+  });
+  test("a library grid saves its first page only, and skips alphabet indices and letter jumps", () => {
+    const data = {
+      pages: [{ Items: [1, 2] }, { Items: [3, 4] }, { Items: [5, 6] }],
+      pageParams: [0, 2, 4],
+    };
+    const gridKey = (jumpStart: number) => [
+      "library-items",
+      "standup",
+      "https://server",
+      "user",
+      [],
+      [],
+      [],
+      ["SortName"],
+      ["Ascending"],
+      [],
+      "",
+      jumpStart,
+      24,
+      null,
+    ];
+    const alphabetKey = ["library-items", "standup", "alphabet", "sig"];
+    const client = snapshot([
+      { key: gridKey(0), data },
+      { key: gridKey(72), data },
+      { key: alphabetKey, data: { entries: [], totalCount: 100 } },
+    ]);
+    const saved = JSON.parse(serializeOfflineCache(client)!);
+    expect(saved.clientState.queries).toHaveLength(1);
+    expect(saved.clientState.queries[0].queryKey[11]).toBe(0);
+    expect(saved.clientState.queries[0].state.data).toEqual({
+      pages: data.pages.slice(0, 1),
+      pageParams: [0],
+    });
+    expect(data.pages).toHaveLength(3);
+
+    const live = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    live.setQueryData(alphabetKey, { entries: [], totalCount: 100 });
+    live.setQueryData(gridKey(72), data);
+    live.setQueryData(gridKey(0), data);
+    const alphaQuery = live.getQueryCache().find({ queryKey: alphabetKey })!;
+    const jumpQuery = live.getQueryCache().find({ queryKey: gridKey(72) })!;
+    const landingQuery = live.getQueryCache().find({ queryKey: gridKey(0) })!;
+    expect(shouldDehydrateOfflineQuery(alphaQuery)).toBe(false);
+    expect(shouldDehydrateOfflineQuery(jumpQuery)).toBe(false);
+    expect(shouldDehydrateOfflineQuery(landingQuery)).toBe(true);
+    expect(
+      shouldMarkOfflineCacheDirty({ type: "added", query: alphaQuery }),
+    ).toBe(false);
+    expect(
+      shouldMarkOfflineCacheDirty({ type: "added", query: jumpQuery }),
+    ).toBe(false);
+    expect(
+      shouldMarkOfflineCacheDirty({ type: "added", query: landingQuery }),
+    ).toBe(true);
+    live.clear();
   });
   test("a collection grid saves its first page only, and never one opened at a letter", () => {
     const data = {
@@ -202,7 +266,11 @@ describe("bounded offline snapshot", () => {
     storage.values.set(OFFLINE_CACHE_KEY, JSON.stringify(client));
     const persister = makePersister(storage);
     const restored = persister.restoreClient() as PersistedClient;
-    expect(restored.clientState.queries.length).toBeLessThanOrEqual(40);
+    expect(OFFLINE_CACHE_LIMITS.queries).toBe(80);
+    expect(OFFLINE_CACHE_LIMITS.characters).toBe(1_000_000);
+    expect(restored.clientState.queries.length).toBeLessThanOrEqual(
+      OFFLINE_CACHE_LIMITS.queries,
+    );
     expect(restored.clientState.mutations).toEqual(
       client.clientState.mutations,
     );
@@ -261,7 +329,7 @@ describe("what is saved first when the cache is over a limit", () => {
 
   test("query limit: all of Home, then the most recent visited titles", () => {
     const client = snapshot([
-      ...visited(45),
+      ...visited(85),
       { key: ["library-items", "movies"], data: [], updatedAt: now },
       ...home(rows),
       ...home(top),
@@ -280,7 +348,7 @@ describe("what is saved first when the cache is over a limit", () => {
     expect(keys.some((key) => key[0] === "library-items")).toBe(false);
   });
   test("query limit: the cost is one of the oldest visited titles for each Home row", () => {
-    const client = snapshot([...visited(45), ...home(rows), ...home(top)]);
+    const client = snapshot([...visited(85), ...home(rows), ...home(top)]);
     const before = savedKeys(
       serializeOfflineCache(client, now, "visitedFirst"),
     );
@@ -337,7 +405,7 @@ describe("what is saved first when the cache is over a limit", () => {
     expect(visits(after).length).toBeLessThan(visits(savedKeys(before)).length);
   });
   test("a persister saves and restores in its own order, and leaves downloads alone", () => {
-    const client = snapshot([...visited(45), ...home(rows), ...home(top)]);
+    const client = snapshot([...visited(85), ...home(rows), ...home(top)]);
     for (const [order, expected] of [
       [undefined, rows.length],
       ["homeFirst", rows.length],
@@ -435,5 +503,328 @@ describe("persistence pacing and cancellation", () => {
     storage.values.set(OFFLINE_CACHE_KEY, "not-json");
     expect(makePersister(storage).restoreClient()).toBeUndefined();
     expect(storage.values.get("download-records")).toBe("authoritative");
+  });
+});
+
+describe("scoped persistence, gcTime:0 guard, priority tiers, and dirty-flag flush", () => {
+  test("includes library-recommended, kidHome, and recentlyAddedNewCount in offline roots", () => {
+    expect(isOfflineCatalogKey(["library-recommended", "released", "m1"])).toBe(
+      true,
+    );
+    expect(isOfflineCatalogKey(["kidHome", "continue", "scope"])).toBe(true);
+    expect(
+      isOfflineCatalogKey(["recentlyAddedNewCount", "server", "user", "s1"]),
+    ).toBe(true);
+  });
+
+  test("rejects gcTime: 0 queries in eligible(), shouldDehydrateOfflineQuery(), and dirty-flag subscriber", () => {
+    const client = snapshot([
+      { key: ["item", "kid-title"], data: { Id: "k" } },
+    ]);
+    (client.clientState.queries[0] as { gcTime?: number }).gcTime = 0;
+    const saved = JSON.parse(serializeOfflineCache(client)!);
+    expect(saved.clientState.queries).toHaveLength(0);
+
+    const live = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    live.setQueryDefaults(["item", "kid-1"], { gcTime: 0 });
+    live.setQueryData(["item", "kid-1"], { Id: "kid-1" });
+    live.setQueryData(["item", "adult-1"], { Id: "adult-1" });
+    const kidQuery = live
+      .getQueryCache()
+      .find({ queryKey: ["item", "kid-1"] })!;
+    const adultQuery = live
+      .getQueryCache()
+      .find({ queryKey: ["item", "adult-1"] })!;
+    expect(shouldDehydrateOfflineQuery(kidQuery)).toBe(false);
+    expect(shouldDehydrateOfflineQuery(adultQuery)).toBe(true);
+    expect(
+      shouldMarkOfflineCacheDirty({
+        type: "added",
+        query: kidQuery,
+      }),
+    ).toBe(false);
+    expect(
+      shouldMarkOfflineCacheDirty({
+        type: "added",
+        query: adultQuery,
+      }),
+    ).toBe(true);
+    live.clear();
+  });
+
+  test("phone homeFirst ranks kidHome=0, library-count & recentlyAddedNewCount=1, library-recommended, collection-items & landing library-items=2; TV visitedFirst untouched", () => {
+    const now = Date.now();
+    const HOUR = 60 * 60 * 1000;
+    const filler = Array.from({ length: 82 }, (_, i) => ({
+      key: ["library-items", `lib-${i}`],
+      data: { i },
+      updatedAt: now - i,
+    }));
+    const allCollectionsKey = [
+      "library-items",
+      "boxsets",
+      "all-collections",
+      "s",
+      "u",
+      ["Ascending"],
+      "plain",
+    ];
+    const unfilteredGridKey = [
+      "library-items",
+      "standup",
+      "s",
+      "u",
+      [],
+      [],
+      [],
+      ["SortName"],
+      ["Ascending"],
+      [],
+      "",
+      0,
+      24,
+      null,
+    ];
+    const filteredGridKey = [
+      "library-items",
+      "standup",
+      "s",
+      "u",
+      ["Comedy"],
+      [],
+      [],
+      ["SortName"],
+      ["Ascending"],
+      [],
+      "",
+      0,
+      24,
+      null,
+    ];
+    const entries = [
+      ...filler,
+      {
+        key: filteredGridKey,
+        data: { pages: [{ Items: [1] }], pageParams: [0] },
+        updatedAt: now,
+      },
+      {
+        key: allCollectionsKey,
+        data: [{ Id: "c1" }],
+        updatedAt: now - 3 * HOUR,
+      },
+      {
+        key: unfilteredGridKey,
+        data: { pages: [{ Items: [1] }], pageParams: [0] },
+        updatedAt: now - 3 * HOUR,
+      },
+      {
+        key: [
+          "collection-items",
+          "s",
+          "u",
+          "nfx",
+          true,
+          "All",
+          [],
+          [],
+          [],
+          ["PremiereDate"],
+          ["Descending"],
+          0,
+        ],
+        data: { pages: [{ Items: [1] }], pageParams: [0] },
+        updatedAt: now - 3 * HOUR,
+      },
+      {
+        key: ["library-recommended", "released", "movies"],
+        data: [1],
+        updatedAt: now - 3 * HOUR,
+      },
+      {
+        key: ["recentlyAddedNewCount", "s", "u", "show-1"],
+        data: 4,
+        updatedAt: now - 4 * HOUR,
+      },
+      {
+        key: ["library-count", "s", "u", "movies"],
+        data: 120,
+        updatedAt: now - 4 * HOUR,
+      },
+      {
+        key: ["kidHome", "continue", "scope"],
+        data: [1],
+        updatedAt: now - 5 * HOUR,
+      },
+    ];
+    const phoneKeys: unknown[][] = JSON.parse(
+      serializeOfflineCache(snapshot(entries), now, "homeFirst")!,
+    ).clientState.queries.map((q: { queryKey: unknown[] }) => q.queryKey);
+    expect(phoneKeys[0][0]).toBe("kidHome");
+    const tier1 = new Set([phoneKeys[1][0], phoneKeys[2][0]]);
+    expect(tier1).toEqual(new Set(["library-count", "recentlyAddedNewCount"]));
+    const tier2 = phoneKeys.slice(3, 7);
+    expect(tier2.some((k) => k[0] === "library-recommended")).toBe(true);
+    expect(tier2.some((k) => k[0] === "collection-items")).toBe(true);
+    expect(
+      tier2.some(
+        (k) =>
+          k[0] === "library-items" &&
+          k[2] === "all-collections" &&
+          k[6] === "plain",
+      ),
+    ).toBe(true);
+    expect(
+      tier2.some(
+        (k) =>
+          k[0] === "library-items" &&
+          k[1] === "standup" &&
+          k.length === 14 &&
+          Array.isArray(k[4]) &&
+          k[4].length === 0,
+      ),
+    ).toBe(true);
+    // Filtered grid stays in Priority 3 (after tier 2)
+    expect(
+      tier2.some(
+        (k) =>
+          k[0] === "library-items" &&
+          Array.isArray(k[4]) &&
+          k[4].includes("Comedy"),
+      ),
+    ).toBe(false);
+
+    // TV visitedFirst keeps all of those below visited items/home
+    const tvEntries = [
+      ...Array.from({ length: OFFLINE_CACHE_LIMITS.queries }, (_, i) => ({
+        key: ["item", `v-${i}`],
+        data: { i },
+        updatedAt: now - i * 10,
+      })),
+      { key: ["library-count", "s", "u", "movies"], data: 120, updatedAt: now },
+      { key: ["kidHome", "continue", "scope"], data: [1], updatedAt: now },
+      { key: allCollectionsKey, data: [{ Id: "c1" }], updatedAt: now },
+    ];
+    const tvKeys: unknown[][] = JSON.parse(
+      serializeOfflineCache(snapshot(tvEntries), now, "visitedFirst")!,
+    ).clientState.queries.map((q: { queryKey: unknown[] }) => q.queryKey);
+    expect(tvKeys).toHaveLength(OFFLINE_CACHE_LIMITS.queries);
+    expect(tvKeys.every((k) => k[0] === "item")).toBe(true);
+  });
+
+  test("isolates snapshots per user & kid ceiling, and setActiveScope(null) protects User A during clearSessionState", () => {
+    const storage = fakeStorage();
+    const adultScopeA = offlineCacheScope("https://media.example/", "user-a")!;
+    const adultScopeB = offlineCacheScope("https://media.example", "user-b")!;
+    const kidScopeG = offlineCacheScope("https://media.example", "kid-1", 1)!;
+    const kidScopePG = offlineCacheScope("https://media.example", "kid-1", 5)!;
+    expect(adultScopeA).toBe("https://media.example::user-a");
+    expect(kidScopeG).toBe("https://media.example::kid-1::kid:1");
+    expect(offlineCacheKeyForScope(adultScopeA)).not.toBe(
+      offlineCacheKeyForScope(adultScopeB),
+    );
+    expect(offlineCacheKeyForScope(kidScopeG)).not.toBe(
+      offlineCacheKeyForScope(kidScopePG),
+    );
+
+    const live = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    const persister = makePersister(storage, {
+      scoped: true,
+      queryClient: live,
+      quietMs: 5,
+    });
+    const unsub = persister.subscribeQueryClient(live);
+    disposers.push(unsub);
+
+    // Signed out (activeScope === null): writes are ignored
+    live.setQueryData(["item", "pre-auth"], { Id: "pre-auth" });
+    persister.flush();
+    expect(storage.writes).toBe(0);
+
+    // User A signs in
+    persister.setActiveScope(adultScopeA);
+    live.setQueryData(["home", "userViews", "user-a"], [{ Id: "lib-a" }]);
+    persister.flush();
+    expect(storage.writes).toBe(1);
+
+    // Switching out of User A: flush -> setActiveScope(null) -> queryClient.clear()
+    persister.flush();
+    persister.setActiveScope(null);
+    live.clear();
+    persister.flush();
+    // User A's snapshot is preserved intact on disk!
+    const restoredA = persister.restoreClientForScope(adultScopeA);
+    expect(restoredA?.clientState.queries).toHaveLength(2);
+    expect(persister.restoreClientForScope(adultScopeB)).toBeUndefined();
+
+    // User B signs in and saves separate cache
+    persister.setActiveScope(adultScopeB);
+    live.setQueryData(["home", "userViews", "user-b"], [{ Id: "lib-b" }]);
+    persister.flush();
+    const restoredB = persister.restoreClientForScope(adultScopeB);
+    expect(restoredB?.clientState.queries.map((q) => q.queryKey)).toEqual([
+      ["home", "userViews", "user-b"],
+    ]);
+    // User A still untouched
+    expect(
+      persister
+        .restoreClientForScope(adultScopeA)
+        ?.clientState.queries.some((q) => q.queryKey[2] === "user-a"),
+    ).toBe(true);
+
+    // Explicit sign-out removes only that scope
+    persister.removeScope(adultScopeB);
+    expect(persister.restoreClientForScope(adultScopeB)).toBeUndefined();
+    expect(persister.restoreClientForScope(adultScopeA)).toBeDefined();
+    live.clear();
+  });
+
+  test("dirty-flag mode calls getClient/dehydrate only once on flush and ignores observer events", async () => {
+    const storage = fakeStorage();
+    const live = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    let dehydrateCalls = 0;
+    const persister = makePersister(storage, {
+      scoped: true,
+      quietMs: 15,
+      getClient: () => {
+        dehydrateCalls++;
+        return {
+          timestamp: Date.now(),
+          buster: "",
+          clientState: dehydrate(live),
+        };
+      },
+    });
+    const unsub = persister.subscribeQueryClient(live);
+    disposers.push(unsub);
+    persister.setActiveScope("https://media.example::user-a");
+
+    // Non-catalog key does not mark dirty
+    live.setQueryData(["search", "movies"], [1]);
+    await tick(30);
+    expect(dehydrateCalls).toBe(0);
+    expect(storage.writes).toBe(0);
+
+    // Multiple rapid catalog updates coalesce into a single dehydrate + write
+    live.setQueryData(["item", "a"], { Id: "a" });
+    live.setQueryData(["item", "b"], { Id: "b" });
+    live.setQueryData(["item", "c"], { Id: "c" });
+    expect(dehydrateCalls).toBe(0);
+    await tick(35);
+    expect(dehydrateCalls).toBe(1);
+    expect(storage.writes).toBe(1);
+
+    // Calling markDirty again with unchanged data skips redundant storage write
+    persister.markDirty();
+    persister.flush();
+    expect(dehydrateCalls).toBe(2);
+    expect(storage.writes).toBe(1);
+    live.clear();
   });
 });

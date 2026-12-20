@@ -1,16 +1,14 @@
 import type React from "react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type ViewProps } from "react-native";
-import {
-  DropdownTrigger,
-  PlatformDropdown,
-} from "@/components/PlatformDropdown";
+import { PlatformDropdown } from "@/components/PlatformDropdown";
 import { SettingsNote } from "@/components/settings/SettingsLook";
 import {
   getActiveVideoPlayer,
   isNativePlayerSupported,
-  useSettings,
+  useSetting,
+  useUpdateSettings,
   VideoPlayer,
 } from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
@@ -25,23 +23,21 @@ const PLAYER_OPTIONS: { key: string; value: VideoPlayer }[] = [
   { key: "home.settings.video_player.classic", value: VideoPlayer.MPV },
 ];
 
-/**
- * Lets iPhone users choose between the fully-native iOS player (the
- * default) and the MPV-based player. Renders nothing on platforms where
- * the native player doesn't ship: Android phones always use the Classic
- * (MPV) player, so "Native (Default)" and the iOS note only ever show on
- * iPhone and iPad, where Native really is the default.
- */
-export const VideoPlayerSelector: React.FC<ViewProps> = ({ ...props }) => {
-  const { settings, updateSettings } = useSettings();
+const VideoPlayerSelectorContent: React.FC<ViewProps> = ({ ...props }) => {
+  const videoPlayer = useSetting("videoPlayer");
+  const nativeVideoPlayerTV = useSetting("nativeVideoPlayerTV");
+  const updateSettings = useUpdateSettings();
   const { t } = useTranslation();
 
   // Display the EFFECTIVE choice: an unset preference resolves to Native
   // on iPhone, so the row never shows a stale "MPV" for users who never
   // picked anything.
-  const activePlayer = getActiveVideoPlayer(settings);
+  const activePlayer = getActiveVideoPlayer({
+    videoPlayer,
+    nativeVideoPlayerTV,
+  });
 
-  const playerOptionGroups = useMemo(
+  const getPlayerOptionGroups = useCallback(
     () => [
       {
         options: PLAYER_OPTIONS.map((option) => ({
@@ -61,10 +57,6 @@ export const VideoPlayerSelector: React.FC<ViewProps> = ({ ...props }) => {
     return option ? t(option.key) : t("home.settings.video_player.classic");
   }, [activePlayer, t]);
 
-  if (!isNativePlayerSupported) return null;
-
-  if (!settings) return null;
-
   // The row keeps its picker beside the label ("Video player … Native
   // (Default) ⌄" on one line); it only stacks for enlarged system text.
   // The explanation sits in grey under the panel.
@@ -76,8 +68,8 @@ export const VideoPlayerSelector: React.FC<ViewProps> = ({ ...props }) => {
           title={t("home.settings.video_player.title")}
         >
           <PlatformDropdown
-            groups={playerOptionGroups}
-            trigger={<DropdownTrigger value={currentPlayerLabel} />}
+            getGroups={getPlayerOptionGroups}
+            triggerLabel={currentPlayerLabel}
             title={t("home.settings.video_player.title")}
           />
         </ListItem>
@@ -85,4 +77,16 @@ export const VideoPlayerSelector: React.FC<ViewProps> = ({ ...props }) => {
       <SettingsNote>{t("home.settings.video_player.native_note")}</SettingsNote>
     </View>
   );
+};
+
+/**
+ * Lets iPhone users choose between the fully-native iOS player (the
+ * default) and the MPV-based player. Renders nothing on platforms where
+ * the native player doesn't ship: Android phones always use the Classic
+ * (MPV) player, so "Native (Default)" and the iOS note only ever show on
+ * iPhone and iPad, where Native really is the default.
+ */
+export const VideoPlayerSelector: React.FC<ViewProps> = (props) => {
+  if (!isNativePlayerSupported) return null;
+  return <VideoPlayerSelectorContent {...props} />;
 };

@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Jellyfin } from "@jellyfin/sdk";
+import type { BaseItemDtoQueryResult } from "@jellyfin/sdk/lib/generated-client/models";
 import { hashKey, onlineManager, QueryClient } from "@tanstack/query-core";
+import axios, { type AxiosRequestConfig } from "axios";
 import { PlaybackRefreshQueue } from "./playbackRefresh";
-import { seasonEpisodesQueryKey } from "./seasonEpisodes";
+import {
+  fetchSeasonEpisodes,
+  seasonEpisodesQueryKey,
+  seasonNumberEpisodesQueryKey,
+} from "./seasonEpisodes";
 
 const queues: PlaybackRefreshQueue[] = [];
 afterEach(() => {
@@ -57,8 +64,88 @@ describe("season episodes query key", () => {
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },
     });
     const key = seasonEpisodesQueryKey("show", "season-1");
+    const byNumKey = seasonNumberEpisodesQueryKey("show", 1);
     client.setQueryData(key, []);
+    client.setQueryData(byNumKey, []);
     await client.invalidateQueries({ queryKey: ["episodes"] });
     expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(byNumKey)?.isInvalidated).toBe(true);
+  });
+});
+
+function mockServer(
+  respond: (params: URLSearchParams) => BaseItemDtoQueryResult,
+) {
+  const requests: URLSearchParams[] = [];
+  const client = axios.create({
+    adapter: async (config) => {
+      const url = new URL(axios.getUri(config as AxiosRequestConfig));
+      requests.push(url.searchParams);
+      return {
+        data: respond(url.searchParams),
+        status: 200,
+        statusText: "OK",
+        headers: {},
+        config,
+      };
+    },
+  });
+  const jellyfin = new Jellyfin({
+    clientInfo: { name: "WeaselPlex", version: "test" },
+    deviceInfo: { name: "test", id: "test" },
+  });
+  return {
+    api: jellyfin.createApi("https://media.example", "token", client),
+    requests,
+  };
+}
+
+describe("fetchSeasonEpisodes", () => {
+  test("supports seasonId and season number, and trims mobile image payloads while keeping TV intact", async () => {
+    const { api, requests } = mockServer(() => ({
+      Items: [{ Id: "ep-1", SeasonId: "season-1" }],
+      TotalRecordCount: 1,
+    }));
+
+    // Mobile by seasonId
+    const byId = await fetchSeasonEpisodes({
+      api,
+      userId: "user-1",
+      seriesId: "show-1",
+      seasonId: "season-1",
+      isTV: false,
+    });
+    expect(byId).toHaveLength(1);
+    expect(requests[0].get("seasonId")).toBe("season-1");
+    expect(requests[0].has("season")).toBe(false);
+    expect(requests[0].get("enableUserData")).toBe("true");
+    expect(requests[0].get("imageTypeLimit")).toBe("1");
+    expect(requests[0].getAll("enableImageTypes")).toEqual(["Primary"]);
+
+    // Mobile by season number (RTT-1 parallel fetch)
+    const bySeason = await fetchSeasonEpisodes({
+      api,
+      userId: "user-1",
+      seriesId: "show-1",
+      season: 2,
+      isTV: false,
+    });
+    expect(bySeason).toHaveLength(1);
+    expect(requests[1].get("season")).toBe("2");
+    expect(requests[1].has("seasonId")).toBe(false);
+    expect(requests[1].get("imageTypeLimit")).toBe("1");
+    expect(requests[1].getAll("enableImageTypes")).toEqual(["Primary"]);
+
+    // TV keeps original params untouched
+    await fetchSeasonEpisodes({
+      api,
+      userId: "user-1",
+      seriesId: "show-1",
+      seasonId: "season-1",
+      isTV: true,
+    });
+    expect(requests[2].get("seasonId")).toBe("season-1");
+    expect(requests[2].has("imageTypeLimit")).toBe(false);
+    expect(requests[2].has("enableImageTypes")).toBe(false);
   });
 });

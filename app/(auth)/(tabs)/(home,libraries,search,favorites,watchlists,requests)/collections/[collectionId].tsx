@@ -22,12 +22,21 @@ import {
   useLocalSearchParams,
   useNavigation,
 } from "expo-router";
-import { useAtom } from "jotai";
-import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAtomValue } from "jotai";
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   FlatList,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   RefreshControl,
   useWindowDimensions,
@@ -56,6 +65,7 @@ import { StreamingServiceHeader } from "@/components/streaming/StreamingServiceH
 import { TVFilterButton } from "@/components/tv";
 import { TVPosterCard } from "@/components/tv/TVPosterCard";
 import { NeonBoard } from "@/constants/Colors";
+import { Freshness } from "@/constants/queryFreshness";
 import { useScaledTVPosterSizes } from "@/constants/TVPosterSizes";
 import useRouter from "@/hooks/useAppRouter";
 import { useAvailableItemFilters } from "@/hooks/useAvailableItemFilters";
@@ -86,22 +96,25 @@ import {
   getNextLibraryPage,
   getPreviousLibraryPage,
 } from "@/utils/libraryAlphabet";
-import { useNavTimingStage } from "@/utils/navTiming";
+import { markNavTap, useNavTimingStage } from "@/utils/navTiming";
 import {
   isPendingTile,
   nearLoadedEnd,
   pagedGridAhead,
 } from "@/utils/pagedGrid";
+import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
 import { holdsSinglePage, trimToFirstPage } from "@/utils/query/firstPageOnly";
 import { loadRandomItem } from "@/utils/randomItem";
 import {
   loadStreamingCollectionAlphabet,
   loadStreamingCollectionItems,
   STREAMING_COLLECTION_TAG,
+  STREAMING_FIRST_PAGE_SIZE,
   type StreamingMediaType,
   streamingService,
   streamingServiceCode,
 } from "@/utils/streamingCollections";
+import { holdTappedCard } from "@/utils/tappedCard";
 
 /** What a collection's ALL / MOVIES / SHOWS list, as on the TV (SHOWS takes episodes too). */
 const collectionTypes = (mediaType: StreamingMediaType): BaseItemKind[] =>
@@ -113,41 +126,164 @@ const collectionTypes = (mediaType: StreamingMediaType): BaseItemKind[] =>
 
 const TV_ITEM_GAP = 16;
 const TV_SCALE_PADDING = 20;
+const COLLECTION_META_STALE_MS = 10 * 60 * 1000;
 
-const page: React.FC = () => {
-  const searchParams = useLocalSearchParams();
-  const { collectionId } = searchParams as { collectionId: string };
+const STREAMING_SORT_BY_KEYS: SortByOption[] = [
+  SortByOption.SortName,
+  SortByOption.DateCreated,
+  SortByOption.PremiereDate,
+];
+const ALL_SORT_BY_KEYS: SortByOption[] = sortOptions.map((s) => s.key);
+const SORT_ORDER_KEYS: SortOrderOption[] = sortOrderOptions.map((s) => s.key);
 
-  const posterSizes = useScaledTVPosterSizes();
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
+const SEPARATOR_STYLE = { width: 10, height: 10 } as const;
+const GridItemSeparator = () => <View style={SEPARATOR_STYLE} />;
+
+const FILTER_BAR_CONTENT_STYLE = {
+  display: "flex",
+  paddingHorizontal: 15,
+  paddingVertical: 16,
+  flexDirection: "row",
+} as const;
+
+const FLEX_ONE_STYLE = { flex: 1 } as const;
+const ERROR_CONTAINER_STYLE = {
+  flex: 1,
+  justifyContent: "center",
+  paddingHorizontal: 24,
+  gap: 12,
+} as const;
+const LIST_FAILED_STYLE = {
+  paddingTop: 40,
+  paddingHorizontal: 24,
+  gap: 12,
+} as const;
+const LIST_PENDING_STYLE = { paddingTop: 40, alignItems: "center" } as const;
+
+const CELL_PORTRAIT_STYLE = { width: "100%", marginBottom: 4 } as const;
+const CELL_LANDSCAPE_STYLE = { width: "100%", marginBottom: 16 } as const;
+const COL_START_STYLE = { alignSelf: "flex-start", width: "89%" } as const;
+const COL_CENTER_STYLE = { alignSelf: "center", width: "89%" } as const;
+const COL_END_STYLE = { alignSelf: "flex-end", width: "89%" } as const;
+
+function resolveCollectionDefaults(
+  collection: BaseItemDto | null | undefined,
+  isTV: boolean,
+): {
+  isStreaming: boolean;
+  defaultSortBy: SortByOption;
+  defaultSortOrder: SortOrderOption;
+} {
+  const isStreaming =
+    !isTV && collection?.Tags?.includes(STREAMING_COLLECTION_TAG) === true;
+  const defaultSortBy =
+    !isStreaming && collection?.DisplayOrder
+      ? SortByOption[collection.DisplayOrder as keyof typeof SortByOption] ||
+        SortByOption.PremiereDate
+      : SortByOption.PremiereDate;
+  const defaultSortOrder = isStreaming
+    ? SortOrderOption.Descending
+    : SortOrderOption.Ascending;
+  return { isStreaming, defaultSortBy, defaultSortOrder };
+}
+
+/**
+ * Isolated alphabet rail wrapper so vertical scrolling updates ONLY the rail's
+ * `top` offset without re-rendering the parent collection grid or header.
+ */
+const AlphabetRailOverlay = memo(function AlphabetRailOverlay({
+  railTopRef,
+  railTopListenerRef,
+  accent,
+  activeLetter,
+  availableLetters,
+  descending,
+  loading,
+  failed,
+  pickerOpen,
+  onOpen,
+  onClose,
+  onRetry,
+  onSelect,
+}: {
+  railTopRef: React.MutableRefObject<number>;
+  railTopListenerRef: React.MutableRefObject<((top: number) => void) | null>;
+  accent: string;
+  activeLetter?: string;
+  availableLetters: readonly string[];
+  descending: boolean;
+  loading: boolean;
+  failed: boolean;
+  pickerOpen: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  onRetry: () => void;
+  onSelect: (letter: string) => void;
+}) {
+  const [top, setTop] = useState(() => railTopRef.current);
+  useEffect(() => {
+    setTop(railTopRef.current);
+    railTopListenerRef.current = setTop;
+    return () => {
+      if (railTopListenerRef.current === setTop) {
+        railTopListenerRef.current = null;
+      }
+    };
+  }, [railTopRef, railTopListenerRef]);
+
+  return (
+    <LibraryAlphabetPicker
+      accent={accent}
+      activeLetter={activeLetter}
+      availableLetters={availableLetters}
+      descending={descending}
+      top={top}
+      loading={loading}
+      failed={failed}
+      pickerOpen={pickerOpen}
+      onOpen={onOpen}
+      onClose={onClose}
+      onRetry={onRetry}
+      onSelect={onSelect}
+    />
+  );
+});
+
+const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
+  collectionId,
+}) => {
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
   const queryClient = useQueryClient();
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const router = useRouter();
-  const { showOptions } = useTVOptionModal();
-  const { showItemActions } = useTVItemActionModal();
-  const { width: screenWidth } = useWindowDimensions();
-  const [orientation, _setOrientation] = useState(
-    ScreenOrientation.Orientation.PORTRAIT_UP,
-  );
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isPortrait = screenHeight >= screenWidth;
 
   const { t } = useTranslation();
-  const insets = useSafeAreaInsets();
 
-  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
-  const [selectedYears, setSelectedYears] = useState<string[]>([]);
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [mediaType, setMediaType] = useState<StreamingMediaType>("All");
-  // Streaming pages: POPULAR / TRENDING / TOP 10 / NEW, NEW by default (TV)
-  const [quickList, setQuickList] = useState<QuickList>("NEW");
-  const [randomBusy, setRandomBusy] = useState(false);
-  const [sortBy, setSortBy] = useState<SortByOption[]>([
-    SortByOption.PremiereDate,
-  ]);
-  const [sortOrder, setSortOrder] = useState<SortOrderOption[]>([
-    SortOrderOption.Ascending,
-  ]);
+  // Phones: a Streaming Services card on Home or a Collections Library card
+  // carries Name, Tags (and Overview / DisplayOrder), letting the page draw
+  // its head and start loading titles synchronously on Render 1.
+  const tappedService = useTappedCard("collection", collectionId, true);
+  const cachedStreamingCollection = useMemo(() => {
+    if (!api?.basePath || !user?.Id || !collectionId) return undefined;
+    const list = queryClient.getQueryData<BaseItemDto[]>([
+      "home",
+      "streaming",
+      api.basePath,
+      user.Id,
+    ]);
+    return list?.find((item) => item.Id === collectionId);
+  }, [queryClient, api?.basePath, user?.Id, collectionId]);
+
+  const hasCompleteTappedStreaming =
+    !isPhoneKid(user) &&
+    Boolean(tappedService?.Name) &&
+    typeof tappedService?.Overview === "string" &&
+    Array.isArray(tappedService?.Tags) &&
+    tappedService.Tags.includes(STREAMING_COLLECTION_TAG);
 
   const {
     data: fetchedCollection,
@@ -157,87 +293,86 @@ const page: React.FC = () => {
     refetch: refetchCollection,
   } = useQuery({
     queryKey: ["collection", api?.basePath, user?.Id, collectionId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!api) return null;
-      const response = await getUserLibraryApi(api).getItem({
-        itemId: collectionId,
-        userId: user?.Id,
-      });
-      const data = response.data;
-      return data;
+      const response = await getUserLibraryApi(api).getItem(
+        {
+          itemId: collectionId,
+          userId: user?.Id,
+        },
+        { signal },
+      );
+      return response.data;
     },
-    enabled: !!api && !!user?.Id && !!collectionId,
-    // Kept like any other item, so a return visit draws at once and is
-    // refreshed in the background. (Phones dropped it on close for the
-    // curated-row reordering removed on 2026-10-18.)
-    staleTime: 60_000,
+    enabled:
+      !!api && !!user?.Id && !!collectionId && !hasCompleteTappedStreaming,
+    staleTime: COLLECTION_META_STALE_MS,
   });
-  // Phones: a Streaming Services card on Home already holds everything this
-  // page reads from its collection (name, description and the tag that says
-  // it is a streaming service). Opened from that card, the page draws its
-  // head and asks for its titles at once instead of after the collection's
-  // own request, whose answer replaces the card when it arrives. No other
-  // card is used: a Collections grid card comes without tags, so it cannot
-  // say which kind of page this is.
-  const tappedService = useTappedCard(
-    "collection",
-    collectionId,
-    !Platform.isTV,
-  );
-  const collection = fetchedCollection ?? tappedService;
+
+  const collection =
+    fetchedCollection ?? tappedService ?? cachedStreamingCollection;
   const isCollectionLoading = collectionLoading && !collection;
 
-  // TV Filter queries
-  const { data: tvGenreOptions } = useQuery({
-    queryKey: ["filters", "Genres", "tvGenreFilter", collectionId],
-    queryFn: async () => {
-      if (!api) return [];
-      const response = await getFilterApi(api).getQueryFiltersLegacy({
-        userId: user?.Id,
-        parentId: collectionId,
-      });
-      return response.data.Genres || [];
-    },
-    enabled: Platform.isTV && !!api && !!user?.Id && !!collectionId,
-  });
+  const { isStreaming, defaultSortBy, defaultSortOrder } =
+    resolveCollectionDefaults(collection, false);
 
-  const { data: tvYearOptions } = useQuery({
-    queryKey: ["filters", "Years", "tvYearFilter", collectionId],
-    queryFn: async () => {
-      if (!api) return [];
-      const response = await getFilterApi(api).getQueryFiltersLegacy({
-        userId: user?.Id,
-        parentId: collectionId,
-      });
-      return response.data.Years || [];
-    },
-    enabled: Platform.isTV && !!api && !!user?.Id && !!collectionId,
-  });
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [selectedYears, setSelectedYears] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [mediaType, setMediaType] = useState<StreamingMediaType>("All");
+  // Streaming pages: POPULAR / TRENDING / TOP 10 / NEW, NEW by default (TV)
+  const [quickList, setQuickList] = useState<QuickList>("NEW");
+  const [randomBusy, setRandomBusy] = useState(false);
 
-  const { data: tvTagOptions } = useQuery({
-    queryKey: ["filters", "Tags", "tvTagFilter", collectionId],
-    queryFn: async () => {
-      if (!api) return [];
-      const response = await getFilterApi(api).getQueryFiltersLegacy({
-        userId: user?.Id,
-        parentId: collectionId,
-      });
-      return response.data.Tags || [];
-    },
-    enabled: Platform.isTV && !!api && !!user?.Id && !!collectionId,
-  });
+  // Initialize sortBy, sortOrder, and filterScope synchronously on Render 1
+  // when `collection` is already known from tappedCard/cache — eliminating the
+  // Render-2 FlashList + 60KB SvgXml remount and 2-RTT Regular Collection waterfall.
+  const [sortBy, setSortByState] = useState<SortByOption[]>(() => [
+    defaultSortBy,
+  ]);
+  const [sortOrder, setSortOrderState] = useState<SortOrderOption[]>(() => [
+    defaultSortOrder,
+  ]);
+  const [filterScope, setFilterScope] = useState<string | null>(() =>
+    collection ? collectionId : null,
+  );
+  const userEditedSortRef = useRef(false);
 
-  const isStreaming =
-    !Platform.isTV &&
-    collection?.Tags?.includes(STREAMING_COLLECTION_TAG) === true;
-  const defaultSortBy =
-    !isStreaming && collection?.DisplayOrder
-      ? SortByOption[collection.DisplayOrder as keyof typeof SortByOption] ||
-        SortByOption.PremiereDate
-      : SortByOption.PremiereDate;
-  const defaultSortOrder = isStreaming
-    ? SortOrderOption.Descending
-    : SortOrderOption.Ascending;
+  const setSortBy = useCallback((value: SortByOption[]) => {
+    userEditedSortRef.current = true;
+    setSortByState(value);
+  }, []);
+  const setSortOrder = useCallback((value: SortOrderOption[]) => {
+    userEditedSortRef.current = true;
+    setSortOrderState(value);
+  }, []);
+
+  useEffect(() => {
+    if (!collection) return;
+    if (filterScope !== collectionId) {
+      userEditedSortRef.current = false;
+      setSelectedGenres([]);
+      setSelectedYears([]);
+      setSelectedTags([]);
+      setMediaType("All");
+      setQuickList("NEW");
+      setSortByState([defaultSortBy]);
+      setSortOrderState([defaultSortOrder]);
+      setFilterScope(collectionId);
+      return;
+    }
+    // If the full server record arrived with a different DisplayOrder while
+    // the viewer hasn't picked a sort, adopt it cleanly.
+    if (!userEditedSortRef.current) {
+      setSortByState((prev) =>
+        prev[0] === defaultSortBy ? prev : [defaultSortBy],
+      );
+      setSortOrderState((prev) =>
+        prev[0] === defaultSortOrder ? prev : [defaultSortOrder],
+      );
+    }
+  }, [collectionId, collection, defaultSortBy, defaultSortOrder, filterScope]);
+
   // A streaming service's brand colour drives its page's buttons, as on the
   // TV; other collections are in the Collections yellow.
   const service = isStreaming ? streamingService(collection?.Name) : null;
@@ -245,6 +380,7 @@ const page: React.FC = () => {
     ? (service?.brand ?? NeonBoard.volt)
     : NeonBoard.collections;
   useSetPageAccent(accent, !!collection);
+
   // The code keying its POPULAR / TRENDING / TOP 10, from the server's
   // `service_codes` (owner, 2026-10-16: new services need no app release);
   // the built-in table until they're read, or if they can't be
@@ -252,24 +388,12 @@ const page: React.FC = () => {
     queryKey: ["streaming-service-codes", api?.basePath, user?.Id],
     queryFn: () => (api && user?.Id ? cachedServiceCodes(api, user.Id) : null),
     enabled: isStreaming && !!api && !!user?.Id,
-    staleTime: 5 * 60 * 1000,
+    staleTime: Freshness.catalog,
   });
   const listCode =
     isStreaming && collection
       ? streamingServiceCode(collection, serverCodes)
       : null;
-  const [filterScope, setFilterScope] = useState<string | null>(null);
-  useEffect(() => {
-    if (!collection || filterScope === collectionId) return;
-    setSelectedGenres([]);
-    setSelectedYears([]);
-    setSelectedTags([]);
-    setMediaType("All");
-    setQuickList("NEW");
-    setSortBy([defaultSortBy]);
-    setSortOrder([defaultSortOrder]);
-    setFilterScope(collectionId);
-  }, [collectionId, collection, defaultSortBy, defaultSortOrder, filterScope]);
 
   useFocusEffect(
     useCallback(() => {
@@ -277,10 +401,6 @@ const page: React.FC = () => {
     }, [navigation, collection?.Name]),
   );
 
-  const { data: availableFilters } = useAvailableItemFilters(
-    collectionId,
-    !Platform.isTV && !!collection && !isStreaming,
-  );
   const hasActiveFilters =
     selectedGenres.length > 0 ||
     selectedYears.length > 0 ||
@@ -289,22 +409,19 @@ const page: React.FC = () => {
     sortBy[0] !== defaultSortBy ||
     sortOrder[0] !== defaultSortOrder;
   const resetCollectionFilters = useCallback(() => {
+    userEditedSortRef.current = false;
     setSelectedGenres([]);
     setSelectedYears([]);
     setSelectedTags([]);
     setMediaType("All");
-    setSortBy([defaultSortBy]);
-    setSortOrder([defaultSortOrder]);
+    setSortByState([defaultSortBy]);
+    setSortOrderState([defaultSortOrder]);
   }, [defaultSortBy, defaultSortOrder]);
 
-  // A streaming service's list costs the server about two seconds per request
-  // however many titles are asked for: 1.9 to 2.2 s for 18, 60, 300 and all
-  // 1,890 of one service (measured 2026-11-12), and several times that when
-  // other viewers are browsing. So phones make few, large requests: 300 titles
-  // at a time. The list as first opened starts with a small page of 60, which
-  // keeps its saved copy and its minute refresh light.
-  const pageSize = Platform.isTV ? 36 : isStreaming ? 300 : 18;
-  const firstPageSize = isStreaming ? 60 : pageSize;
+  // Streaming pages start with a light 24-item page (matching Wave 3A's
+  // tap/idle prefetch key & size) and load 300-item pages on scroll.
+  const pageSize = isStreaming ? 300 : 18;
+  const firstPageSize = isStreaming ? STREAMING_FIRST_PAGE_SIZE : pageSize;
   const ranked = isStreaming && !!listCode && quickList !== "NEW";
   const nameSorted =
     isStreaming && !ranked && sortBy[0] === SortByOption.SortName;
@@ -323,25 +440,21 @@ const page: React.FC = () => {
   const pendingJumpRef = useRef<string | undefined>(undefined);
   const [activeLetter, setActiveLetter] = useState<string>();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [headerHeight, setHeaderHeight] = useState(0);
-  const [railTop, setRailTop] = useState(0);
+
+  // Track header height & scroll offset in refs so scrolling NEVER re-renders
+  // the full collection page; only the isolated AlphabetRailOverlay updates.
+  const headerHeightRef = useRef(0);
   const scrollOffsetRef = useRef(0);
-  useEffect(() => {
-    setRailTop(Math.max(0, headerHeight - scrollOffsetRef.current) + 8);
-  }, [headerHeight]);
+  const railTopRef = useRef(8);
+  const railTopListenerRef = useRef<((top: number) => void) | null>(null);
+  const updateRailTop = useCallback((nextTop: number) => {
+    const rounded = Math.round(nextTop);
+    if (rounded === railTopRef.current) return;
+    railTopRef.current = rounded;
+    railTopListenerRef.current?.(rounded);
+  }, []);
 
-  // Calculate columns for TV grid
-  const nrOfCols = useMemo(() => {
-    if (Platform.isTV) {
-      const itemWidth = posterSizes.poster + TV_ITEM_GAP;
-      return Math.max(
-        1,
-        Math.floor((screenWidth - TV_SCALE_PADDING * 2) / itemWidth),
-      );
-    }
-    return orientation === ScreenOrientation.Orientation.PORTRAIT_UP ? 3 : 5;
-  }, [screenWidth, orientation]);
-
+  const nrOfCols = isPortrait ? 3 : 5;
   // Each poster fills its column's 89 % cell, so narrow phones don't clip it
   const posterWidth = Math.floor((screenWidth / nrOfCols) * 0.89);
 
@@ -361,7 +474,7 @@ const page: React.FC = () => {
           sortBy: sortBy[0],
           sortOrder: sortOrder[0],
           startIndex: pageParam,
-          // The list's first 60 titles are always their own page, unless a
+          // The list's first 24 titles are always their own page, unless a
           // jump landed a full page or more down (see jumpToLetter), so the
           // pages before and after a jump line up without overlapping.
           limit:
@@ -371,29 +484,29 @@ const page: React.FC = () => {
           signal,
         });
 
-      const response = await getItemsApi(api).getItems({
-        userId: user.Id,
-        parentId: collectionId,
-        limit: pageSize,
-        startIndex: pageParam,
-        // Set one ordering at a time. As collections do not work with correctly with multiple.
-        sortBy: [sortBy[0]],
-        sortOrder: [sortOrder[0]],
-        fields: [
-          "ItemCounts",
-          "PrimaryImageAspectRatio",
-          "CanDelete",
-          "MediaSourceCount",
-        ],
-        // The collection's own members, as on the TV. Recursing also
-        // returned every season of every show in it, and its "Top 25
-        // Episodes" collections hold episodes.
-        recursive: false,
-        genres: selectedGenres,
-        tags: selectedTags,
-        years: selectedYears.map((year) => Number.parseInt(year, 10)),
-        includeItemTypes: collectionTypes(mediaType),
-      });
+      const response = await getItemsApi(api).getItems(
+        {
+          userId: user.Id,
+          parentId: collectionId,
+          limit: pageSize,
+          startIndex: pageParam,
+          // Set one ordering at a time. As collections do not work correctly with multiple.
+          sortBy: [sortBy[0]],
+          sortOrder: [sortOrder[0]],
+          fields: ["PrimaryImageAspectRatio"],
+          enableImageTypes: ["Primary", "Backdrop"],
+          imageTypeLimit: 1,
+          // The collection's own members, as on the TV. Recursing also
+          // returned every season of every show in it, and its "Top 25
+          // Episodes" collections hold episodes.
+          recursive: false,
+          genres: selectedGenres,
+          tags: selectedTags,
+          years: selectedYears.map((year) => Number.parseInt(year, 10)),
+          includeItemTypes: collectionTypes(mediaType),
+        },
+        { signal },
+      );
 
       return response.data || null;
     },
@@ -421,7 +534,6 @@ const page: React.FC = () => {
     hasNextPage,
     fetchPreviousPage,
     hasPreviousPage,
-    isLoading,
     isFetching,
     refetch,
     isError: itemsError,
@@ -446,13 +558,10 @@ const page: React.FC = () => {
     getPreviousPageParam: (_firstPage, _pages, firstPageParam) =>
       nameSorted ? getPreviousLibraryPage(firstPageParam, pageSize) : undefined,
     initialPageParam: jumpStart,
-    staleTime: 60_000,
-    // A streaming page left open at its top follows the server each minute.
-    // Refreshing replays every loaded page in turn and nothing more can load
-    // meanwhile, so a page scrolled past its first page is left alone.
+    staleTime: Freshness.catalog,
     refetchInterval: (query) =>
       isStreaming && isFocused && holdsSinglePage(query.state.data)
-        ? 60_000
+        ? Freshness.catalog
         : false,
     enabled:
       !ranked &&
@@ -485,7 +594,7 @@ const page: React.FC = () => {
       return loadRankedItems(api, user.Id, ids, ids.length, signal);
     },
     enabled: ranked && !!api && !!user?.Id,
-    staleTime: 5 * 60 * 1000,
+    staleTime: Freshness.catalog,
   });
   const rankedVisible = useMemo(() => {
     const items = (rankedItems ?? []).filter(
@@ -517,7 +626,16 @@ const page: React.FC = () => {
               years: selectedYears.map((year) => Number.parseInt(year, 10)),
             }),
       });
-      if (item) router.push(getItemNavigation(item, "(home)") as any);
+      if (item) {
+        const nav = getItemNavigation(item, "(home)");
+        markNavTap(nav);
+        const card = holdTappedCard(item);
+        router.push(
+          (card && "params" in nav
+            ? { ...nav, params: { ...nav.params, card } }
+            : nav) as any,
+        );
+      }
     } finally {
       setRandomBusy(false);
     }
@@ -546,7 +664,7 @@ const page: React.FC = () => {
       !streamingRef.current || holdsSinglePage(query.state.data),
     [],
   );
-  useRefreshLibraryOnFocus(collectionKeys, 60_000, refreshOnReturn);
+  useRefreshLibraryOnFocus(collectionKeys, Freshness.catalog, refreshOnReturn);
   // A closed streaming page keeps its first page only, so the next visit
   // refreshes one page rather than everything that was scrolled through
   useEffect(() => {
@@ -564,8 +682,28 @@ const page: React.FC = () => {
     );
   }, [data, ranked, rankedVisible]);
 
+  // Phones draw the page's head as soon as the collection is known and show
+  // loading, failure and retry for its titles in the list area below it.
+  const itemsFailed = !ranked && itemsError && flatData.length === 0;
+  const itemsPending = !ranked && !data && !itemsError;
+
+  // Defer available filter facets until page 1 settles so GET /Items/Filters
+  // never competes with the initial grid payload.
+  const { data: availableFilters } = useAvailableItemFilters(
+    collectionId,
+    !!collection && !isStreaming && (flatData.length > 0 || !itemsPending),
+  );
+
   useNavTimingStage("collection", collectionId, "content", !!collection);
-  useNavTimingStage("collection", collectionId, "full", flatData.length > 0);
+  useNavTimingStage(
+    "collection",
+    collectionId,
+    "full",
+    flatData.length > 0 ||
+      (ranked
+        ? !rankedFetching && rankedItems !== undefined
+        : !itemsPending && !isFetching),
+  );
 
   // Phones: a tile for each title of the next page, so a fast scroll runs on
   // over them instead of stopping at the last loaded title. Left out when the
@@ -625,9 +763,13 @@ const page: React.FC = () => {
         signal,
       );
     },
-    enabled: nameSorted && !!api && !!user?.Id && filterScope === collectionId,
-    staleTime: 60_000,
-    refetchInterval: nameSorted && isFocused ? 60_000 : false,
+    enabled:
+      nameSorted &&
+      !!api &&
+      !!user?.Id &&
+      filterScope === collectionId &&
+      flatData.length > 0,
+    staleTime: Freshness.libraryCount,
   });
   const { refreshing, onRefresh } = useManualRefresh(() => {
     // Pulling down on a streaming page starts again from its first page
@@ -640,8 +782,7 @@ const page: React.FC = () => {
   });
   const showAlphabet =
     nameSorted &&
-    (data?.pages[0]?.TotalRecordCount ?? alphabet?.totalCount ?? 0) >
-      (Platform.isTV ? 36 : 18);
+    (data?.pages[0]?.TotalRecordCount ?? alphabet?.totalCount ?? 0) > 18;
   const availableLetters = useMemo(
     () => alphabet?.entries.map((entry) => entry.letter) ?? [],
     [alphabet],
@@ -746,36 +887,32 @@ const page: React.FC = () => {
     }
   }, [isFetching, flatData]);
 
+  const pendingTileStyle = useMemo(
+    () => ({
+      width: posterWidth,
+      height: Math.round((posterWidth * 15) / 10),
+      borderWidth: 1,
+      borderColor: NeonBoard.line,
+      backgroundColor: NeonBoard.card2,
+    }),
+    [posterWidth],
+  );
+
   const renderItem = useCallback(
     ({ item, index }: { item: BaseItemDto; index: number }) => {
-      const cell = {
-        width: "100%",
-        marginBottom:
-          orientation === ScreenOrientation.Orientation.PORTRAIT_UP ? 4 : 16,
-      } as const;
-      const column = {
-        alignSelf:
-          index % 3 === 0
-            ? "flex-end"
-            : (index + 1) % 3 === 0
-              ? "flex-start"
-              : "center",
-        width: "89%",
-      } as const;
+      const cell = isPortrait ? CELL_PORTRAIT_STYLE : CELL_LANDSCAPE_STYLE;
+      const column =
+        index % 3 === 0
+          ? COL_END_STYLE
+          : (index + 1) % 3 === 0
+            ? COL_START_STYLE
+            : COL_CENTER_STYLE;
       // A title not loaded yet: an empty card of the same size, not tappable
       if (isPendingTile(item)) {
         return (
           <View style={cell}>
             <View style={column}>
-              <View
-                style={{
-                  width: posterWidth,
-                  height: Math.round((posterWidth * 15) / 10),
-                  borderWidth: 1,
-                  borderColor: NeonBoard.line,
-                  backgroundColor: NeonBoard.card2,
-                }}
-              />
+              <View style={pendingTileStyle} />
               <View className='mt-1.5 flex flex-col'>
                 <Text variant='cardTitle'> </Text>
                 <Text variant='meta'> </Text>
@@ -793,37 +930,9 @@ const page: React.FC = () => {
         </TouchableItemRouter>
       );
     },
-    [orientation, posterWidth],
+    [isPortrait, posterWidth, pendingTileStyle],
   );
 
-  const renderTVItem = useCallback(
-    ({ item }: { item: BaseItemDto }) => {
-      const handlePress = () => {
-        const navTarget = getItemNavigation(item, "(home)");
-        router.push(navTarget as any);
-      };
-
-      return (
-        <View
-          style={{
-            marginRight: TV_ITEM_GAP,
-            marginBottom: TV_ITEM_GAP,
-          }}
-        >
-          <TVPosterCard
-            item={item}
-            orientation='vertical'
-            onPress={handlePress}
-            onLongPress={() => showItemActions(item)}
-            width={posterSizes.poster}
-          />
-        </View>
-      );
-    },
-    [router, showItemActions, posterSizes.poster],
-  );
-
-  const keyExtractor = useCallback((item: BaseItemDto) => item.Id || "", []);
   // Phone grid: a cell is keyed by its place in the whole list, so a tile and
   // the title that replaces it are the same cell and the grid holds its place
   // when a page arrives (as it already does when an earlier page loads). The
@@ -838,26 +947,47 @@ const page: React.FC = () => {
     [],
   );
 
-  const listHeader = useMemo(
+  const handleSortByChange = useCallback(
+    (value: SortByOption[]) => {
+      setSortBy(value);
+      // Choosing a sort leaves the quick lists, as on the TV
+      setQuickList("NEW");
+    },
+    [setSortBy],
+  );
+
+  const handleQuickListChange = useCallback((list: QuickList) => {
+    setQuickList((current) => (current === list ? "NEW" : list));
+  }, []);
+
+  const handleOpenPicker = useCallback(() => setPickerOpen(true), []);
+  const handleClosePicker = useCallback(() => setPickerOpen(false), []);
+  const handleRetryAlphabet = useCallback(
+    () => void refetchAlphabet(),
+    [refetchAlphabet],
+  );
+
+  const handleHeaderLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      headerHeightRef.current = event.nativeEvent.layout.height;
+      updateRailTop(
+        Math.max(0, headerHeightRef.current - scrollOffsetRef.current) + 8,
+      );
+    },
+    [updateRailTop],
+  );
+
+  const filterBar = useMemo(
     () => (
       <FlatList
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{
-          display: "flex",
-          paddingHorizontal: 15,
-          paddingVertical: 16,
-          flexDirection: "row",
-        }}
+        contentContainerStyle={FILTER_BAR_CONTENT_STYLE}
         data={[
           {
             key: "alphabet",
             component: showAlphabet ? (
-              <Chip
-                label='A–Z'
-                accent={accent}
-                onPress={() => setPickerOpen(true)}
-              />
+              <Chip label='A–Z' accent={accent} onPress={handleOpenPicker} />
             ) : null,
           },
           {
@@ -924,19 +1054,9 @@ const page: React.FC = () => {
                 id={collectionId}
                 queryKey='sortBy'
                 options={
-                  isStreaming
-                    ? [
-                        SortByOption.SortName,
-                        SortByOption.DateCreated,
-                        SortByOption.PremiereDate,
-                      ]
-                    : sortOptions.map((s) => s.key)
+                  isStreaming ? STREAMING_SORT_BY_KEYS : ALL_SORT_BY_KEYS
                 }
-                set={(value) => {
-                  setSortBy(value);
-                  // Choosing a sort leaves the quick lists, as on the TV
-                  setQuickList("NEW");
-                }}
+                set={handleSortByChange}
                 values={sortBy}
                 title={t("library.filters.sort_by")}
                 renderItemLabel={(item) =>
@@ -954,7 +1074,7 @@ const page: React.FC = () => {
                 className='mr-1'
                 id={collectionId}
                 queryKey='sortOrder'
-                queryFn={async () => sortOrderOptions.map((s) => s.key)}
+                options={SORT_ORDER_KEYS}
                 set={setSortOrder}
                 values={sortOrder}
                 title={t("library.filters.sort_order")}
@@ -980,24 +1100,464 @@ const page: React.FC = () => {
       availableFilters,
       hasActiveFilters,
       resetCollectionFilters,
-      api,
-      user?.Id,
       selectedGenres,
-      setSelectedGenres,
       selectedYears,
-      setSelectedYears,
       selectedTags,
-      setSelectedTags,
       sortBy,
-      setSortBy,
+      handleSortByChange,
       sortOrder,
       setSortOrder,
       isStreaming,
       showAlphabet,
       accent,
+      handleOpenPicker,
       t,
     ],
   );
+
+  const listHeaderComponent = useMemo(
+    () => (
+      <View onLayout={handleHeaderLayout}>
+        {/* The logo header only for services with a bundled wordmark */}
+        {isStreaming && service?.wordmark && service.brand && collection ? (
+          <StreamingServiceHeader
+            collection={collection}
+            wordmark={service.wordmark}
+            brand={service.brand}
+          />
+        ) : null}
+        <TypeButtonRow
+          value={mediaType}
+          onChange={setMediaType}
+          onRandom={openRandom}
+          randomBusy={randomBusy}
+        />
+        {/* Ranked lists only for services the server keeps JustWatch
+            lists for; any other streaming collection stays on NEW */}
+        {isStreaming && listCode ? (
+          <QuickListRow
+            value={quickList}
+            accent={accent}
+            // Tapping the selected list again goes back to NEW
+            onChange={handleQuickListChange}
+          />
+        ) : null}
+        {filterBar}
+      </View>
+    ),
+    [
+      handleHeaderLayout,
+      isStreaming,
+      service?.wordmark,
+      service?.brand,
+      collection,
+      mediaType,
+      openRandom,
+      randomBusy,
+      listCode,
+      quickList,
+      accent,
+      handleQuickListChange,
+      filterBar,
+    ],
+  );
+
+  const handleScroll = useCallback(
+    ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offset = nativeEvent.contentOffset.y;
+      const movingUp = offset < scrollOffsetRef.current;
+      scrollOffsetRef.current = offset;
+      updateRailTop(Math.max(0, headerHeightRef.current - offset) + 8);
+      if (
+        movingUp &&
+        offset < 160 &&
+        hasPreviousPage &&
+        !isFetching &&
+        !pendingJumpRef.current
+      ) {
+        void fetchPreviousPage({ cancelRefetch: false });
+      }
+    },
+    [updateRailTop, hasPreviousPage, isFetching, fetchPreviousPage],
+  );
+
+  const handleEndReached = useCallback(() => {
+    if (hasNextPage && !isFetching) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [hasNextPage, isFetching, fetchNextPage]);
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingBottom: 24,
+      paddingRight: nameSorted ? ALPHABET_RAIL_WIDTH : 0,
+    }),
+    [nameSorted],
+  );
+
+  if (collectionError && !collection) {
+    return (
+      <View style={ERROR_CONTAINER_STYLE}>
+        <Text>{t("home.section_failed")}</Text>
+        <Button
+          variant='border'
+          loading={fetchingCollection || isFetching}
+          onPress={() => {
+            if (collectionError) void refetchCollection();
+            else void refetch();
+          }}
+        >
+          {t("home.retry")}
+        </Button>
+      </View>
+    );
+  }
+
+  if (isCollectionLoading) {
+    return (
+      <View className='w-full h-full flex items-center justify-center'>
+        <Loader />
+      </View>
+    );
+  }
+
+  if (!collection) return null;
+
+  return (
+    <View style={FLEX_ONE_STYLE}>
+      <FlashList
+        // A fresh grid per list and filter, opening at the top. FlashList
+        // keeps the first visible title in place when its data changes
+        // (which keeps the place when earlier pages load), so switching
+        // POPULAR to TRENDING jumped down to wherever that title is in the
+        // new list, taking the buttons off screen (owner, 2026-10-17).
+        key={`${filterSignature}:${ranked ? quickList : "NEW"}`}
+        ref={flashListRef}
+        ListEmptyComponent={
+          itemsFailed ? (
+            <View style={LIST_FAILED_STYLE}>
+              <Text>{t("home.section_failed")}</Text>
+              <Button
+                variant='border'
+                loading={fetchingCollection || isFetching}
+                onPress={() => {
+                  if (collectionError) void refetchCollection();
+                  void refetch();
+                }}
+              >
+                {t("home.retry")}
+              </Button>
+            </View>
+          ) : itemsPending || (ranked && rankedFetching) ? (
+            <View style={LIST_PENDING_STYLE}>
+              <Loader />
+            </View>
+          ) : (
+            <View className='flex flex-col items-center justify-center h-full'>
+              <Text className='font-bold text-xl text-neutral-500'>
+                {t("search.no_results")}
+              </Text>
+            </View>
+          )
+        }
+        contentInsetAdjustmentBehavior='automatic'
+        data={listData}
+        getItemType={gridItemType}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }
+        renderItem={renderItem}
+        keyExtractor={gridKeyExtractor}
+        numColumns={nrOfCols}
+        onLoad={scrollToPendingLetter}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
+        onScroll={handleScroll}
+        scrollEventThrottle={64}
+        showsVerticalScrollIndicator={!showAlphabet}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.5}
+        ListHeaderComponent={listHeaderComponent}
+        contentContainerStyle={contentContainerStyle}
+        ItemSeparatorComponent={GridItemSeparator}
+      />
+      {showAlphabet && (
+        <AlphabetRailOverlay
+          railTopRef={railTopRef}
+          railTopListenerRef={railTopListenerRef}
+          accent={accent ?? NeonBoard.volt}
+          activeLetter={activeLetter}
+          availableLetters={availableLetters}
+          descending={sortOrder[0] === SortOrderOption.Descending}
+          loading={isAlphabetFetching && !alphabet}
+          failed={alphabetError}
+          pickerOpen={pickerOpen}
+          onOpen={handleOpenPicker}
+          onClose={handleClosePicker}
+          onRetry={handleRetryAlphabet}
+          onSelect={jumpToLetter}
+        />
+      )}
+    </View>
+  );
+};
+
+const TVCollectionPage: React.FC<{ collectionId: string }> = ({
+  collectionId,
+}) => {
+  const posterSizes = useScaledTVPosterSizes();
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const navigation = useNavigation();
+  const router = useRouter();
+  const { showOptions } = useTVOptionModal();
+  const { showItemActions } = useTVItemActionModal();
+  const { width: screenWidth } = useWindowDimensions();
+  const [orientation] = useState(ScreenOrientation.Orientation.PORTRAIT_UP);
+
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [selectedYears, setSelectedYears] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [mediaType, setMediaType] = useState<StreamingMediaType>("All");
+  const [sortBy, setSortBy] = useState<SortByOption[]>([
+    SortByOption.PremiereDate,
+  ]);
+  const [sortOrder, setSortOrder] = useState<SortOrderOption[]>([
+    SortOrderOption.Ascending,
+  ]);
+
+  const {
+    data: collection,
+    isLoading: collectionLoading,
+    isError: collectionError,
+    isFetching: fetchingCollection,
+    refetch: refetchCollection,
+  } = useQuery({
+    queryKey: ["collection", api?.basePath, user?.Id, collectionId],
+    queryFn: async ({ signal }) => {
+      if (!api) return null;
+      const response = await getUserLibraryApi(api).getItem(
+        {
+          itemId: collectionId,
+          userId: user?.Id,
+        },
+        { signal },
+      );
+      return response.data;
+    },
+    enabled: !!api && !!user?.Id && !!collectionId,
+    staleTime: 60_000,
+  });
+
+  // TV Filter queries
+  const { data: tvGenreOptions } = useQuery({
+    queryKey: ["filters", "Genres", "tvGenreFilter", collectionId],
+    queryFn: async () => {
+      if (!api) return [];
+      const response = await getFilterApi(api).getQueryFiltersLegacy({
+        userId: user?.Id,
+        parentId: collectionId,
+      });
+      return response.data.Genres || [];
+    },
+    enabled: !!api && !!user?.Id && !!collectionId,
+  });
+
+  const { data: tvYearOptions } = useQuery({
+    queryKey: ["filters", "Years", "tvYearFilter", collectionId],
+    queryFn: async () => {
+      if (!api) return [];
+      const response = await getFilterApi(api).getQueryFiltersLegacy({
+        userId: user?.Id,
+        parentId: collectionId,
+      });
+      return response.data.Years || [];
+    },
+    enabled: !!api && !!user?.Id && !!collectionId,
+  });
+
+  const { data: tvTagOptions } = useQuery({
+    queryKey: ["filters", "Tags", "tvTagFilter", collectionId],
+    queryFn: async () => {
+      if (!api) return [];
+      const response = await getFilterApi(api).getQueryFiltersLegacy({
+        userId: user?.Id,
+        parentId: collectionId,
+      });
+      return response.data.Tags || [];
+    },
+    enabled: !!api && !!user?.Id && !!collectionId,
+  });
+
+  const { defaultSortBy, defaultSortOrder } = resolveCollectionDefaults(
+    collection,
+    true,
+  );
+  useSetPageAccent(NeonBoard.collections, !!collection);
+
+  const [filterScope, setFilterScope] = useState<string | null>(null);
+  useEffect(() => {
+    if (!collection || filterScope === collectionId) return;
+    setSelectedGenres([]);
+    setSelectedYears([]);
+    setSelectedTags([]);
+    setMediaType("All");
+    setSortBy([defaultSortBy]);
+    setSortOrder([defaultSortOrder]);
+    setFilterScope(collectionId);
+  }, [collectionId, collection, defaultSortBy, defaultSortOrder, filterScope]);
+
+  useFocusEffect(
+    useCallback(() => {
+      navigation.setOptions({ title: collection?.Name || "" });
+    }, [navigation, collection?.Name]),
+  );
+
+  const hasActiveFilters =
+    selectedGenres.length > 0 ||
+    selectedYears.length > 0 ||
+    selectedTags.length > 0 ||
+    mediaType !== "All" ||
+    sortBy[0] !== defaultSortBy ||
+    sortOrder[0] !== defaultSortOrder;
+  const resetAllFilters = useCallback(() => {
+    setSelectedGenres([]);
+    setSelectedYears([]);
+    setSelectedTags([]);
+    setMediaType("All");
+    setSortBy([defaultSortBy]);
+    setSortOrder([defaultSortOrder]);
+  }, [defaultSortBy, defaultSortOrder]);
+
+  const pageSize = 36;
+  const nrOfCols = useMemo(() => {
+    const itemWidth = posterSizes.poster + TV_ITEM_GAP;
+    return Math.max(
+      1,
+      Math.floor((screenWidth - TV_SCALE_PADDING * 2) / itemWidth),
+    );
+  }, [screenWidth, posterSizes.poster]);
+
+  const fetchItems = useCallback(
+    async ({
+      pageParam,
+      signal,
+    }: {
+      pageParam: number;
+      signal: AbortSignal;
+    }): Promise<BaseItemDtoQueryResult | null> => {
+      if (!api || !user?.Id || !collection) return null;
+      const response = await getItemsApi(api).getItems(
+        {
+          userId: user.Id,
+          parentId: collectionId,
+          limit: pageSize,
+          startIndex: pageParam,
+          sortBy: [sortBy[0]],
+          sortOrder: [sortOrder[0]],
+          fields: ["PrimaryImageAspectRatio"],
+          enableImageTypes: ["Primary", "Backdrop"],
+          imageTypeLimit: 1,
+          recursive: false,
+          genres: selectedGenres,
+          tags: selectedTags,
+          years: selectedYears.map((year) => Number.parseInt(year, 10)),
+          includeItemTypes: collectionTypes(mediaType),
+        },
+        { signal },
+      );
+      return response.data || null;
+    },
+    [
+      api,
+      user?.Id,
+      collection,
+      collectionId,
+      selectedGenres,
+      selectedYears,
+      selectedTags,
+      sortBy,
+      sortOrder,
+      mediaType,
+    ],
+  );
+
+  const {
+    data,
+    fetchNextPage,
+    hasNextPage,
+    isLoading,
+    isFetching,
+    refetch,
+    isError: itemsError,
+  } = useInfiniteQuery({
+    queryKey: [
+      "collection-items",
+      api?.basePath,
+      user?.Id,
+      collectionId,
+      false,
+      mediaType,
+      selectedGenres,
+      selectedYears,
+      selectedTags,
+      sortBy,
+      sortOrder,
+      0,
+    ],
+    queryFn: fetchItems,
+    getNextPageParam: (lastPage, _pages, lastPageParam) =>
+      getNextLibraryPage(lastPage, lastPageParam),
+    initialPageParam: 0,
+    staleTime: Freshness.catalog,
+    enabled:
+      !!api && !!user?.Id && !!collection && filterScope === collectionId,
+  });
+
+  const collectionKeys = useMemo(
+    () => [["collection-items", api?.basePath, user?.Id, collectionId]],
+    [api?.basePath, user?.Id, collectionId],
+  );
+  useRefreshLibraryOnFocus(collectionKeys, Freshness.catalog);
+
+  const flatData = useMemo(
+    () =>
+      (data?.pages.flatMap((p) => p?.Items).filter(Boolean) as BaseItemDto[]) ||
+      [],
+    [data],
+  );
+
+  const renderTVItem = useCallback(
+    ({ item }: { item: BaseItemDto }) => {
+      const handlePress = () => {
+        const navTarget = getItemNavigation(item, "(home)");
+        router.push(navTarget as any);
+      };
+
+      return (
+        <View
+          style={{
+            marginRight: TV_ITEM_GAP,
+            marginBottom: TV_ITEM_GAP,
+          }}
+        >
+          <TVPosterCard
+            item={item}
+            orientation='vertical'
+            onPress={handlePress}
+            onLongPress={() => showItemActions(item)}
+            width={posterSizes.poster}
+          />
+        </View>
+      );
+    },
+    [router, showItemActions, posterSizes.poster],
+  );
+
+  const keyExtractor = useCallback((item: BaseItemDto) => item.Id || "", []);
 
   // TV Filter options - with "All" option for clearable filters
   const tvGenreFilterOptions = useMemo(
@@ -1083,7 +1643,7 @@ const page: React.FC = () => {
         }
       },
     });
-  }, [showOptions, t, tvGenreFilterOptions, selectedGenres, setSelectedGenres]);
+  }, [showOptions, t, tvGenreFilterOptions, selectedGenres]);
 
   const handleShowYearFilter = useCallback(() => {
     showOptions({
@@ -1099,7 +1659,7 @@ const page: React.FC = () => {
         }
       },
     });
-  }, [showOptions, t, tvYearFilterOptions, selectedYears, setSelectedYears]);
+  }, [showOptions, t, tvYearFilterOptions, selectedYears]);
 
   const handleShowTagFilter = useCallback(() => {
     showOptions({
@@ -1115,7 +1675,7 @@ const page: React.FC = () => {
         }
       },
     });
-  }, [showOptions, t, tvTagFilterOptions, selectedTags, setSelectedTags]);
+  }, [showOptions, t, tvTagFilterOptions, selectedTags]);
 
   const handleShowSortByFilter = useCallback(() => {
     showOptions({
@@ -1125,7 +1685,7 @@ const page: React.FC = () => {
         setSortBy([value]);
       },
     });
-  }, [showOptions, t, tvSortByOptions, setSortBy]);
+  }, [showOptions, t, tvSortByOptions]);
 
   const handleShowSortOrderFilter = useCallback(() => {
     showOptions({
@@ -1135,29 +1695,12 @@ const page: React.FC = () => {
         setSortOrder([value]);
       },
     });
-  }, [showOptions, t, tvSortOrderOptions, setSortOrder]);
+  }, [showOptions, t, tvSortOrderOptions]);
 
-  const resetAllFilters = resetCollectionFilters;
-
-  // Phones draw the page's head as soon as the collection is known and show
-  // loading, failure and retry for its titles in the list area below it.
-  const itemsFailed = !ranked && itemsError && flatData.length === 0;
-  const itemsPending = !ranked && !data && !itemsError;
-
-  if (
-    Platform.isTV
-      ? collectionError || itemsFailed
-      : collectionError && !collection
-  ) {
+  const itemsFailed = itemsError && flatData.length === 0;
+  if (collectionError || itemsFailed) {
     return (
-      <View
-        style={{
-          flex: 1,
-          justifyContent: "center",
-          paddingHorizontal: 24,
-          gap: 12,
-        }}
-      >
+      <View style={ERROR_CONTAINER_STYLE}>
         <Text>{t("home.section_failed")}</Text>
         <Button
           variant='border'
@@ -1173,7 +1716,7 @@ const page: React.FC = () => {
     );
   }
 
-  if (isCollectionLoading || (Platform.isTV && isLoading)) {
+  if ((collectionLoading && !collection) || isLoading) {
     return (
       <View className='w-full h-full flex items-center justify-center'>
         <Loader />
@@ -1183,151 +1726,8 @@ const page: React.FC = () => {
 
   if (!collection) return null;
 
-  // Mobile return
-  if (!Platform.isTV) {
-    return (
-      <View style={{ flex: 1 }}>
-        <FlashList
-          // A fresh grid per list and filter, opening at the top. FlashList
-          // keeps the first visible title in place when its data changes
-          // (which keeps the place when earlier pages load), so switching
-          // POPULAR to TRENDING jumped down to wherever that title is in the
-          // new list, taking the buttons off screen (owner, 2026-10-17).
-          key={`${filterSignature}:${ranked ? quickList : "NEW"}`}
-          ref={flashListRef}
-          ListEmptyComponent={
-            itemsFailed ? (
-              <View style={{ paddingTop: 40, paddingHorizontal: 24, gap: 12 }}>
-                <Text>{t("home.section_failed")}</Text>
-                <Button
-                  variant='border'
-                  loading={fetchingCollection || isFetching}
-                  onPress={() => {
-                    if (collectionError) void refetchCollection();
-                    void refetch();
-                  }}
-                >
-                  {t("home.retry")}
-                </Button>
-              </View>
-            ) : itemsPending || (ranked && rankedFetching) ? (
-              <View style={{ paddingTop: 40, alignItems: "center" }}>
-                <Loader />
-              </View>
-            ) : (
-              <View className='flex flex-col items-center justify-center h-full'>
-                <Text className='font-bold text-xl text-neutral-500'>
-                  {t("search.no_results")}
-                </Text>
-              </View>
-            )
-          }
-          contentInsetAdjustmentBehavior='automatic'
-          data={listData}
-          getItemType={gridItemType}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-          }
-          renderItem={renderItem}
-          keyExtractor={gridKeyExtractor}
-          numColumns={nrOfCols}
-          onLoad={scrollToPendingLetter}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
-          onScroll={({ nativeEvent }) => {
-            const offset = nativeEvent.contentOffset.y;
-            const movingUp = offset < scrollOffsetRef.current;
-            scrollOffsetRef.current = offset;
-            setRailTop(Math.max(0, headerHeight - offset) + 8);
-            if (
-              movingUp &&
-              offset < 160 &&
-              hasPreviousPage &&
-              !isFetching &&
-              !pendingJumpRef.current
-            ) {
-              void fetchPreviousPage({ cancelRefetch: false });
-            }
-          }}
-          scrollEventThrottle={64}
-          showsVerticalScrollIndicator={!showAlphabet}
-          onEndReached={() => {
-            if (hasNextPage && !isFetching) {
-              void fetchNextPage({ cancelRefetch: false });
-            }
-          }}
-          onEndReachedThreshold={0.5}
-          ListHeaderComponent={
-            <View
-              onLayout={(event) =>
-                setHeaderHeight(event.nativeEvent.layout.height)
-              }
-            >
-              {/* The logo header only for services with a bundled wordmark */}
-              {isStreaming && service?.wordmark && service.brand ? (
-                <StreamingServiceHeader
-                  collection={collection}
-                  wordmark={service.wordmark}
-                  brand={service.brand}
-                />
-              ) : null}
-              <TypeButtonRow
-                value={mediaType}
-                onChange={setMediaType}
-                onRandom={openRandom}
-                randomBusy={randomBusy}
-              />
-              {/* Ranked lists only for services the server keeps JustWatch
-                  lists for; any other streaming collection stays on NEW */}
-              {isStreaming && listCode ? (
-                <QuickListRow
-                  value={quickList}
-                  accent={accent}
-                  // Tapping the selected list again goes back to NEW
-                  onChange={(list) =>
-                    setQuickList((current) => (current === list ? "NEW" : list))
-                  }
-                />
-              ) : null}
-              {listHeader}
-            </View>
-          }
-          contentContainerStyle={{
-            paddingBottom: 24,
-            paddingRight: nameSorted ? ALPHABET_RAIL_WIDTH : 0,
-          }}
-          ItemSeparatorComponent={() => (
-            <View
-              style={{
-                width: 10,
-                height: 10,
-              }}
-            />
-          )}
-        />
-        {showAlphabet && (
-          <LibraryAlphabetPicker
-            accent={accent ?? NeonBoard.volt}
-            activeLetter={activeLetter}
-            availableLetters={availableLetters}
-            descending={sortOrder[0] === SortOrderOption.Descending}
-            top={railTop}
-            loading={isAlphabetFetching && !alphabet}
-            failed={alphabetError}
-            pickerOpen={pickerOpen}
-            onOpen={() => setPickerOpen(true)}
-            onClose={() => setPickerOpen(false)}
-            onRetry={() => void refetchAlphabet()}
-            onSelect={jumpToLetter}
-          />
-        )}
-      </View>
-    );
-  }
-
-  // TV return with filter bar
   return (
-    <View style={{ flex: 1 }}>
+    <View style={FLEX_ONE_STYLE}>
       {/* Filter bar */}
       <View
         style={{
@@ -1421,17 +1821,18 @@ const page: React.FC = () => {
           paddingRight: TV_SCALE_PADDING,
           paddingTop: 20,
         }}
-        ItemSeparatorComponent={() => (
-          <View
-            style={{
-              width: 10,
-              height: 10,
-            }}
-          />
-        )}
+        ItemSeparatorComponent={GridItemSeparator}
       />
     </View>
   );
+};
+
+const page: React.FC = () => {
+  const { collectionId } = useLocalSearchParams<{ collectionId: string }>();
+  if (Platform.isTV) {
+    return <TVCollectionPage collectionId={collectionId} />;
+  }
+  return <MobileCollectionPage collectionId={collectionId} />;
 };
 
 export default page;

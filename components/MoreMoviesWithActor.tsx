@@ -1,11 +1,11 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery } from "@tanstack/react-query";
-import { useAtom } from "jotai";
+import { useAtomValue } from "jotai";
 import type React from "react";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { View, type ViewProps } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
 import { HorizontalScroll } from "@/components/common/HorizontalScroll";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { TouchableItemRouter } from "@/components/common/TouchableItemRouter";
@@ -24,6 +24,9 @@ interface Props extends ViewProps {
   enabled?: boolean;
 }
 
+const CARD_STYLE = { width: 110 } as const;
+const keyExtractor = (item: BaseItemDto, idx: number) => item.Id ?? String(idx);
+
 export const MoreMoviesWithActor: React.FC<Props> = ({
   actorId,
   actorName,
@@ -31,8 +34,8 @@ export const MoreMoviesWithActor: React.FC<Props> = ({
   enabled = true,
   ...props
 }) => {
-  const [api] = useAtom(apiAtom);
-  const [user] = useAtom(userAtom);
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
   const { t } = useTranslation();
 
   // Pending, not loading: a held request has nothing to show yet either
@@ -40,6 +43,9 @@ export const MoreMoviesWithActor: React.FC<Props> = ({
     queryKey: ["actor", "movies", actorId, currentItem.Id, user?.Id],
     queryFn: async ({ signal }) => {
       if (!api || !user?.Id) return [];
+      const excludeItemIds = [currentItem.SeriesId, currentItem.Id].filter(
+        (id): id is string => Boolean(id),
+      );
       const response = await getItemsApi(api).getItems(
         {
           userId: user.Id,
@@ -51,20 +57,26 @@ export const MoreMoviesWithActor: React.FC<Props> = ({
           fields: ["ParentId", "PrimaryImageAspectRatio"],
           sortBy: ["PremiereDate"],
           collapseBoxSetItems: false,
-          excludeItemIds: [currentItem.SeriesId || "", currentItem.Id || ""],
+          excludeItemIds,
+          ...(!Platform.isTV
+            ? {
+                imageTypeLimit: 1,
+                enableImageTypes: ["Primary", "Backdrop"],
+                enableTotalRecordCount: false,
+              }
+            : {}),
         },
         { signal },
       );
 
-      // Remove duplicates based on item ID
-      const uniqueItems =
-        response.data.Items?.reduce((acc, current) => {
-          const x = acc.find((item) => item.Id === current.Id);
-          if (!x) {
-            return acc.concat([current]);
-          }
-          return acc;
-        }, [] as BaseItemDto[]) || [];
+      // O(N) dedupe by item ID
+      const seen = new Set<string>();
+      const uniqueItems: BaseItemDto[] = [];
+      for (const item of response.data.Items ?? []) {
+        if (!item.Id || seen.has(item.Id)) continue;
+        seen.add(item.Id);
+        uniqueItems.push(item);
+      }
 
       return uniqueItems;
     },
@@ -74,11 +86,7 @@ export const MoreMoviesWithActor: React.FC<Props> = ({
 
   const renderItem = useCallback(
     (item: BaseItemDto, idx: number) => (
-      <TouchableItemRouter
-        key={item.Id ?? idx}
-        item={item}
-        style={{ width: 110 }}
-      >
+      <TouchableItemRouter key={item.Id ?? idx} item={item} style={CARD_STYLE}>
         <View>
           <ItemCard item={item} orientation='vertical' />
           <ItemCardText item={item} />
@@ -99,6 +107,7 @@ export const MoreMoviesWithActor: React.FC<Props> = ({
       />
       <HorizontalScroll
         data={items}
+        keyExtractor={keyExtractor}
         loading={isPending}
         height={POSTER_CAROUSEL_HEIGHT}
         renderItem={renderItem}

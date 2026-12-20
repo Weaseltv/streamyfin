@@ -7,7 +7,7 @@ import {
   SubtitlePlaybackMode,
 } from "@jellyfin/sdk/lib/generated-client";
 import { t } from "i18next";
-import { atom, useAtomValue, useSetAtom, useStore } from "jotai";
+import { type Atom, atom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { selectAtom } from "jotai/utils";
 import { useCallback, useEffect, useMemo } from "react";
 import { Platform } from "react-native";
@@ -514,7 +514,7 @@ export const defaultValues: Settings = {
   enableDoubleTapToSeek: true,
   hideVolumeSlider: false,
   hideBrightnessSlider: false,
-  usePopularPlugin: true,
+  usePopularPlugin: Boolean(Platform.isTV),
   mergeNextUpAndContinueWatching: true,
   useEpisodeImagesForNextUp: false,
   // TV-specific settings
@@ -602,13 +602,20 @@ export const effectiveSettingsAtom = atom<Settings>((get) =>
   ),
 );
 
+const settingAtoms = new Map<keyof Settings, Atom<unknown>>();
+
+function getSettingAtom<K extends keyof Settings>(key: K): Atom<Settings[K]> {
+  let derived = settingAtoms.get(key);
+  if (!derived) {
+    derived = selectAtom(effectiveSettingsAtom, (settings) => settings[key]);
+    settingAtoms.set(key, derived);
+  }
+  return derived as Atom<Settings[K]>;
+}
+
 /** Read one effective setting without subscribing to unrelated preferences. */
 export function useSetting<K extends keyof Settings>(key: K): Settings[K] {
-  const selected = useMemo(
-    () => selectAtom(effectiveSettingsAtom, (settings) => settings[key]),
-    [key],
-  );
-  return useAtomValue(selected);
+  return useAtomValue(getSettingAtom(key));
 }
 
 const PLUGIN_APPLIED_DEFAULTS = "STREAMYFIN_PLUGIN_APPLIED_DEFAULTS";
@@ -640,6 +647,8 @@ const updateSettingsAtom = atom(null, (get, set, update: Partial<Settings>) => {
   set(settingsAtom, next);
   saveSettings(next);
 });
+
+export const useUpdateSettings = () => useSetAtom(updateSettingsAtom);
 
 const setPluginSettingsAtom = atom(
   null,

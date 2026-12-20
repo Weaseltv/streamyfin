@@ -38,6 +38,9 @@ export function useRefreshLibraryOnFocus(
     useCallback(() => {
       if (!hasFocusedOnce.current) {
         hasFocusedOnce.current = true;
+        if (queryKeys !== HOME_LIBRARY_QUERY_KEYS) {
+          lastRefreshRef.current = Date.now();
+        }
         return;
       }
 

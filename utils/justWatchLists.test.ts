@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { Jellyfin } from "@jellyfin/sdk";
 import axios, { type AxiosRequestConfig } from "axios";
 import {
+  cachedBatchedJustWatchHomeRow,
   cachedServiceCodes,
+  clearJustWatchCache,
   JUSTWATCH_HOME_ROWS,
+  loadBatchedJustWatchItems,
   loadJustWatchLists,
   loadRankedItems,
   parseServiceCodes,
@@ -100,7 +103,7 @@ describe("the server's JustWatch lists", () => {
     ).toBe(true);
   });
 
-  test("fetches the items in chunks, as the member, and keeps the ranked order", async () => {
+  test("slices ranked ids to size + 10 before chunking and falls back if more than 10 are hidden", async () => {
     const ids = Array.from({ length: 120 }, (_, i) => id(i + 1));
     const { api, requests } = server((url) => ({
       // The server answers in its own order and leaves out what the member can't see
@@ -113,11 +116,109 @@ describe("the server's JustWatch lists", () => {
     }));
     const items = await loadRankedItems(api, "member", ids, 10);
     expect(items.map((item) => item.Id)).toEqual([id(1), ...ids.slice(2, 11)]);
-    expect(requests).toHaveLength(3);
-    for (const url of requests) {
-      expect(url.searchParams.get("userId")).toBe("member");
-    }
+    // Slicing 120 -> 20 fits in one 50-id chunk instead of 3 requests
+    expect(requests).toHaveLength(1);
+    expect(requests[0].searchParams.get("userId")).toBe("member");
+    expect(requests[0].searchParams.get("imageTypeLimit")).toBe("1");
     expect(await loadRankedItems(api, "member", [], 10)).toEqual([]);
+
+    // Full list (>100 visible requested) still chunks by 50 IDs
+    const { api: chunkApi, requests: chunkRequests } = server((url) => ({
+      Items: url.searchParams
+        .getAll("ids")
+        .flatMap((v) => v.split(","))
+        .reverse()
+        .map((v) => ({ Id: v, Name: v })),
+    }));
+    const full = await loadRankedItems(chunkApi, "member", ids, 120);
+    expect(full).toHaveLength(120);
+    expect(chunkRequests).toHaveLength(3);
+
+    // If more than 10 of the first `size + 10` are hidden, fallback fetches the rest
+    const hidden = new Set(ids.slice(0, 15));
+    const { api: fallbackApi, requests: fallbackRequests } = server((url) => ({
+      Items: url.searchParams
+        .getAll("ids")
+        .flatMap((v) => v.split(","))
+        .filter((v) => !hidden.has(v))
+        .map((v) => ({ Id: v, Name: v })),
+    }));
+    const filled = await loadRankedItems(fallbackApi, "member", ids, 10);
+    expect(filled.map((item) => item.Id)).toEqual(ids.slice(15, 25));
+    expect(fallbackRequests.length).toBeGreaterThan(1);
+  });
+
+  test("batches overlapping JustWatch Home rows into deduplicated requests scoped per server and user", async () => {
+    clearJustWatchCache();
+    const sharedMovies = Array.from({ length: 30 }, (_, i) => id(i + 1));
+    const shows = Array.from({ length: 20 }, (_, i) => id(100 + i));
+    const { api, requests } = server((url) => {
+      if (url.pathname.startsWith("/DisplayPreferences/")) {
+        return {
+          Id: "justwatch-home",
+          CustomPrefs: {
+            trending_movies: sharedMovies.join(","),
+            trending_shows: shows.join(","),
+            recently_released: [...sharedMovies.slice(5), id(50)].join(","),
+            movie_roulette: [...sharedMovies].reverse().join(","),
+          },
+        };
+      }
+      return {
+        Items: url.searchParams
+          .getAll("ids")
+          .flatMap((v) => v.split(","))
+          .map((v) => ({ Id: v, Name: v })),
+      };
+    });
+
+    const direct = await loadBatchedJustWatchItems(
+      api,
+      "member",
+      {
+        trending_movies: sharedMovies,
+        trending_shows: shows,
+        recently_released: [...sharedMovies.slice(5), id(50)],
+        movie_roulette: [...sharedMovies].reverse(),
+      },
+      JUSTWATCH_HOME_ROWS,
+    );
+    expect(direct.trending_movies).toHaveLength(25);
+    expect(direct.trending_shows).toHaveLength(20);
+    expect(direct.recently_released[0].Id).toBe(id(6));
+    expect(direct.movie_roulette[0].Id).toBe(id(30));
+    // 51 unique IDs across all 4 rows -> 2 chunks instead of 4 separate row requests
+    expect(requests).toHaveLength(2);
+
+    // Concurrent Home rows share ONE prefs fetch + ONE batched items fetch per (basePath, userId)
+    requests.length = 0;
+    const [m1, s1, r1, rou1] = await Promise.all([
+      cachedBatchedJustWatchHomeRow(api, "user-a", "trending_movies"),
+      cachedBatchedJustWatchHomeRow(api, "user-a", "trending_shows"),
+      cachedBatchedJustWatchHomeRow(api, "user-a", "recently_released"),
+      cachedBatchedJustWatchHomeRow(api, "user-a", "movie_roulette"),
+    ]);
+    expect(m1).toHaveLength(25);
+    expect(s1).toHaveLength(20);
+    expect(r1).toHaveLength(25);
+    expect(rou1).toHaveLength(25);
+    const prefsCountA = requests.filter((u) =>
+      u.pathname.startsWith("/DisplayPreferences/"),
+    ).length;
+    const itemsCountA = requests.filter(
+      (u) => !u.pathname.startsWith("/DisplayPreferences/"),
+    ).length;
+    expect(prefsCountA).toBe(1);
+    expect(itemsCountA).toBe(2);
+
+    // A different user gets their own scoped fetch (never reuses user-a's rows)
+    const beforeB = requests.length;
+    await cachedBatchedJustWatchHomeRow(api, "user-b", "trending_movies");
+    expect(requests.length).toBeGreaterThan(beforeB);
+    expect(requests[requests.length - 1].searchParams.get("userId")).toBe(
+      "user-b",
+    );
+    clearJustWatchCache();
   });
 });
 

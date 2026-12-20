@@ -1,9 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { getLocales } from "expo-localization";
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   type LayoutChangeEvent,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -11,8 +16,11 @@ import {
 import { Image } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
-import type { JellyseerrApi } from "@/hooks/useJellyseerr";
+import { type JellyseerrApi, SEERR_IMAGE_SIZES } from "@/hooks/useJellyseerr";
+import { storage } from "@/utils/mmkv";
+import { phoneSignal } from "@/utils/query/phoneSignal";
 import {
+  type ActivityProgress,
   type ActivityRowView,
   detailLine,
 } from "@/utils/requestStatus/activityRow";
@@ -21,34 +29,75 @@ import {
   type TitleDetailsLike,
   titleMetadata,
 } from "@/utils/requestStatus/metadata";
-import type { OwnRequest } from "@/utils/requestStatus/types";
+import {
+  getCachedRowMetadataEntry,
+  setCachedRowMetadata,
+} from "@/utils/requestStatus/rowMetadataCache";
+import type {
+  OwnRequest,
+  Text as RequestText,
+} from "@/utils/requestStatus/types";
 import {
   ActivityPalette,
-  ActivityProgress,
+  ActivityProgress as ActivityProgressView,
   sectionColor,
   WatchNowPill,
 } from "./ActivityParts";
 
 export const deviceCountry = () => getLocales()[0]?.regionCode ?? null;
 
-/** Per-title metadata, keyed by scope under its own key root (never in the offline cache). */
+const WAITING_MOVIE_META_STALE_MS = 60 * 60 * 1000;
+const STABLE_META_STALE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Per-title metadata, keyed by scope under its own key root (never in the React Query offline
+ * cache). Hydrated synchronously from the public TMDB `rowMetadataCache` (Rule 3: public TMDB
+ * fields only) and seeds `["jellyseerr", "detail", type, numericId]` when details are fetched.
+ */
 export function requestTitleQuery(
   client: JellyseerrApi | undefined,
   scopeKey: string | null,
   request: OwnRequest,
+  queryClient?: QueryClient,
 ) {
   const tmdbId = request.media?.tmdbId ?? null;
   const type = request.type;
+  const cached =
+    !Platform.isTV && tmdbId != null
+      ? getCachedRowMetadataEntry(storage, type, tmdbId)
+      : undefined;
+  const staleTime =
+    type === "tv" || request.media?.status === 5
+      ? STABLE_META_STALE_MS
+      : WAITING_MOVIE_META_STALE_MS;
   return {
     queryKey: ["requestStatus", "title", scopeKey, type, tmdbId],
-    queryFn: async (): Promise<RowMetadata> => {
-      const details = (type === "tv"
-        ? await client!.tvDetails(tmdbId!)
-        : await client!.movieDetails(tmdbId!)) as unknown as TitleDetailsLike;
-      return titleMetadata(details, type, deviceCountry());
+    queryFn: async (ctx: { signal: AbortSignal }): Promise<RowMetadata> => {
+      const signal = phoneSignal(ctx, Platform.isTV);
+      const details =
+        type === "tv"
+          ? await client!.tvDetails(tmdbId!, signal)
+          : await client!.movieDetails(tmdbId!, signal);
+      const meta = titleMetadata(
+        details as unknown as TitleDetailsLike,
+        type,
+        deviceCountry(),
+      );
+      if (!Platform.isTV && tmdbId != null) {
+        setCachedRowMetadata(storage, type, tmdbId, meta);
+      }
+      if (queryClient && details && tmdbId != null) {
+        queryClient.setQueryData(
+          ["jellyseerr", "detail", type, Number(tmdbId)],
+          details,
+        );
+      }
+      return meta;
     },
+    initialData: cached?.data,
+    initialDataUpdatedAt: cached?.updatedAt,
     enabled: !!client && !!scopeKey && tmdbId != null,
-    staleTime: 60 * 60 * 1000,
+    staleTime,
     gcTime: 60 * 60 * 1000,
   };
 }
@@ -70,13 +119,48 @@ interface Props {
   inert?: boolean;
 }
 
+function sameParams(
+  a: RequestText["params"],
+  b: RequestText["params"],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function sameText(
+  a: RequestText | null | undefined,
+  b: RequestText | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.key === b.key && sameParams(a.params, b.params);
+}
+
+function sameProgress(a: ActivityProgress, b: ActivityProgress): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "bar" && b.kind === "bar") return a.fraction === b.fraction;
+  if (a.kind === "note" && b.kind === "note") {
+    return a.emphasized === b.emphasized && sameText(a.text, b.text);
+  }
+  return true;
+}
+
 const sameView = (a: ActivityRowView, b: ActivityRowView) =>
   a.item.request === b.item.request &&
   a.section === b.section &&
   a.stale === b.stale &&
   a.watchable === b.watchable &&
-  JSON.stringify([a.status, a.detail, a.progress]) ===
-    JSON.stringify([b.status, b.detail, b.progress]);
+  sameText(a.status, b.status) &&
+  sameText(a.detail, b.detail) &&
+  sameProgress(a.progress, b.progress);
 
 /** Each row re-renders only when what it shows changed, so a percentage moves one row. */
 const sameProps = (a: Props, b: Props) =>
@@ -105,9 +189,10 @@ export const ActivityRow = memo(function ActivityRow({
   inert,
 }: Props) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const request = view.item.request;
   const { data: metadata } = useQuery(
-    requestTitleQuery(client, scopeKey, request),
+    requestTitleQuery(client, scopeKey, request, queryClient),
   );
   const isTv = request.type === "tv";
   const typeColor = isTv ? ActivityPalette.series : ActivityPalette.movie;
@@ -146,10 +231,13 @@ export const ActivityRow = memo(function ActivityRow({
   ]
     .filter(Boolean)
     .join(", ");
-  // The request server only resizes to its configured widths (256, 384, ...);
-  // any other width is refused with a 400 and the poster stays empty.
+  // Canonical poster width (384) shares expo-image RAM/disk cache with JellyseerrPoster & detail page.
   const poster = metadata?.posterPath
-    ? client?.imageProxy(metadata.posterPath, "w300_and_h450_face", 256)
+    ? client?.imageProxy(
+        metadata.posterPath,
+        SEERR_IMAGE_SIZES.poster.filter,
+        SEERR_IMAGE_SIZES.poster.width,
+      )
     : null;
 
   return (
@@ -181,6 +269,8 @@ export const ActivityRow = memo(function ActivityRow({
         {poster ? (
           <Image
             source={{ uri: poster }}
+            recyclingKey={poster}
+            transition={0}
             style={styles.posterImage}
             contentFit='cover'
           />
@@ -214,7 +304,7 @@ export const ActivityRow = memo(function ActivityRow({
         {view.watchable ? (
           <WatchNowPill solid={view.section === "READY"} />
         ) : (
-          <ActivityProgress progress={view.progress} color={typeColor} />
+          <ActivityProgressView progress={view.progress} color={typeColor} />
         )}
       </View>
     </Pressable>

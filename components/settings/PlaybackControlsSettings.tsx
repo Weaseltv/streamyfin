@@ -1,22 +1,48 @@
-import { TFunction } from "i18next";
+import type { TFunction } from "i18next";
+import { useAtomValue } from "jotai";
 import type React from "react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { BITRATES } from "@/components/BitrateSelector";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
-import {
-  DropdownTrigger,
-  PlatformDropdown,
-} from "@/components/PlatformDropdown";
+import { PlatformDropdown } from "@/components/PlatformDropdown";
 import { PLAYBACK_SPEEDS } from "@/components/PlaybackSpeedSelector";
 import DisabledSetting from "@/components/settings/DisabledSetting";
 import * as ScreenOrientation from "@/packages/expo-screen-orientation";
-import { ScreenOrientationEnum, useSettings } from "@/utils/atoms/settings";
+import {
+  effectiveSettingsAtom,
+  pluginSettingsAtom,
+  ScreenOrientationEnum,
+  useUpdateSettings,
+} from "@/utils/atoms/settings";
 import { ListGroup } from "../list/ListGroup";
 import { ListItem } from "../list/ListItem";
 
+const ORIENTATIONS = [
+  ScreenOrientation.OrientationLock.DEFAULT,
+  ScreenOrientation.OrientationLock.PORTRAIT_UP,
+  ScreenOrientation.OrientationLock.LANDSCAPE,
+  ScreenOrientation.OrientationLock.LANDSCAPE_LEFT,
+  ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
+] as const;
+
+const ORIENTATION_TRANSLATIONS = {
+  [ScreenOrientation.OrientationLock.DEFAULT]:
+    "home.settings.other.orientations.DEFAULT",
+  [ScreenOrientation.OrientationLock.PORTRAIT_UP]:
+    "home.settings.other.orientations.PORTRAIT_UP",
+  [ScreenOrientation.OrientationLock.LANDSCAPE]:
+    "home.settings.other.orientations.LANDSCAPE",
+  [ScreenOrientation.OrientationLock.LANDSCAPE_LEFT]:
+    "home.settings.other.orientations.LANDSCAPE_LEFT",
+  [ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT]:
+    "home.settings.other.orientations.LANDSCAPE_RIGHT",
+} as const;
+
 export const PlaybackControlsSettings: React.FC = () => {
-  const { settings, updateSettings, pluginSettings } = useSettings();
+  const settings = useAtomValue(effectiveSettingsAtom);
+  const pluginSettings = useAtomValue(pluginSettingsAtom);
+  const updateSettings = useUpdateSettings();
   const { t } = useTranslation();
 
   const disabled = useMemo(
@@ -27,92 +53,76 @@ export const PlaybackControlsSettings: React.FC = () => {
     [pluginSettings],
   );
 
-  const orientations = [
-    ScreenOrientation.OrientationLock.DEFAULT,
-    ScreenOrientation.OrientationLock.PORTRAIT_UP,
-    ScreenOrientation.OrientationLock.LANDSCAPE,
-    ScreenOrientation.OrientationLock.LANDSCAPE_LEFT,
-    ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
-  ];
-
-  const orientationTranslations = useMemo(
-    () => ({
-      [ScreenOrientation.OrientationLock.DEFAULT]:
-        "home.settings.other.orientations.DEFAULT",
-      [ScreenOrientation.OrientationLock.PORTRAIT_UP]:
-        "home.settings.other.orientations.PORTRAIT_UP",
-      [ScreenOrientation.OrientationLock.LANDSCAPE]:
-        "home.settings.other.orientations.LANDSCAPE",
-      [ScreenOrientation.OrientationLock.LANDSCAPE_LEFT]:
-        "home.settings.other.orientations.LANDSCAPE_LEFT",
-      [ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT]:
-        "home.settings.other.orientations.LANDSCAPE_RIGHT",
-    }),
-    [],
-  );
-
-  const orientationOptions = useMemo(
+  const getOrientationGroups = useCallback(
     () => [
       {
-        options: orientations.map((orientation) => ({
+        options: ORIENTATIONS.map((orientation) => ({
           type: "radio" as const,
           label: t(ScreenOrientationEnum[orientation]),
           value: String(orientation),
-          selected: orientation === settings?.defaultVideoOrientation,
+          selected: orientation === settings.defaultVideoOrientation,
           onPress: () =>
             updateSettings({ defaultVideoOrientation: orientation }),
         })),
       },
     ],
-    [orientations, settings?.defaultVideoOrientation, t, updateSettings],
+    [settings.defaultVideoOrientation, t, updateSettings],
   );
 
-  const bitrateOptions = useMemo(
+  const getBitrateGroups = useCallback(
     () => [
       {
         options: BITRATES.map((bitrate) => ({
           type: "radio" as const,
           label: bitrate.key,
           value: bitrate.key,
-          selected: bitrate.key === settings?.defaultBitrate?.key,
+          selected: bitrate.key === settings.defaultBitrate?.key,
           onPress: () => updateSettings({ defaultBitrate: bitrate }),
         })),
       },
     ],
-    [settings?.defaultBitrate?.key, updateSettings],
+    [settings.defaultBitrate?.key, updateSettings],
   );
 
-  const autoPlayEpisodeOptions = useMemo(
+  const getAutoPlayEpisodeGroups = useCallback(
     () => [
       {
         options: AUTOPLAY_EPISODES_COUNT(t).map((item) => ({
           type: "radio" as const,
           label: item.key,
           value: item.key,
-          selected: item.key === settings?.maxAutoPlayEpisodeCount?.key,
+          selected: item.key === settings.maxAutoPlayEpisodeCount?.key,
           onPress: () => updateSettings({ maxAutoPlayEpisodeCount: item }),
         })),
       },
     ],
-    [settings?.maxAutoPlayEpisodeCount?.key, t, updateSettings],
+    [settings.maxAutoPlayEpisodeCount?.key, t, updateSettings],
   );
 
-  const playbackSpeedOptions = useMemo(
+  const getPlaybackSpeedGroups = useCallback(
     () => [
       {
         options: PLAYBACK_SPEEDS.map((speed) => ({
           type: "radio" as const,
           label: speed.label,
           value: speed.value,
-          selected: speed.value === settings?.defaultPlaybackSpeed,
+          selected: speed.value === settings.defaultPlaybackSpeed,
           onPress: () => updateSettings({ defaultPlaybackSpeed: speed.value }),
         })),
       },
     ],
-    [settings?.defaultPlaybackSpeed, updateSettings],
+    [settings.defaultPlaybackSpeed, updateSettings],
   );
 
-  if (!settings) return null;
+  const orientationLabel =
+    t(
+      ORIENTATION_TRANSLATIONS[
+        settings.defaultVideoOrientation as keyof typeof ORIENTATION_TRANSLATIONS
+      ],
+    ) || "Unknown Orientation";
+  const playbackSpeedLabel =
+    PLAYBACK_SPEEDS.find((s) => s.value === settings.defaultPlaybackSpeed)
+      ?.label ?? "1x";
 
   return (
     <DisabledSetting disabled={disabled}>
@@ -123,18 +133,8 @@ export const PlaybackControlsSettings: React.FC = () => {
           disabled={pluginSettings?.defaultVideoOrientation?.locked}
         >
           <PlatformDropdown
-            groups={orientationOptions}
-            trigger={
-              <DropdownTrigger
-                value={
-                  t(
-                    orientationTranslations[
-                      settings.defaultVideoOrientation as keyof typeof orientationTranslations
-                    ],
-                  ) || "Unknown Orientation"
-                }
-              />
-            }
+            getGroups={getOrientationGroups}
+            triggerLabel={orientationLabel}
             title={t("home.settings.other.orientation")}
           />
         </ListItem>
@@ -158,8 +158,8 @@ export const PlaybackControlsSettings: React.FC = () => {
           disabled={pluginSettings?.defaultBitrate?.locked}
         >
           <PlatformDropdown
-            groups={bitrateOptions}
-            trigger={<DropdownTrigger value={settings.defaultBitrate?.key} />}
+            getGroups={getBitrateGroups}
+            triggerLabel={settings.defaultBitrate?.key}
             title={t("home.settings.other.default_quality")}
           />
         </ListItem>
@@ -170,16 +170,8 @@ export const PlaybackControlsSettings: React.FC = () => {
           disabled={pluginSettings?.defaultPlaybackSpeed?.locked}
         >
           <PlatformDropdown
-            groups={playbackSpeedOptions}
-            trigger={
-              <DropdownTrigger
-                value={
-                  PLAYBACK_SPEEDS.find(
-                    (s) => s.value === settings.defaultPlaybackSpeed,
-                  )?.label ?? "1x"
-                }
-              />
-            }
+            getGroups={getPlaybackSpeedGroups}
+            triggerLabel={playbackSpeedLabel}
             title={t("home.settings.other.default_playback_speed")}
           />
         </ListItem>
@@ -232,12 +224,8 @@ export const PlaybackControlsSettings: React.FC = () => {
           }
         >
           <PlatformDropdown
-            groups={autoPlayEpisodeOptions}
-            trigger={
-              <DropdownTrigger
-                value={t(settings?.maxAutoPlayEpisodeCount.key)}
-              />
-            }
+            getGroups={getAutoPlayEpisodeGroups}
+            triggerLabel={t(settings.maxAutoPlayEpisodeCount.key)}
             title={t("home.settings.other.max_auto_play_episode_count")}
           />
         </ListItem>

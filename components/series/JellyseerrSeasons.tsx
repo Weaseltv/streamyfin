@@ -1,11 +1,11 @@
 import { Feather } from "@expo/vector-icons";
-import { FlashList } from "@shopify/flash-list";
 import { useQuery } from "@tanstack/react-query";
 import { t } from "i18next";
+import { useAtomValue } from "jotai";
 import orderBy from "lodash/orderBy";
 import type React from "react";
-import { useMemo, useState } from "react";
-import { View } from "react-native";
+import { Fragment, memo, useCallback, useMemo, useState } from "react";
+import { Platform, View } from "react-native";
 import { Badge } from "@/components/Badge";
 import { HorizontalScroll } from "@/components/common/HorizontalScroll";
 import { LoadingLine } from "@/components/common/LoadingLine";
@@ -17,8 +17,14 @@ import JellyseerrStatusIcon from "@/components/jellyseerr/JellyseerrStatusIcon";
 import { SeasonRow } from "@/components/jellyseerr/RequestModal";
 import { NeonBoard, sectionAccent } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
-import { useJellyseerr } from "@/hooks/useJellyseerr";
+import {
+  type JellyseerrImageProxyFn,
+  jellyseerrApiAtom,
+  jellyseerrUserAtom,
+  SEERR_IMAGE_SIZES,
+} from "@/hooks/useJellyseerr";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
+import { phoneSignal } from "@/utils/query/phoneSignal";
 import {
   isSeasonPickable,
   type RequestSeason,
@@ -26,18 +32,52 @@ import {
 } from "@/utils/requestSeasons";
 
 const ACCENT = sectionAccent("requests");
+const SEASON_STALE_MS = 10 * 60 * 1000;
 
 const JellyseerrSeasonEpisodes: React.FC<{
   details: TvDetails;
   seasonNumber: number;
 }> = ({ details, seasonNumber }) => {
-  const { jellyseerrApi } = useJellyseerr();
+  const jellyseerrApi = useAtomValue(jellyseerrApiAtom);
+  const jellyseerrUser = useAtomValue(jellyseerrUserAtom);
+  const region = jellyseerrUser?.settings?.discoverRegion || "US";
+  const locale = jellyseerrUser?.settings?.locale || "en";
+
+  const imageProxy = useMemo<JellyseerrImageProxyFn | undefined>(
+    () =>
+      jellyseerrApi
+        ? (path, filter, width, quality) =>
+            jellyseerrApi.imageProxy(path, filter, width, quality)
+        : undefined,
+    [jellyseerrApi],
+  );
 
   const { data: seasonWithEpisodes, isLoading } = useQuery({
     queryKey: ["jellyseerr", details.id, "season", seasonNumber],
-    queryFn: async () => jellyseerrApi?.tvSeason(details.id, seasonNumber),
-    enabled: details.seasons.filter((s) => s.seasonNumber !== 0).length > 0,
+    queryFn: async (ctx) =>
+      jellyseerrApi?.tvSeason(
+        details.id,
+        seasonNumber,
+        phoneSignal(ctx, Platform.isTV),
+      ),
+    staleTime: SEASON_STALE_MS,
+    enabled:
+      !!jellyseerrApi &&
+      details.seasons.filter((s) => s.seasonNumber !== 0).length > 0,
   });
+
+  const renderEpisode = useCallback(
+    (item: any, index: number) => (
+      <RenderItem
+        key={item?.id ?? index}
+        item={item}
+        imageProxy={imageProxy}
+        locale={locale}
+        region={region}
+      />
+    ),
+    [imageProxy, locale, region],
+  );
 
   return (
     <HorizontalScroll
@@ -50,21 +90,36 @@ const JellyseerrSeasonEpisodes: React.FC<{
       }}
       data={seasonWithEpisodes?.episodes}
       keyExtractor={(item) => item.id.toString()}
-      renderItem={(item, index) => (
-        <RenderItem key={index} item={item} index={index} />
-      )}
+      renderItem={renderEpisode}
     />
   );
 };
 
 /** A 150×84 episode thumb with the S:E line, the title and a short overview. */
-const RenderItem = ({ item }: any) => {
-  const {
-    jellyseerrApi,
-    jellyseerrRegion: region,
-    jellyseerrLocale: locale,
-  } = useJellyseerr();
+const RenderItem = memo(function RenderItem({
+  item,
+  imageProxy,
+  locale,
+  region,
+}: {
+  item: any;
+  imageProxy?: JellyseerrImageProxyFn;
+  locale: string;
+  region: string;
+}) {
   const [imageError, setImageError] = useState(false);
+
+  const stillUri = useMemo(
+    () =>
+      item?.stillPath
+        ? imageProxy?.(
+            item.stillPath,
+            SEERR_IMAGE_SIZES.still.filter,
+            SEERR_IMAGE_SIZES.still.width,
+          )
+        : undefined,
+    [imageProxy, item?.stillPath],
+  );
 
   const upcomingAirDate = useMemo(() => {
     const airDate = item.airDate;
@@ -74,7 +129,7 @@ const RenderItem = ({ item }: any) => {
         return airDateObj.toLocaleDateString(`${locale}-${region}`, dateOpts);
       }
     }
-  }, [item, locale, region]);
+  }, [item.airDate, locale, region]);
 
   const box = Sizes.thumbSmall;
 
@@ -92,13 +147,12 @@ const RenderItem = ({ item }: any) => {
           justifyContent: "center",
         }}
       >
-        {!imageError ? (
+        {!imageError && stillUri ? (
           <Image
-            key={item.id}
             id={item.id}
-            source={{
-              uri: jellyseerrApi?.imageProxy(item.stillPath),
-            }}
+            recyclingKey={stillUri}
+            transition={0}
+            source={{ uri: stillUri }}
             cachePolicy={"memory-disk"}
             contentFit='cover'
             style={{ width: "100%", height: "100%" }}
@@ -136,7 +190,7 @@ const RenderItem = ({ item }: any) => {
       </View>
     </View>
   );
-};
+});
 
 const JellyseerrSeasons: React.FC<{
   isLoading: boolean;
@@ -150,6 +204,10 @@ const JellyseerrSeasons: React.FC<{
     {},
   );
   const anyPickable = useMemo(() => seasons.some(isSeasonPickable), [seasons]);
+  const orderedSeasons = useMemo(
+    () => orderBy(seasons, "seasonNumber", "desc"),
+    [seasons],
+  );
 
   if (!details) return null;
 
@@ -174,14 +232,13 @@ const JellyseerrSeasons: React.FC<{
     );
 
   return (
-    <FlashList
-      data={orderBy(seasons, "seasonNumber", "desc")}
-      ListHeaderComponent={() => header}
-      renderItem={({ item: season }) => {
+    <View>
+      {header}
+      {orderedSeasons.map((season) => {
         const canRequest = isSeasonPickable(season);
         const expanded = !!seasonStates?.[season.seasonNumber];
         return (
-          <>
+          <Fragment key={season.seasonNumber}>
             <SeasonRow
               season={{
                 seasonNumber: season.seasonNumber,
@@ -216,16 +273,15 @@ const JellyseerrSeasons: React.FC<{
             />
             {expanded && (
               <JellyseerrSeasonEpisodes
-                key={season.seasonNumber}
                 details={details}
                 seasonNumber={season.seasonNumber}
               />
             )}
-          </>
+          </Fragment>
         );
-      }}
-    />
+      })}
+    </View>
   );
 };
 
-export default JellyseerrSeasons;
+export default memo(JellyseerrSeasons);

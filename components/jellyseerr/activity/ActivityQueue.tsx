@@ -1,8 +1,9 @@
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
+import { selectAtom } from "jotai/utils";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type LayoutChangeEvent, View } from "react-native";
+import { InteractionManager, type LayoutChangeEvent, View } from "react-native";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Text } from "@/components/common/Text";
@@ -36,18 +37,46 @@ import { ActivityRow, requestTitleQuery } from "./ActivityRow";
 
 const ACCENT = sectionAccent("requests");
 
+const progressOverlayAtom = selectAtom(
+  requestProgressAtom,
+  (p) => ({
+    scopeKey: p.scopeKey,
+    records: p.records,
+    seerrUserId: p.seerrUserId,
+    transportStale: p.transportStale,
+  }),
+  (a, b) =>
+    a.scopeKey === b.scopeKey &&
+    a.records === b.records &&
+    a.seerrUserId === b.seerrUserId &&
+    a.transportStale === b.transportStale,
+);
+
 /** The queue in display order, with each movie's availability date applied (the TV's metadata). */
 export function useActivityRows(
   queue: RequestQueueState,
   client: JellyseerrApi | undefined,
 ): ActivityRowView[] {
+  const queryClient = useQueryClient();
   const [now, setNow] = useState(() => Date.now());
+  const hasItems = queue.items.length > 0;
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+    if (!hasItems) return;
+    let interaction: ReturnType<
+      typeof InteractionManager.runAfterInteractions
+    > | null = null;
+    const timer = setInterval(() => {
+      interaction = InteractionManager.runAfterInteractions(() => {
+        setNow(Date.now());
+      });
+    }, 60_000);
+    return () => {
+      clearInterval(timer);
+      interaction?.cancel();
+    };
+  }, [hasItems]);
   const fmt = useMemo(() => createRowFormat(), []);
-  const progress = useAtomValue(requestProgressAtom);
+  const progress = useAtomValue(progressOverlayAtom);
   // Only movies still waiting for the library can turn into "Waiting for release".
   const candidates = useMemo(
     () =>
@@ -61,7 +90,7 @@ export function useActivityRows(
   );
   const metadata = useQueries({
     queries: candidates.map((i) =>
-      requestTitleQuery(client, queue.scopeKey, i.request),
+      requestTitleQuery(client, queue.scopeKey, i.request, queryClient),
     ),
   });
   const metaKey = metadata.map((m) => m.dataUpdatedAt).join(",");

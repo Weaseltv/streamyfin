@@ -40,10 +40,13 @@ export const ListGroup: React.FC<PropsWithChildren<Props>> = ({
   ...props
 }) => {
   const inSettingsPage = useInSettingsPage();
+  const resolvedAccent = useAccent(
+    inSettingsPage && !accentProp ? NeonBoard.settings : accentProp,
+  );
   const accent = settingsAwareAccent(
     inSettingsPage,
     accentProp,
-    useAccent(accentProp),
+    resolvedAccent,
   );
   const childrenArray = Children.toArray(children);
 

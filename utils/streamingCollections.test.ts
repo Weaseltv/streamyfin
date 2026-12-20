@@ -4,7 +4,9 @@ import type {
   BaseItemDto,
   BaseItemDtoQueryResult,
 } from "@jellyfin/sdk/lib/generated-client/models";
+import { QueryClient } from "@tanstack/react-query";
 import axios, { type AxiosRequestConfig } from "axios";
+import { Freshness } from "@/constants/queryFreshness";
 import {
   applyStreamingOrder,
   collectionCardPresentation,
@@ -13,6 +15,9 @@ import {
   loadStreamingCollections,
   rowBadges,
   STREAMING_COLLECTION_TAG,
+  STREAMING_FIRST_PAGE_SIZE,
+  streamingCollectionPage0QueryKey,
+  streamingCollectionPage0QueryOptions,
   streamingService,
   streamingServiceCode,
 } from "./streamingCollections";
@@ -244,8 +249,69 @@ describe("streaming collections via the Jellyfin SDK", () => {
         expect(params.get("sortBy")).toBe(sortBy);
         expect(params.get("sortOrder")).toBe("Descending");
         expect(params.get("startIndex")).toBe("18");
+        expect(params.getAll("fields")).toEqual(
+          sortBy === "SortName"
+            ? ["PrimaryImageAspectRatio", "SortName"]
+            : ["PrimaryImageAspectRatio"],
+        );
+        expect(params.get("imageTypeLimit")).toBe("1");
+        expect(params.getAll("enableImageTypes")).toEqual([
+          "Primary",
+          "Backdrop",
+        ]);
       }
     }
+  });
+
+  test("streamingCollectionPage0QueryOptions targets the exact default collection-items key with 24 items", async () => {
+    expect(STREAMING_FIRST_PAGE_SIZE).toBe(24);
+    const { api, requests } = server(() => ({
+      Items: Array.from({ length: STREAMING_FIRST_PAGE_SIZE }, (_, i) => ({
+        Id: `title-${i}`,
+      })),
+      TotalRecordCount: 100,
+    }));
+    const opts = streamingCollectionPage0QueryOptions(
+      api,
+      "member-p0",
+      "netflix-id",
+    );
+    expect(opts.queryKey).toEqual(
+      streamingCollectionPage0QueryKey(
+        "https://jellyfin.example",
+        "member-p0",
+        "netflix-id",
+      ),
+    );
+    expect(opts.queryKey).toEqual([
+      "collection-items",
+      "https://jellyfin.example",
+      "member-p0",
+      "netflix-id",
+      true,
+      "All",
+      [],
+      [],
+      [],
+      ["PremiereDate"],
+      ["Descending"],
+      0,
+    ]);
+    expect(opts.staleTime).toBe(Freshness.catalog);
+
+    const client = new QueryClient();
+    const data = await client.fetchInfiniteQuery(opts);
+    expect(data.pages[0]?.Items).toHaveLength(STREAMING_FIRST_PAGE_SIZE);
+    expect(requests[0].get("limit")).toBe("24");
+    expect(requests[0].get("startIndex")).toBe("0");
+    expect(requests[0].getAll("fields")).toEqual(["PrimaryImageAspectRatio"]);
+    expect(requests[0].get("imageTypeLimit")).toBe("1");
+    expect(requests[0].getAll("enableImageTypes")).toEqual([
+      "Primary",
+      "Backdrop",
+    ]);
+    expect(opts.getNextPageParam(data.pages[0], data.pages, 0, [0])).toBe(24);
+    client.clear();
   });
 
   test("surfaces server failures and respects cancellation instead of pretending a service is empty", async () => {
@@ -263,7 +329,7 @@ describe("streaming collections via the Jellyfin SDK", () => {
   test("indexes every collection page with server sort titles and movie/show scoping in either direction", async () => {
     const titles: BaseItemDto[] = [
       { Id: "number", SortName: "12 monkeys" },
-      ...Array.from({ length: 1000 }, (_, i) => ({
+      ...Array.from({ length: 2500 }, (_, i) => ({
         Id: `a-${i}`,
         SortName: `a ${i}`,
       })),
@@ -288,14 +354,14 @@ describe("streaming collections via the Jellyfin SDK", () => {
       "All",
       "Ascending",
     );
-    expect(index.totalCount).toBe(1003);
+    expect(index.totalCount).toBe(2503);
     expect(index.entries).toEqual([
       { letter: "#", index: 0, itemId: "number" },
       { letter: "A", index: 1, itemId: "a-0" },
-      { letter: "M", index: 1001, itemId: "m" },
-      { letter: "Z", index: 1002, itemId: "z" },
+      { letter: "M", index: 2501, itemId: "m" },
+      { letter: "Z", index: 2502, itemId: "z" },
     ]);
-    expect(requests.map((p) => p.get("startIndex"))).toEqual(["0", "1000"]);
+    expect(requests.map((p) => p.get("startIndex"))).toEqual(["0", "2500"]);
     for (const mediaType of ["Movie", "Series"] as const) {
       const reversed = await loadStreamingCollectionAlphabet(
         api,

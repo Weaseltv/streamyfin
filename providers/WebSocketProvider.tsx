@@ -12,12 +12,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppState, type AppStateStatus } from "react-native";
-import { apiAtom } from "@/providers/JellyfinProvider";
+import { AppState, type AppStateStatus, Platform } from "react-native";
+import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useNetworkStatus } from "@/providers/NetworkStatusProvider";
+import {
+  startupReadySessionAtom,
+  startupSessionKey,
+} from "@/utils/atoms/startupReady";
 import { getJellyfinHeaders, hasHeaders } from "@/utils/customHeaders";
 import { getOrSetDeviceId } from "@/utils/device";
 import { patchActorUserData } from "@/utils/query/actorUserData";
+import { FAVORITES_PREFIX } from "@/utils/query/favorites";
 import { playbackRefreshQueue } from "@/utils/query/playbackRefresh";
 import { WebSocketMessageBus } from "@/utils/websocketMessageBus";
 
@@ -37,6 +42,11 @@ interface WebSocketProviderProps {
  */
 type WebSocketMessageHandler = (data: any, message: WebSocketMessage) => void;
 
+type WebSocketSubscribeFn = (
+  messageType: string,
+  handler: WebSocketMessageHandler,
+) => () => void;
+
 interface WebSocketContextType {
   ws: WebSocket | null;
   isConnected: boolean;
@@ -45,14 +55,83 @@ interface WebSocketContextType {
    * every matching message (no coalescing, unlike `lastMessage`). Returns an
    * unsubscribe function to call on cleanup.
    */
-  subscribe: (
-    messageType: string,
-    handler: WebSocketMessageHandler,
-  ) => () => void;
+  subscribe: WebSocketSubscribeFn;
   sendMessage: (message: any) => void;
 }
 
 const WebSocketContext = createContext<WebSocketContextType | null>(null);
+const WebSocketSubscribeContext = createContext<WebSocketSubscribeFn | null>(
+  null,
+);
+
+const CAPABILITIES_STARTUP_FALLBACK_MS = 6_000;
+
+/**
+ * Isolated leaf that posts Jellyfin session capabilities after Home settles
+ * (`startupReadySessionAtom`, with a 6s fallback on phones; immediate on TV)
+ * so capabilities registration never competes with Home Wave-1 queries.
+ */
+function WebSocketCapabilitiesReporter({
+  deviceId,
+  isNetworkConnected,
+}: {
+  deviceId: string;
+  isNetworkConnected: boolean;
+}) {
+  const api = useAtomValue(apiAtom);
+  const user = useAtomValue(userAtom);
+  const startupReady = useAtomValue(startupReadySessionAtom);
+  const sessionKey = startupSessionKey(api?.basePath, user?.Id);
+  const postedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!deviceId || !api?.accessToken || !isNetworkConnected) {
+      return;
+    }
+    const postKey = `${api.basePath}:${api.accessToken}:${deviceId}`;
+    if (postedRef.current === postKey) return;
+
+    const post = () => {
+      if (postedRef.current === postKey) return;
+      postedRef.current = postKey;
+      void getSessionApi(api)
+        .postFullCapabilities({
+          clientCapabilitiesDto: {
+            PlayableMediaTypes: ["Audio", "Video"],
+            // Union of what the JS player (hooks/useWebsockets.ts) and the
+            // native player (providers/NativePlayerProvider.tsx) handle.
+            SupportedCommands: [
+              "Play",
+              "PlayState",
+              "DisplayMessage",
+              "SetAudioStreamIndex",
+              "SetSubtitleStreamIndex",
+              "VolumeUp",
+              "VolumeDown",
+              "ToggleMute",
+              "SetVolume",
+            ],
+            SupportsMediaControl: true,
+            SupportsPersistentIdentifier: true,
+          },
+        })
+        .catch(() => {
+          // Silently fail - expected when offline or server unreachable
+          if (postedRef.current === postKey) postedRef.current = null;
+        });
+    };
+
+    if (Platform.isTV || (sessionKey && startupReady === sessionKey)) {
+      post();
+      return;
+    }
+
+    const timer = setTimeout(post, CAPABILITIES_STARTUP_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [api, deviceId, isNetworkConnected, sessionKey, startupReady]);
+
+  return null;
+}
 
 /** React Native's WebSocket constructor, which also takes request headers. */
 type RNWebSocketConstructor = new (
@@ -230,6 +309,14 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
         if (next !== items) queryClient.setQueryData(key, next);
       }
 
+      // Keep Watchlist fresh across devices even with longer staleTime.
+      const favoriteChanged = data.UserDataList.some(
+        (entry: { IsFavorite?: boolean }) => entry?.IsFavorite !== undefined,
+      );
+      if (favoriteChanged) {
+        void queryClient.invalidateQueries({ queryKey: FAVORITES_PREFIX });
+      }
+
       // Retain every affected item, including updates from other clients.
       // Remote play/pause/stop dispatch above continues immediately.
       const ids = data.UserDataList.map(
@@ -272,41 +359,6 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
   }, [connectWebSocket]);
 
   useEffect(() => {
-    if (!deviceId || !api?.accessToken || !isNetworkConnected) {
-      return;
-    }
-
-    const init = async () => {
-      try {
-        await getSessionApi(api).postFullCapabilities({
-          clientCapabilitiesDto: {
-            PlayableMediaTypes: ["Audio", "Video"],
-            // Union of what the JS player (hooks/useWebsockets.ts) and the
-            // native player (providers/NativePlayerProvider.tsx) handle.
-            SupportedCommands: [
-              "Play",
-              "PlayState",
-              "DisplayMessage",
-              "SetAudioStreamIndex",
-              "SetSubtitleStreamIndex",
-              "VolumeUp",
-              "VolumeDown",
-              "ToggleMute",
-              "SetVolume",
-            ],
-            SupportsMediaControl: true,
-            SupportsPersistentIdentifier: true,
-          },
-        });
-      } catch {
-        // Silently fail - expected when offline or server unreachable
-      }
-    };
-
-    init();
-  }, [api, deviceId, isNetworkConnected]);
-
-  useEffect(() => {
     const handleAppStateChange = (state: AppStateStatus) => {
       if (state === "background" || state === "inactive") {
         console.log("App moving to background, closing WebSocket...");
@@ -341,9 +393,15 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
     [ws, isConnected, subscribe, sendMessage],
   );
   return (
-    <WebSocketContext.Provider value={value}>
-      {children}
-    </WebSocketContext.Provider>
+    <WebSocketSubscribeContext.Provider value={subscribe}>
+      <WebSocketContext.Provider value={value}>
+        <WebSocketCapabilitiesReporter
+          deviceId={deviceId}
+          isNetworkConnected={isNetworkConnected}
+        />
+        {children}
+      </WebSocketContext.Provider>
+    </WebSocketSubscribeContext.Provider>
   );
 };
 
@@ -357,12 +415,23 @@ export const useWebSocketContext = (): WebSocketContextType => {
   return context;
 };
 
+/** Permanently stable subscribe function; never re-renders on ws/isConnected changes. */
+export const useWebSocketSubscribe = (): WebSocketSubscribeFn => {
+  const subscribe = useContext(WebSocketSubscribeContext);
+  if (!subscribe) {
+    throw new Error(
+      "useWebSocketSubscribe must be used within a WebSocketProvider",
+    );
+  }
+  return subscribe;
+};
+
 /** Stable subscription; commands always see the most recently committed handler. */
 export function useWebSocketMessage(
   messageType: string,
   handler: WebSocketMessageHandler,
 ) {
-  const { subscribe } = useWebSocketContext();
+  const subscribe = useWebSocketSubscribe();
   const latest = useRef(handler);
   useLayoutEffect(() => {
     latest.current = handler;

@@ -1,38 +1,54 @@
 import type { Api } from "@jellyfin/sdk";
-import { type BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import {
+  buildJellyfinImageUrl,
+  ImageWidths,
+  POSTER_QUALITY,
+} from "@/utils/imageSizes";
 
 /**
- * Retrieves the primary image URL for a given item.
- *
- * @param api - The Jellyfin API instance.
- * @param item - The media item to retrieve the backdrop image URL for.
- * @param quality - The desired image quality (default: 90).
+ * Retrieves the primary image URL for an item's parent.
  */
 export const getPrimaryParentImageUrl = ({
   api,
   item,
-  quality = 80,
-  width = 400,
+  quality = POSTER_QUALITY,
+  width,
+  fillWidth,
+  fillHeight,
 }: {
   api?: Api | null;
   item?: BaseItemDto | null;
   quality?: number | null;
   width?: number | null;
-}) => {
-  if (!item || !api) {
+  fillWidth?: number | null;
+  fillHeight?: number | null;
+}): string | null => {
+  if (!item || !api?.basePath) {
     return null;
   }
 
-  const parentId = item.ParentId;
-  const primaryTag = item.ParentPrimaryImageTag?.[0];
+  const parentId = item.ParentPrimaryImageItemId || item.ParentId;
+  if (!parentId) {
+    return null;
+  }
 
-  const params = new URLSearchParams({
-    fillWidth: width ? String(width) : "500",
-    quality: quality ? String(quality) : "80",
-    tag: primaryTag || "",
+  const resolvedQuality = quality ?? POSTER_QUALITY;
+  const hasExplicitFill =
+    (fillWidth != null && fillWidth > 0) ||
+    (fillHeight != null && fillHeight > 0);
+  const resolvedWidth = hasExplicitFill
+    ? width
+    : (width ?? ImageWidths.posterCanonical);
+
+  return buildJellyfinImageUrl({
+    basePath: api.basePath,
+    itemId: parentId,
+    imageType: "Primary",
+    quality: resolvedQuality,
+    tag: item.ParentPrimaryImageTag,
+    width: resolvedWidth,
+    fillWidth,
+    fillHeight,
   });
-
-  return `${
-    api?.basePath
-  }/Items/${parentId}/Images/Primary?${params.toString()}`;
 };
