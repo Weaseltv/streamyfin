@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import type { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRoute } from "expo-router";
 import i18next from "i18next";
@@ -27,6 +27,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FastIonicons } from "@/components/common/FastIcon";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
 import { FontFace, glow, rgba, textGlow } from "@/constants/neon";
@@ -296,6 +297,32 @@ const AndroidDeferredHeadingWash = memo(function AndroidDeferredHeadingWash() {
 const SettingsHeadingWash =
   Platform.OS === "android" ? AndroidDeferredHeadingWash : StaticHeadingWash;
 
+const StaticHeadingRule = memo(function StaticHeadingRule() {
+  return <View style={[styles.headingRule, HEADING_RULE_GLOW]} />;
+});
+
+const AndroidDeferredHeadingRule = memo(function AndroidDeferredHeadingRule() {
+  const [glowEnabled, setGlowEnabled] = useState(false);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setGlowEnabled(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  return (
+    <View
+      style={
+        glowEnabled
+          ? [styles.headingRule, HEADING_RULE_GLOW]
+          : styles.headingRule
+      }
+    />
+  );
+});
+
+const SettingsHeadingRule =
+  Platform.OS === "android" ? AndroidDeferredHeadingRule : StaticHeadingRule;
+
 type SettingsHeadingInnerProps = Omit<HeadingProps, "routeKey"> & {
   resolvedRouteKey: string;
 };
@@ -330,7 +357,7 @@ const SettingsHeadingInner = memo(function SettingsHeadingInner({
               hitSlop={8}
               style={styles.backButton}
             >
-              <Ionicons name='chevron-back' size={24} color={INK} />
+              <FastIonicons name='chevron-back' size={24} color={INK} />
               <Text variant='settingsBack' accent={INK} numberOfLines={1}>
                 {backText}
               </Text>
@@ -376,7 +403,7 @@ const SettingsHeadingInner = memo(function SettingsHeadingInner({
           />
         </View>
       </View>
-      <View style={[styles.headingRule, HEADING_RULE_GLOW]} />
+      <SettingsHeadingRule />
     </View>
   );
 });
@@ -411,20 +438,22 @@ export const SettingsSectionLabel: React.FC<{
   /** Text at the right of the label (Storage: "204 GB of 255 GB used"). */
   trailing?: ReactNode;
   style?: StyleProp<ViewStyle>;
-}> = ({ title, trailing, style }) => (
-  <View style={[styles.sectionLabel, style]}>
-    <Text variant='settingsHeading' accent={INK} accessibilityRole='header'>
-      {title}
-    </Text>
-    {typeof trailing === "string" ? (
-      <Text variant='meta' muted style={styles.sectionTrailing}>
-        {trailing}
+}> = memo(function SettingsSectionLabel({ title, trailing, style }) {
+  return (
+    <View style={[styles.sectionLabel, style]}>
+      <Text variant='settingsHeading' accent={INK} accessibilityRole='header'>
+        {title}
       </Text>
-    ) : (
-      trailing
-    )}
-  </View>
-);
+      {typeof trailing === "string" ? (
+        <Text variant='meta' muted style={styles.sectionTrailing}>
+          {trailing}
+        </Text>
+      ) : (
+        trailing
+      )}
+    </View>
+  );
+});
 
 /**
  * A rounded Settings panel. `bright` is the Status card's full-strength
@@ -432,26 +461,30 @@ export const SettingsSectionLabel: React.FC<{
  */
 export const SettingsCard: React.FC<
   PropsWithChildren<ViewProps & { bright?: boolean }>
-> = ({ bright = false, style, children, ...props }) => (
-  <View
-    {...props}
-    style={[
-      bright ? styles.cardBright : styles.cardBase,
-      bright ? BRIGHT_CARD_GLOW : null,
-      style,
-    ]}
-  >
-    {children}
-  </View>
-);
+> = memo(function SettingsCard({ bright = false, style, children, ...props }) {
+  return (
+    <View
+      {...props}
+      style={[
+        bright ? styles.cardBright : styles.cardBase,
+        bright ? BRIGHT_CARD_GLOW : null,
+        style,
+      ]}
+    >
+      {children}
+    </View>
+  );
+});
 
 /** The 1pt yellow line between rows inside a panel. */
-export const SettingsDivider: React.FC<{ inset?: number }> = ({
-  inset = 0,
-}) => (
-  <View
-    style={inset ? [styles.divider, { marginLeft: inset }] : styles.divider}
-  />
+export const SettingsDivider: React.FC<{ inset?: number }> = memo(
+  function SettingsDivider({ inset = 0 }) {
+    return (
+      <View
+        style={inset ? [styles.divider, { marginLeft: inset }] : styles.divider}
+      />
+    );
+  },
 );
 
 /** The 32pt icon tile at the start of a Settings row (yellow; red for a destructive row). */
@@ -459,22 +492,24 @@ export const SettingsIconTile: React.FC<{
   icon: keyof typeof Ionicons.glyphMap;
   color?: string;
   style?: StyleProp<ViewStyle>;
-}> = ({ icon, color = INK, style }) => (
-  <View
-    style={[
-      styles.iconTileBase,
-      color === INK
-        ? styles.iconTileDefault
-        : {
-            borderColor: rgba(color, 0.45),
-            backgroundColor: rgba(color, 0.12),
-          },
-      style,
-    ]}
-  >
-    <Ionicons name={icon} size={19} color={color} />
-  </View>
-);
+}> = memo(function SettingsIconTile({ icon, color = INK, style }) {
+  return (
+    <View
+      style={[
+        styles.iconTileBase,
+        color === INK
+          ? styles.iconTileDefault
+          : {
+              borderColor: rgba(color, 0.45),
+              backgroundColor: rgba(color, 0.12),
+            },
+        style,
+      ]}
+    >
+      <FastIonicons name={icon} size={19} color={color} />
+    </View>
+  );
+});
 
 /**
  * The big yellow action, as WeaselTV's "Change playlists": filled yellow,
@@ -489,7 +524,7 @@ export const SettingsPrimaryButton: React.FC<{
   /** Working (signing in…): a spinner in place of the chevron, and no taps. */
   loading?: boolean;
   accessibilityHint?: string;
-}> = ({
+}> = memo(function SettingsPrimaryButton({
   label,
   icon,
   onPress,
@@ -497,37 +532,43 @@ export const SettingsPrimaryButton: React.FC<{
   chevron = true,
   loading = false,
   accessibilityHint,
-}) => (
-  <Pressable
-    onPress={onPress}
-    disabled={disabled || loading}
-    accessibilityRole='button'
-    accessibilityLabel={label}
-    accessibilityHint={accessibilityHint}
-    accessibilityState={{ disabled: !!disabled, busy: loading }}
-    style={({ pressed }) => [
-      styles.primaryButtonBase,
-      { opacity: disabled ? 0.5 : pressed ? 0.85 : 1 },
-      PRIMARY_BUTTON_GLOW,
-    ]}
-  >
-    {icon ? (
-      <Ionicons name={icon} size={24} color={NeonBoard.onAccent} />
-    ) : null}
-    <Text
-      variant='settingsButton'
-      accent={NeonBoard.onAccent}
-      style={styles.primaryButtonLabel}
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled || loading}
+      accessibilityRole='button'
+      accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: !!disabled, busy: loading }}
+      style={({ pressed }) => [
+        styles.primaryButtonBase,
+        { opacity: disabled ? 0.5 : pressed ? 0.85 : 1 },
+        PRIMARY_BUTTON_GLOW,
+      ]}
     >
-      {label}
-    </Text>
-    {loading ? (
-      <ActivityIndicator color={NeonBoard.onAccent} />
-    ) : chevron ? (
-      <Ionicons name='chevron-forward' size={22} color={NeonBoard.onAccent} />
-    ) : null}
-  </Pressable>
-);
+      {icon ? (
+        <FastIonicons name={icon} size={24} color={NeonBoard.onAccent} />
+      ) : null}
+      <Text
+        variant='settingsButton'
+        accent={NeonBoard.onAccent}
+        style={styles.primaryButtonLabel}
+      >
+        {label}
+      </Text>
+      {loading ? (
+        <ActivityIndicator color={NeonBoard.onAccent} />
+      ) : chevron ? (
+        <FastIonicons
+          name='chevron-forward'
+          size={22}
+          color={NeonBoard.onAccent}
+        />
+      ) : null}
+    </Pressable>
+  );
+});
 
 /**
  * A destructive action on its own, as WeaselTV's "Disconnect this phone": a
@@ -537,22 +578,24 @@ export const SettingsDangerButton: React.FC<{
   label: string;
   onPress?: () => void;
   disabled?: boolean;
-}> = ({ label, onPress, disabled }) => (
-  <Pressable
-    onPress={onPress}
-    disabled={disabled}
-    accessibilityRole='button'
-    accessibilityLabel={label}
-    style={({ pressed }) => [
-      styles.dangerButtonBase,
-      { opacity: disabled ? 0.5 : pressed ? 0.8 : 1 },
-    ]}
-  >
-    <Text variant='settingsDanger' accent={NeonBoard.red}>
-      {label}
-    </Text>
-  </Pressable>
-);
+}> = memo(function SettingsDangerButton({ label, onPress, disabled }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole='button'
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        styles.dangerButtonBase,
+        { opacity: disabled ? 0.5 : pressed ? 0.8 : 1 },
+      ]}
+    >
+      <Text variant='settingsDanger' accent={NeonBoard.red}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+});
 
 /**
  * The scrolling body of a Settings page: the dark Settings stage with the
@@ -601,8 +644,12 @@ export const SettingsScrollPage: React.FC<PropsWithChildren<ScrollViewProps>> =
   });
 
 /** Grey note text under a panel (the Video player explanation). */
-export const SettingsNote: React.FC<PropsWithChildren> = ({ children }) => (
-  <Text variant='meta' muted style={styles.note}>
-    {children}
-  </Text>
+export const SettingsNote: React.FC<PropsWithChildren> = memo(
+  function SettingsNote({ children }) {
+    return (
+      <Text variant='meta' muted style={styles.note}>
+        {children}
+      </Text>
+    );
+  },
 );

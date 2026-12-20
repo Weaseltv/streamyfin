@@ -72,6 +72,8 @@ const BACKDROP_FALLBACK_STYLE = {
   backgroundColor: NeonBoard.card,
 } as const;
 const SIMILAR_STYLE = { marginTop: 16 } as const;
+const ANDROID_DECODE_FORMAT =
+  Platform.OS === "android" ? ("rgb" as const) : undefined;
 
 const SeriesMissingDownloadIcon = ({ active }: { active: boolean }) => (
   <HeaderIcon
@@ -556,6 +558,7 @@ const SeriesPage: React.FC = () => {
         <Image
           source={backdropSource}
           placeholder={backdropPlaceholder}
+          decodeFormat={ANDROID_DECODE_FORMAT}
           cachePolicy='memory-disk'
           priority='high'
           contentFit='cover'
@@ -567,6 +570,8 @@ const SeriesPage: React.FC = () => {
       ),
     [backdropSource, backdropPlaceholder],
   );
+
+  const nextUpItem = nextUpItems?.[0] ?? null;
 
   const pageHeader = useMemo(
     () =>
@@ -589,7 +594,9 @@ const SeriesPage: React.FC = () => {
               <SeriesButtonsPending />
             ))}
           {!isOffline && item && <SeriesButtons item={item} />}
-          {!isOffline && !detailsFailed && <NextUp seriesId={seriesId} />}
+          {!isOffline && !detailsFailed && (
+            <NextUp seriesId={seriesId} item={nextUpItem} />
+          )}
         </View>
       ) : null,
     [
@@ -604,6 +611,7 @@ const SeriesPage: React.FC = () => {
       fetchStatus,
       isOffline,
       seriesId,
+      nextUpItem,
     ],
   );
 

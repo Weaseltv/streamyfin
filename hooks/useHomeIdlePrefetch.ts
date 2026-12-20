@@ -22,7 +22,10 @@ import {
   warmTitleIndexInMemory,
 } from "@/hooks/useTitleSearch";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
-import { requestsTabVisibleAtom } from "@/utils/atoms/requestStatus";
+import {
+  confirmedPolicyUserAtom,
+  requestsTabVisibleAtom,
+} from "@/utils/atoms/requestStatus";
 import { effectiveSettingsAtom } from "@/utils/atoms/settings";
 import {
   startupReadySessionAtom,
@@ -115,6 +118,7 @@ export function useHomeIdlePrefetch({
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
   const startupReadySession = useAtomValue(startupReadySessionAtom);
+  const confirmedPolicyUser = useAtomValue(confirmedPolicyUserAtom);
   const queryClient = useQueryClient();
   const store = useStore();
   const navigation = useNavigation();
@@ -129,9 +133,20 @@ export function useHomeIdlePrefetch({
   const sessionKey = startupSessionKey(basePath, userId);
   const startupReady = !!sessionKey && startupReadySession === sessionKey;
 
+  // Strictly gate phone idle prefetch behind server-confirmed policy so:
+  // 1) Optimistic boot's 1-RTT `preparePhoneProfile` (`getCurrentUser` +
+  //    `readPreferences`) owns exclusive HTTP/2 + JS-thread bandwidth, and
+  // 2) Adult prefetch/tab preloads/module warms are strictly fail-closed until
+  //    the server confirms this session's parental-rating policy.
+  // Depend on primitives so distinct `UserDto` object references written by
+  // `JellyfinProvider` and `RequestPolicyRunner` never abort/restart warmers.
+  const policyConfirmed = Platform.isTV || confirmedPolicyUser !== null;
+  const policyIsKid = confirmedPolicyUser?.Policy?.MaxParentalRating != null;
+
   useEffect(() => {
     if (Platform.isTV) return;
-    if (!enabled || !aboveFoldSettled || !startupReady) return;
+    if (!enabled || !aboveFoldSettled || !startupReady || !policyConfirmed)
+      return;
     if (!api || !user || !userId || !basePath || !sessionKey) return;
     if (!onlineManager.isOnline()) return;
 
@@ -144,7 +159,10 @@ export function useHomeIdlePrefetch({
     let cancelModuleWarm: (() => void) | null = null;
     let warmedStreamingServices = false;
     const kidMode =
-      isKid || isPhoneKid(user) || user.Policy?.MaxParentalRating != null;
+      isKid ||
+      isPhoneKid(user) ||
+      user.Policy?.MaxParentalRating != null ||
+      policyIsKid;
 
     const isStillValid = (): boolean =>
       !signal.aborted &&
@@ -539,6 +557,8 @@ export function useHomeIdlePrefetch({
     enabled,
     aboveFoldSettled,
     startupReady,
+    policyConfirmed,
+    policyIsKid,
     api,
     user,
     userId,

@@ -1,9 +1,9 @@
-import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import i18next, { type TFunction } from "i18next";
 import { useAtomValue } from "jotai";
 import { memo, useCallback, useMemo } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { FastFeather } from "@/components/common/FastIcon";
 import { NeonProgress } from "@/components/common/NeonProgress";
 import { Image } from "@/components/common/ServerImage";
 import { Text } from "@/components/common/Text";
@@ -113,7 +113,7 @@ const EpisodeFallbackPlayButton = memo(function EpisodeFallbackPlayButton({
       onPress={handlePress}
       style={styles.playButton}
     >
-      <Feather name='play' size={18} color={NeonBoard.show} />
+      <FastFeather name='play' size={18} color={NeonBoard.show} />
     </Pressable>
   );
 });
@@ -203,7 +203,7 @@ export const EpisodeRow = memo(function EpisodeRow({
         ) : null}
         {played ? (
           <View style={PLAYED_BADGE_STYLE}>
-            <Feather name='check' size={11} color={NeonBoard.onAccent} />
+            <FastFeather name='check' size={11} color={NeonBoard.onAccent} />
           </View>
         ) : pct > 0 ? (
           <View style={styles.progressWrap}>
@@ -232,7 +232,7 @@ export const EpisodeRow = memo(function EpisodeRow({
           onPress={handlePlay}
           style={styles.playButton}
         >
-          <Feather name='play' size={18} color={NeonBoard.show} />
+          <FastFeather name='play' size={18} color={NeonBoard.show} />
         </Pressable>
       ) : (
         <EpisodeFallbackPlayButton episode={episode} />

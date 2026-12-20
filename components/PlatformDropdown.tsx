@@ -1,4 +1,3 @@
-import { Feather } from "@expo/vector-icons";
 import i18next from "i18next";
 import React, {
   useCallback,
@@ -9,6 +8,7 @@ import React, {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { FastFeather } from "@/components/common/FastIcon";
 import {
   type MenuAnchor,
   type MenuIconName,
@@ -62,6 +62,40 @@ const noop = () => {};
 const styles = StyleSheet.create({
   triggerPressed: {
     opacity: 0.7,
+  },
+  settingsTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 44,
+  },
+  settingsTriggerText: {
+    flexShrink: 1,
+    textAlign: "right",
+  },
+  defaultTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 6,
+    paddingLeft: 12,
+    paddingRight: 10,
+    backgroundColor: NeonBoard.card2,
+    borderWidth: 1,
+    borderColor: NeonBoard.line2,
+  },
+  defaultTriggerCompact: {
+    minHeight: Sizes.buttonCompact,
+  },
+  defaultTriggerOutline: {
+    minHeight: Sizes.outline,
+  },
+  disabledOpacity: {
+    opacity: 0.5,
+  },
+  defaultTriggerText: {
+    fontSize: 13,
+    maxWidth: 200,
   },
 });
 
@@ -183,49 +217,39 @@ export const DropdownTrigger: React.FC<{
     const ink = onFilledRow ? NeonBoard.onAccent : accent;
     return (
       <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          minHeight: 44,
-          opacity: disabled ? 0.5 : 1,
-        }}
+        style={
+          disabled
+            ? [styles.settingsTrigger, styles.disabledOpacity]
+            : styles.settingsTrigger
+        }
       >
         <Text
           variant='settingsValue'
           accent={ink}
           numberOfLines={2}
-          style={{ flexShrink: 1, textAlign: "right" }}
+          style={styles.settingsTriggerText}
         >
           {value}
         </Text>
-        <Feather name='chevron-down' size={20} color={ink} />
+        <FastFeather name='chevron-down' size={20} color={ink} />
       </View>
     );
   }
   return (
     <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        minHeight: compact ? Sizes.buttonCompact : Sizes.outline,
-        paddingVertical: 6,
-        paddingLeft: 12,
-        paddingRight: 10,
-        backgroundColor: NeonBoard.card2,
-        borderWidth: 1,
-        borderColor: NeonBoard.line2,
-        opacity: disabled ? 0.5 : 1,
-      }}
+      style={[
+        styles.defaultTrigger,
+        compact ? styles.defaultTriggerCompact : styles.defaultTriggerOutline,
+        disabled ? styles.disabledOpacity : null,
+      ]}
     >
       <Text
         variant='chip'
-        style={{ color: accent, fontSize: 13, maxWidth: 200 }}
+        style={[styles.defaultTriggerText, { color: accent }]}
       >
         {value}
       </Text>
-      <Feather name='chevron-down' size={19} color={NeonBoard.mid} />
+      <FastFeather name='chevron-down' size={19} color={NeonBoard.mid} />
     </View>
   );
 });

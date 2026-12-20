@@ -1,4 +1,3 @@
-import { Feather } from "@expo/vector-icons";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { FlashList, type ListRenderItem } from "@shopify/flash-list";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,6 +24,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FastFeather } from "@/components/common/FastIcon";
 import { HeaderIcon } from "@/components/common/HeaderIcon";
 import { LoadingLine } from "@/components/common/LoadingLine";
 import {
@@ -107,7 +107,7 @@ const zeroRevisionAtom = atom(0);
 const episodeKeyExtractor = (episode: BaseItemDto) => episode.Id!;
 const EMPTY_EPISODES: BaseItemDto[] = [];
 const EPISODES_OVERRIDE_PROPS =
-  Platform.OS === "android" ? { initialDrawBatchSize: 4 } : undefined;
+  Platform.OS === "android" ? { initialDrawBatchSize: 3 } : undefined;
 const BACKDROP_CONTAINER_STYLE = {
   height: 210,
   backgroundColor: NeonBoard.stage,
@@ -232,7 +232,11 @@ const SeasonControlsBar = memo(function SeasonControlsBar() {
                     `${t("item_card.season")} ${selectedSeason.IndexNumber}`
                   : t("item_card.seasons")}
               </Text>
-              <Feather name='chevron-down' size={16} color={NeonBoard.show} />
+              <FastFeather
+                name='chevron-down'
+                size={16}
+                color={NeonBoard.show}
+              />
             </View>
           </TouchableOpacity>
         </View>

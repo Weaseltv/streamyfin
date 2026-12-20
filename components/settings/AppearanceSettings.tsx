@@ -1,5 +1,5 @@
 import { useAtomValue } from "jotai";
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Platform } from "react-native";
 import { SettingSwitch } from "@/components/common/SettingSwitch";
@@ -33,6 +33,28 @@ export const AppearanceSettings: React.FC = memo(() => {
     [pluginSettings],
   );
 
+  const onMergeChange = useCallback(
+    (value: boolean) =>
+      updateSettings({ mergeNextUpAndContinueWatching: value }),
+    [updateSettings],
+  );
+  const onEpisodeImagesChange = useCallback(
+    (value: boolean) => updateSettings({ useEpisodeImagesForNextUp: value }),
+    [updateSettings],
+  );
+  const onHideRemoteChange = useCallback(
+    (value: boolean) => updateSettings({ hideRemoteSessionButton: value }),
+    [updateSettings],
+  );
+  const onLiveActivityChange = useCallback(
+    (value: boolean) => updateSettings({ showDownloadLiveActivity: value }),
+    [updateSettings],
+  );
+  const onOpenHideLibraries = useCallback(() => {
+    markNavStart("settings-hide-libraries", "page");
+    router.push("/settings/appearance/hide-libraries/page");
+  }, [router]);
+
   return (
     <DisabledSetting disabled={disabled}>
       <ListGroup title={t("home.settings.appearance.home_page_section")}>
@@ -44,9 +66,7 @@ export const AppearanceSettings: React.FC = memo(() => {
         >
           <SettingSwitch
             value={settings.mergeNextUpAndContinueWatching}
-            onValueChange={(value) =>
-              updateSettings({ mergeNextUpAndContinueWatching: value })
-            }
+            onValueChange={onMergeChange}
           />
         </ListItem>
         <ListItem
@@ -57,9 +77,7 @@ export const AppearanceSettings: React.FC = memo(() => {
         >
           <SettingSwitch
             value={settings.useEpisodeImagesForNextUp}
-            onValueChange={(value) =>
-              updateSettings({ useEpisodeImagesForNextUp: value })
-            }
+            onValueChange={onEpisodeImagesChange}
           />
         </ListItem>
         <ListItem
@@ -70,9 +88,7 @@ export const AppearanceSettings: React.FC = memo(() => {
         >
           <SettingSwitch
             value={settings.hideRemoteSessionButton}
-            onValueChange={(value) =>
-              updateSettings({ hideRemoteSessionButton: value })
-            }
+            onValueChange={onHideRemoteChange}
           />
         </ListItem>
       </ListGroup>
@@ -84,19 +100,14 @@ export const AppearanceSettings: React.FC = memo(() => {
           >
             <SettingSwitch
               value={settings.showDownloadLiveActivity}
-              onValueChange={(value) =>
-                updateSettings({ showDownloadLiveActivity: value })
-              }
+              onValueChange={onLiveActivityChange}
             />
           </ListItem>
         </ListGroup>
       )}
       <ListGroup title={t("home.settings.appearance.libraries_section")}>
         <ListItem
-          onPress={() => {
-            markNavStart("settings-hide-libraries", "page");
-            router.push("/settings/appearance/hide-libraries/page");
-          }}
+          onPress={onOpenHideLibraries}
           icon='eye-off-outline'
           title={t("home.settings.other.hide_libraries")}
           subtitle={t("home.settings.other.select_libraries_you_want_to_hide")}

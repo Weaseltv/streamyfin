@@ -1,4 +1,3 @@
-import { MaterialIcons } from "@expo/vector-icons";
 import type { Stack } from "expo-router";
 import {
   type ComponentProps,
@@ -10,6 +9,7 @@ import {
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FastMaterialIcons } from "@/components/common/FastIcon";
 import { NeonBoard } from "@/constants/Colors";
 import {
   type HeaderRightRenderer,
@@ -108,7 +108,7 @@ export const PhoneStackHeader = memo(function PhoneStackHeader({
         onPress={navigation.goBack}
         style={styles.back}
       >
-        <MaterialIcons
+        <FastMaterialIcons
           name='arrow-back-ios-new'
           size={24}
           color={tintColor}
