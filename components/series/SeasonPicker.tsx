@@ -56,6 +56,7 @@ import { getEpisodePillColumnWidth } from "@/utils/episodePill";
 import { useNavTimingStage } from "@/utils/navTiming";
 import {
   fetchSeasonEpisodes,
+  numberedSeasonId,
   seasonEpisodesQueryKey,
   seasonNumberEpisodesQueryKey,
 } from "@/utils/query/seasonEpisodes";
@@ -489,7 +490,7 @@ export const SeasonPicker: React.FC<Props> = ({
       });
       // Immediately seed the canonical seasonId cache key so SeasonPicker and
       // SeasonEpisodesCarousel share the exact same entry with zero 2nd RTT.
-      const resolvedSeasonId = items[0]?.SeasonId;
+      const resolvedSeasonId = numberedSeasonId(items, speculativeSeasonNumber);
       if (resolvedSeasonId) {
         queryClient.setQueryData(
           seasonEpisodesQueryKey(item.Id, resolvedSeasonId),
@@ -498,7 +499,7 @@ export const SeasonPicker: React.FC<Props> = ({
       }
       return items;
     },
-    staleTime: Freshness.detail,
+    staleTime: Freshness.progression,
     enabled: speculativeEnabled,
   });
 
@@ -513,12 +514,14 @@ export const SeasonPicker: React.FC<Props> = ({
     ) {
       return;
     }
+    if (speculativeSeasonNumber == null) return;
+    // An empty list names no season: it belongs to the selected one
     const targetId =
-      selectedSeason &&
-      speculativeSeasonNumber !== undefined &&
-      selectedSeason.IndexNumber === speculativeSeasonNumber
-        ? selectedSeason.Id
-        : speculativeQuery.data[0]?.SeasonId;
+      speculativeQuery.data.length === 0
+        ? selectedSeason?.IndexNumber === speculativeSeasonNumber
+          ? selectedSeason?.Id
+          : undefined
+        : numberedSeasonId(speculativeQuery.data, speculativeSeasonNumber);
     if (!targetId) return;
     const byIdKey = seasonEpisodesQueryKey(item.Id, targetId);
     if (queryClient.getQueryData(byIdKey) === undefined) {
@@ -543,7 +546,10 @@ export const SeasonPicker: React.FC<Props> = ({
     speculativeQuery.data &&
     selectedSeason &&
     speculativeSeasonNumber !== undefined &&
-    selectedSeason.IndexNumber === speculativeSeasonNumber
+    selectedSeason.IndexNumber === speculativeSeasonNumber &&
+    (speculativeQuery.data.length === 0 ||
+      numberedSeasonId(speculativeQuery.data, speculativeSeasonNumber) ===
+        selectedSeason.Id)
       ? speculativeQuery.data
       : undefined;
 
@@ -583,7 +589,8 @@ export const SeasonPicker: React.FC<Props> = ({
     initialDataUpdatedAt: seededSpeculativeData
       ? speculativeQuery.dataUpdatedAt
       : undefined,
-    staleTime: isOffline ? Infinity : Freshness.detail,
+    // Short, so new episodes and progress from another device show on return
+    staleTime: isOffline ? Infinity : Freshness.progression,
     enabled: isOffline
       ? !!item.Id && selectedSeasonNumber !== null
       : !!api &&

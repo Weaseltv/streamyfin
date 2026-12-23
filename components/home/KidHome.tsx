@@ -44,7 +44,7 @@ const COLLECTION_DISCOVERY_MS = 3 * 60 * 1000;
 const WATCH_AGAIN_STALE_MS = 60 * 1000;
 const COLLECTION_PAGE_SIZE = 20;
 const CONTINUE_LIMIT = 20;
-const WATCH_AGAIN_LIMIT = 20;
+const WATCH_AGAIN_LIMIT = 40;
 
 const OUTER_CONTENT_STYLE = { paddingBottom: 16 } as const;
 const INNER_CONTENT_STYLE = { paddingHorizontal: Sizes.gutter } as const;

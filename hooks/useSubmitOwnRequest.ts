@@ -67,20 +67,6 @@ export function useSubmitOwnRequest() {
         inFlight.current = false;
         setSubmitting(false);
       }
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["search", "jellyseerr"],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: [
-            "jellyseerr",
-            "detail",
-            body.mediaType,
-            Number(body.mediaId),
-          ],
-        }),
-      ]);
-
       // The scope must be the same after the POST before anything is seeded.
       const now = store.get(requestQueueAtom);
       const sameScope =
@@ -107,6 +93,14 @@ export function useSubmitOwnRequest() {
           t("jellyseerr.toasts.requested_item", { item: presentation.title }),
         );
       }
+      // Not awaited: the sheet must not wait on (or fail with) these reads.
+      void Promise.allSettled(
+        [
+          ["search", "jellyseerr"],
+          ["jellyseerr", "detail", body.mediaType, Number(body.mediaId)],
+          ["jellyseerr", "person"],
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
       return "sent";
     },
     [jellyseerrApi, queryClient],

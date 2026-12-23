@@ -36,6 +36,8 @@ import {
 } from "@/utils/query/reusableItemMetadata";
 import {
   fetchSeasonEpisodes,
+  kidSeasonEpisodesQueryKey,
+  numberedSeasonId,
   seasonEpisodesQueryKey,
   seasonNumberEpisodesQueryKey,
 } from "@/utils/query/seasonEpisodes";
@@ -635,7 +637,7 @@ export function prefetchItemRoute(
       if (item.Type === "Season" && item.Id) {
         tasks.push(
           queryClient.prefetchQuery({
-            queryKey: ["kid-episodes", seriesId, item.Id, scope],
+            queryKey: kidSeasonEpisodesQueryKey(seriesId, item.Id, scope),
             queryFn: ({ signal }) =>
               getTvShowsApi(api)
                 .getEpisodes(
@@ -643,6 +645,8 @@ export function prefetchItemRoute(
                     userId,
                     seriesId,
                     seasonId: item.Id,
+                    isMissing: false,
+                    enableUserData: true,
                     fields: ["Overview"],
                     imageTypeLimit: 1,
                     enableImageTypes: [ImageType.Primary],
@@ -720,7 +724,7 @@ export function prefetchItemRoute(
             signal,
             isTV: false,
           });
-          const resolvedSeasonId = items[0]?.SeasonId;
+          const resolvedSeasonId = numberedSeasonId(items, targetSeason);
           if (resolvedSeasonId) {
             queryClient.setQueryData(
               seasonEpisodesQueryKey(seriesId, resolvedSeasonId),

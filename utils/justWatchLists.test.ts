@@ -5,6 +5,7 @@ import {
   cachedBatchedJustWatchHomeRow,
   cachedServiceCodes,
   clearJustWatchCache,
+  clearJustWatchItems,
   JUSTWATCH_HOME_ROWS,
   loadBatchedJustWatchItems,
   loadJustWatchLists,
@@ -210,6 +211,16 @@ describe("the server's JustWatch lists", () => {
     ).length;
     expect(prefsCountA).toBe(1);
     expect(itemsCountA).toBe(2);
+
+    // Something was played: the cards are read again, the ranked lists are not
+    clearJustWatchItems();
+    await cachedBatchedJustWatchHomeRow(api, "user-a", "trending_movies");
+    expect(
+      requests.filter((u) => u.pathname.startsWith("/DisplayPreferences/")),
+    ).toHaveLength(1);
+    expect(
+      requests.filter((u) => !u.pathname.startsWith("/DisplayPreferences/")),
+    ).toHaveLength(4);
 
     // A different user gets their own scoped fetch (never reuses user-a's rows)
     const beforeB = requests.length;

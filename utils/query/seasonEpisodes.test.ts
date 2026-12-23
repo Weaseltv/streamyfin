@@ -6,6 +6,8 @@ import axios, { type AxiosRequestConfig } from "axios";
 import { PlaybackRefreshQueue } from "./playbackRefresh";
 import {
   fetchSeasonEpisodes,
+  kidSeasonEpisodesQueryKey,
+  numberedSeasonId,
   seasonEpisodesQueryKey,
   seasonNumberEpisodesQueryKey,
 } from "./seasonEpisodes";
@@ -17,7 +19,43 @@ afterEach(() => {
   onlineManager.setOnline(true);
 });
 
+describe("numberedSeasonId", () => {
+  const episode = (SeasonId: string, ParentIndexNumber: number) => ({
+    SeasonId,
+    ParentIndexNumber,
+  });
+
+  test("names the season only when every episode is of that one season", () => {
+    expect(numberedSeasonId([episode("a", 1), episode("a", 1)], 1)).toBe("a");
+    expect(numberedSeasonId([], 1)).toBeUndefined();
+    expect(numberedSeasonId([{}], 1)).toBeUndefined();
+    // Two seasons with one number
+    expect(
+      numberedSeasonId([episode("a", 1), episode("b", 1)], 1),
+    ).toBeUndefined();
+    // A special shown inside the season
+    expect(
+      numberedSeasonId([episode("a", 1), episode("a", 0)], 1),
+    ).toBeUndefined();
+  });
+});
+
 describe("season episodes query key", () => {
+  test("a kid page's list is refreshed after playback of that show", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const queue = new PlaybackRefreshQueue(client);
+    queues.push(queue);
+    const kid = kidSeasonEpisodesQueryKey("show", "season-1", "kid-scope");
+    const other = kidSeasonEpisodesQueryKey("other", "season-1", "kid-scope");
+    for (const key of [kid, other]) client.setQueryData(key, []);
+    queue.stopped({ Id: "episode", SeriesId: "show" }, 700, Promise.resolve());
+    await queue.flush();
+    expect(client.getQueryState(kid)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+  });
+
   test("is the show page's original online key", () => {
     // ["episodes", seriesId, seasonId, isOffline, offlineRevision]
     expect(hashKey(seasonEpisodesQueryKey("show", "season-1"))).toBe(

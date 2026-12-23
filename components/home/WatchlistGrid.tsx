@@ -9,9 +9,8 @@ import {
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useFocusEffect } from "expo-router";
 import { useAtomValue } from "jotai";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Platform,
@@ -108,6 +107,7 @@ const renderSortOrderLabel = (item: SortOrderOption) =>
 
 const keyExtractor = (item: BaseItemDto) => item.Id ?? "";
 
+// Not OfficialRating: the server ranks ratings by age, not by letter.
 const CLIENT_SORTABLE = new Set<SortByOption>([
   SortByOption.Default,
   SortByOption.SortName,
@@ -117,7 +117,6 @@ const CLIENT_SORTABLE = new Set<SortByOption>([
   SortByOption.CommunityRating,
   SortByOption.CriticRating,
   SortByOption.Runtime,
-  SortByOption.OfficialRating,
 ]);
 
 function sortKeyName(item: BaseItemDto): string {
@@ -174,12 +173,6 @@ function filterAndSortLocal(
       case SortByOption.Runtime:
         cmp = (a.RunTimeTicks ?? 0) - (b.RunTimeTicks ?? 0);
         break;
-      case SortByOption.OfficialRating:
-        cmp = compareStrings(
-          (a.OfficialRating ?? "").toLowerCase(),
-          (b.OfficialRating ?? "").toLowerCase(),
-        );
-        break;
       default:
         cmp = compareStrings(sortKeyName(a), sortKeyName(b));
         break;
@@ -232,12 +225,11 @@ export function WatchlistGrid() {
     [server, user?.Id],
   );
 
-  useFocusEffect(
-    useCallback(() => {
-      return () => {
-        trimToFirstPage(queryClient, scope);
-      };
-    }, [queryClient, scope]),
+  // Only once the page is gone: trimming when a title opens over it would lose
+  // the viewer's place.
+  useEffect(
+    () => () => trimToFirstPage(queryClient, scope),
+    [queryClient, scope],
   );
 
   const activeSortBy = sortBy[0] ?? SortByOption.SortName;

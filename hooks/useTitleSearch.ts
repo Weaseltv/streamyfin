@@ -265,8 +265,8 @@ export function useIndexedTitles(
 }
 
 /**
- * Fetches Movie, Series, and BoxSet index matches in ONE bounded request
- * instead of three parallel `/Items?ids=` calls.
+ * Fetches Movie, Series, and BoxSet index matches together instead of in three
+ * `/Items?ids=` calls.
  */
 export function useBatchedIndexedTitles(
   found: TitleMatches | undefined,

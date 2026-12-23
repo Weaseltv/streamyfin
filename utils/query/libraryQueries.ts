@@ -31,6 +31,11 @@ export const LIBRARY_GRID_GAP = 10;
 export const LIBRARY_GRID_GUTTER = 16;
 const LIBRARY_GRID_MIN_CARD_WIDTH = 100;
 const LIBRARY_GRID_TARGET_PAGE_ITEMS = 24;
+/**
+ * The server looks at no more than three pages' worth of matches for a search,
+ * so small pages would hide most of a common word's results.
+ */
+const LIBRARY_GRID_SEARCH_PAGE_ITEMS = 100;
 const DEFAULT_MOBILE_SCREEN_WIDTH = 390;
 const MAX_WARM_LIBRARIES = 4;
 
@@ -162,11 +167,18 @@ export function libraryGridColumns(screenWidth: number): number {
 
 /**
  * Whole-row page size targeting 24 items (24 on 3-col phones instead of 36)
- * so prepended pages stay aligned on phones and tablets alike.
+ * so prepended pages stay aligned on phones and tablets alike. Searches inside
+ * a library use larger pages.
  */
-export function libraryGridPageSize(screenWidth: number): number {
+export function libraryGridPageSize(
+  screenWidth: number,
+  searching = false,
+): number {
   const cols = libraryGridColumns(screenWidth);
-  return Math.ceil(LIBRARY_GRID_TARGET_PAGE_ITEMS / cols) * cols;
+  const target = searching
+    ? LIBRARY_GRID_SEARCH_PAGE_ITEMS
+    : LIBRARY_GRID_TARGET_PAGE_ITEMS;
+  return Math.ceil(target / cols) * cols;
 }
 
 const EMPTY_PREF_MAP: Record<string, never> = {};

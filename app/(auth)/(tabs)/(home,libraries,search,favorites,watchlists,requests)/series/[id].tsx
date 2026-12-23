@@ -417,20 +417,46 @@ const SeriesPage: React.FC = () => {
       return res?.data.Items || [];
     },
     select: sortEpisodeSummary,
-    staleTime: isOffline ? Infinity : Freshness.detail,
+    // Short on phones: a download must not miss episodes added since
+    staleTime: isOffline
+      ? Infinity
+      : Platform.isTV
+        ? Freshness.detail
+        : Freshness.progression,
     refetchInterval: !isOffline && Platform.isTV ? 60 * 1000 : undefined,
     enabled:
       (isOffline || (!!api && !!user?.Id)) &&
       (isOffline || Platform.isTV || downloadSeriesRequested),
   });
 
+  // Online phones: the list counts as loaded only once the tap's own read is
+  // done. An older copy may still be cached. It then stays loaded, so a later
+  // refresh can't close the open sheet.
+  const [downloadListReady, setDownloadListReady] = useState(false);
   useEffect(() => {
-    if (allEpisodesError && openDownloadSheetOnLoad) {
+    if (
+      downloadSeriesRequested &&
+      !allEpisodesFetching &&
+      !allEpisodesError &&
+      allEpisodes
+    ) {
+      setDownloadListReady(true);
+    }
+  }, [
+    downloadSeriesRequested,
+    allEpisodesFetching,
+    allEpisodesError,
+    allEpisodes,
+  ]);
+
+  useEffect(() => {
+    // A retry over an older copy still reports the last error while it runs
+    if (allEpisodesError && !allEpisodesFetching && openDownloadSheetOnLoad) {
       setOpenDownloadSheetOnLoad(false);
       setDownloadSeriesRequested(false);
       toast.error(t("home.downloads.toasts.failed_to_start_download"));
     }
-  }, [allEpisodesError, openDownloadSheetOnLoad, t]);
+  }, [allEpisodesError, allEpisodesFetching, openDownloadSheetOnLoad, t]);
 
   const handleRequestDownloadSeries = useCallback(() => {
     setDownloadSeriesRequested(true);
@@ -468,7 +494,7 @@ const SeriesPage: React.FC = () => {
     if (isOffline || Platform.isTV) {
       return countEpisodes(allEpisodes);
     }
-    if (allEpisodes && allEpisodes.length > 0) {
+    if (downloadListReady && allEpisodes && allEpisodes.length > 0) {
       return countEpisodes(allEpisodes);
     }
     if (item?.RecursiveItemCount != null && item.RecursiveItemCount > 0) {
@@ -482,7 +508,13 @@ const SeriesPage: React.FC = () => {
       return sum > 0 ? sum : undefined;
     }
     return undefined;
-  }, [isOffline, allEpisodes, item?.RecursiveItemCount, seasons]);
+  }, [
+    isOffline,
+    allEpisodes,
+    downloadListReady,
+    item?.RecursiveItemCount,
+    seasons,
+  ]);
 
   // The next unplayed episode carries the tally in the season list.
   const nextUpId = useMemo(() => {
@@ -497,7 +529,8 @@ const SeriesPage: React.FC = () => {
     );
   }, [isOffline, nextUpItems, allEpisodes]);
 
-  const hasLoadedAllEpisodes = !!allEpisodes && allEpisodes.length > 0;
+  const hasLoadedAllEpisodes =
+    downloadListReady && !!allEpisodes && allEpisodes.length > 0;
   const canDownloadSeries =
     !Platform.isTV &&
     !isOffline &&

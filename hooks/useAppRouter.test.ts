@@ -24,7 +24,8 @@ mock.module("@/providers/OfflineModeProvider", () => ({
   useOfflineMode: () => false,
 }));
 
-const { resolveLocalStackPush } = await import("./useAppRouter");
+const { PUSH_GUARD_RELEASE_MS, resolveLocalStackPush, takeNavPushGuard } =
+  await import("./useAppRouter");
 
 const HOME_ROUTE_NAMES = [
   "index",
@@ -332,5 +333,50 @@ describe("resolveLocalStackPush", () => {
       screenName: "persons/[personId]",
       params: { personId: "42", flag: "true" },
     });
+  });
+});
+
+describe("takeNavPushGuard", () => {
+  const afterRelease = () =>
+    new Promise((resolve) => setTimeout(resolve, PUSH_GUARD_RELEASE_MS + 50));
+
+  function fakeNavigation() {
+    const onFocus: (() => void)[] = [];
+    const nav = {
+      focused: true,
+      isFocused: () => nav.focused,
+      addListener: (_event: string, callback: () => void) => {
+        onFocus.push(callback);
+      },
+      focus: () => {
+        nav.focused = true;
+        for (const callback of onFocus) callback();
+      },
+    };
+    return nav;
+  }
+
+  test("a second tap is ignored; the root navigation, which never blurs, is not locked for good", async () => {
+    const root = fakeNavigation();
+    expect(takeNavPushGuard(root)).toBeDefined();
+    expect(takeNavPushGuard(root)).toBeUndefined();
+    await afterRelease();
+    expect(takeNavPushGuard(root)).toBeDefined();
+  });
+
+  test("a covered screen stays guarded until it is focused again", async () => {
+    const screen = fakeNavigation();
+    expect(takeNavPushGuard(screen)).toBeDefined();
+    screen.focused = false;
+    await afterRelease();
+    expect(takeNavPushGuard(screen)).toBeUndefined();
+    screen.focus();
+    expect(takeNavPushGuard(screen)).toBeDefined();
+  });
+
+  test("a push that throws can let go at once", () => {
+    const screen = fakeNavigation();
+    takeNavPushGuard(screen)?.();
+    expect(takeNavPushGuard(screen)).toBeDefined();
   });
 });

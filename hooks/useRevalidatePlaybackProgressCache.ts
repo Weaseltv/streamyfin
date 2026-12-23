@@ -1,6 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useNetworkAwareQueryClient } from "@/hooks/useNetworkAwareQueryClient";
 import { useDownloadActions } from "@/providers/DownloadProvider";
+import { clearJustWatchItems } from "@/utils/justWatchLists";
 import { useTwoWaySync } from "./useTwoWaySync";
 
 const QUERIES_TO_INVALIDATE = [
@@ -11,19 +12,52 @@ const QUERIES_TO_INVALIDATE = [
   ["nextUp"],
   ["episodes"],
   ["seasons"],
+  ["series"],
+  ["AllEpisodes"],
+  ["actor"],
   ["home"],
   ["downloadedItems"],
 ] as const;
+
+/**
+ * Brings watch progress on downloaded titles and on the server in line, both
+ * ways. Resolves to true when the server took anything from this phone.
+ */
+export function useSyncDownloadedPlayback() {
+  const { getDownloadedItems } = useDownloadActions();
+  const { syncPlaybackState } = useTwoWaySync();
+  const syncPlaybackStateRef = useRef(syncPlaybackState);
+  syncPlaybackStateRef.current = syncPlaybackState;
+
+  return useCallback(async (): Promise<boolean> => {
+    const downloadedFiles = getDownloadedItems();
+    if (!downloadedFiles) return false;
+    // allSettled: one item failing to sync must not reject the whole batch
+    // (the callers fire-and-forget this promise).
+    const syncResults = await Promise.allSettled(
+      downloadedFiles.map((downloadedItem) =>
+        syncPlaybackStateRef.current(downloadedItem.item.Id!),
+      ),
+    );
+    // syncPlaybackState handles its own errors and resolves to a boolean;
+    // a rejection here is an unexpected bug worth surfacing.
+    for (const result of syncResults) {
+      if (result.status === "rejected") {
+        console.error("Unexpected syncPlaybackState rejection:", result.reason);
+      }
+    }
+    return syncResults.some(
+      (result) => result.status === "fulfilled" && result.value,
+    );
+  }, [getDownloadedItems]);
+}
 
 /**
  * useRevalidatePlaybackProgressCache invalidates queries related to playback progress.
  */
 export function useInvalidatePlaybackProgressCache() {
   const queryClient = useNetworkAwareQueryClient();
-  const { getDownloadedItems } = useDownloadActions();
-  const { syncPlaybackState } = useTwoWaySync();
-  const syncPlaybackStateRef = useRef(syncPlaybackState);
-  syncPlaybackStateRef.current = syncPlaybackState;
+  const syncDownloadedPlayback = useSyncDownloadedPlayback();
 
   /**
    * @param force when true, invalidate even if onlineManager reports offline.
@@ -41,50 +75,22 @@ export function useInvalidatePlaybackProgressCache() {
         ? queryClient.forceInvalidateQueries.bind(queryClient)
         : queryClient.invalidateQueries.bind(queryClient);
 
-      // We Invalidate all the queries to the latest server versions
-      await Promise.all(
-        QUERIES_TO_INVALIDATE.map((queryKey) =>
-          invalidate({ queryKey: [...queryKey] }),
-        ),
-      );
-
-      const downloadedFiles = getDownloadedItems();
-      // Sync playback state for downloaded items
-      if (downloadedFiles) {
-        // We sync the playback state for the downloaded items. allSettled: one
-        // item failing to sync must not reject the whole batch (the callers
-        // fire-and-forget this promise).
-        const syncResults = await Promise.allSettled(
-          downloadedFiles.map((downloadedItem) =>
-            syncPlaybackStateRef.current(downloadedItem.item.Id!),
+      const invalidateAll = async () => {
+        // Home's JustWatch rows keep whole items, watched marks included
+        clearJustWatchItems();
+        await Promise.all(
+          QUERIES_TO_INVALIDATE.map((queryKey) =>
+            invalidate({ queryKey: [...queryKey] }),
           ),
         );
-        // syncPlaybackState handles its own errors and resolves to a boolean;
-        // a rejection here is an unexpected bug worth surfacing.
-        for (const result of syncResults) {
-          if (result.status === "rejected") {
-            console.error(
-              "Unexpected syncPlaybackState rejection:",
-              result.reason,
-            );
-          }
-        }
-        // We invalidate the queries again in case we have updated a server's playback progress.
-        const shouldInvalidate = syncResults.some(
-          (result) => result.status === "fulfilled" && result.value,
-        );
+      };
 
-        console.log("shouldInvalidate", shouldInvalidate);
-        if (shouldInvalidate) {
-          await Promise.all(
-            QUERIES_TO_INVALIDATE.map((queryKey) =>
-              invalidate({ queryKey: [...queryKey] }),
-            ),
-          );
-        }
-      }
+      // We Invalidate all the queries to the latest server versions
+      await invalidateAll();
+      // And again in case the sync updated the server's playback progress.
+      if (await syncDownloadedPlayback()) await invalidateAll();
     },
-    [queryClient, getDownloadedItems],
+    [queryClient, syncDownloadedPlayback],
   );
 
   return revalidate;

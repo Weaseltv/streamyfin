@@ -200,11 +200,11 @@ describe("matchTitles", () => {
       "Zeta Mash",
     ]);
     const many = Array.from({ length: 80 }, (_, i) => title(`Mash ${i}`));
-    expect(MAX_MATCHES).toBe(15);
-    expect(matchTitles(many, "mash").Movie.matches).toHaveLength(15);
+    expect(MAX_MATCHES).toBe(50);
+    expect(matchTitles(many, "mash").Movie.matches).toHaveLength(50);
   });
 
-  test("typos rank by distance, then key length, then name, at most 5; only from a word start", () => {
+  test("typos rank by distance, then key length, then name, at most 10; only from a word start", () => {
     const titles = [
       title("Abcdefgxyj"),
       title("The Abcdefghxj"),
@@ -225,8 +225,8 @@ describe("matchTitles", () => {
     const many = Array.from({ length: 30 }, (_, i) =>
       title(`Interstelar ${i}`),
     );
-    expect(MAX_TYPOS).toBe(5);
-    expect(matchTitles(many, "interstellar").Movie.typos).toHaveLength(5);
+    expect(MAX_TYPOS).toBe(10);
+    expect(matchTitles(many, "interstellar").Movie.typos).toHaveLength(10);
   });
 
   test("remaining ties keep the index's sort-name order", () => {
@@ -465,6 +465,29 @@ describe("the title index", () => {
       typos: [],
     });
     expect(requests).toHaveLength(1);
+  });
+
+  test("splits a very long id list over several requests", async () => {
+    const many = (["Movie", "Series", "BoxSet"] as const).flatMap((type) =>
+      Array.from({ length: 50 }, (_, i) => ({
+        ...title(`Mash ${i}`),
+        id: `${type}-${i}`,
+        type,
+      })),
+    );
+    const { api, requests } = server((params) => ({
+      Items: params
+        .getAll("ids")
+        .flatMap((ids) => ids.split(","))
+        .map((Id) => ({ Id })),
+    }));
+    const found = matchTitles(many, "mash");
+    const batched = await loadBatchedIndexedTitles(api, "member", found);
+    expect(requests).toHaveLength(2);
+    for (const type of ["Movie", "Series", "BoxSet"] as const)
+      expect(batched[type].matches.map((i) => i.Id)).toEqual(
+        found[type].matches.map((m) => m.id),
+      );
   });
 
   test("batches Movie, Series, and BoxSet index matches into one trimmed request", async () => {

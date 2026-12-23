@@ -199,6 +199,8 @@ const RANDOM_ICON = (
   <Ionicons name='dice-outline' size={14} color={NeonBoard.text} />
 );
 
+type SearchDraft = { libraryId: string; text: string };
+
 /**
  * Isolated library search field so per-keystroke input updates never rebuild
  * `listHeader` or re-render the library grid.
@@ -207,14 +209,29 @@ const LibrarySearchField = memo(function LibrarySearchField({
   libraryId,
   placeholder,
   accent,
+  draftRef,
   onSearchTermChange,
 }: {
   libraryId: string;
   placeholder: string;
   accent: string;
+  /**
+   * What is typed, kept outside: the list that holds this field is rebuilt
+   * when a Collections group is picked, and the search must survive that.
+   */
+  draftRef: { current: SearchDraft };
   onSearchTermChange: (term: string) => void;
 }) {
-  const [query, setQuery] = useState("");
+  const [query, setQueryState] = useState(() =>
+    draftRef.current.libraryId === libraryId ? draftRef.current.text : "",
+  );
+  const setQuery = useCallback(
+    (text: string) => {
+      draftRef.current = { libraryId, text };
+      setQueryState(text);
+    },
+    [draftRef, libraryId],
+  );
   const prevLibraryIdRef = useRef(libraryId);
 
   useEffect(() => {
@@ -222,7 +239,7 @@ const LibrarySearchField = memo(function LibrarySearchField({
     prevLibraryIdRef.current = libraryId;
     setQuery("");
     onSearchTermChange("");
-  }, [libraryId, onSearchTermChange]);
+  }, [libraryId, onSearchTermChange, setQuery]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -458,6 +475,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   // `LibrarySearchField` so typing never re-renders the grid or header; only
   // the debounced `searchTerm` reaches the grid query.
   const [searchTerm, setSearchTerm] = useState("");
+  const searchDraftRef = useRef<SearchDraft>({ libraryId, text: "" });
 
   // Movies and TV Shows open on Recommended, as on the TV
   const [view, setView] = useState<LibraryView>("recommended");
@@ -651,8 +669,8 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
 
   // Whole rows keep prepended pages aligned, including tablets/landscape.
   const pageSize = useMemo(
-    () => libraryGridPageSize(screenWidth),
-    [screenWidth],
+    () => libraryGridPageSize(screenWidth, searchTerm.length > 0),
+    [screenWidth, searchTerm],
   );
 
   // Read the library's entry from Home/Library tab's cached userViews first;
@@ -790,6 +808,26 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
       group,
       enabled: libraryKnown && !groupedCollections && !inRecommendedMode,
     }),
+  );
+
+  // Coming back to the grid refreshes it when its data is old: watched marks,
+  // filters such as Unplayed and sorts such as Date Played change while a title
+  // is open. Random keeps its order, so the viewer keeps their place.
+  const randomSortRef = useRef(false);
+  randomSortRef.current = sortBy[0] === SortByOption.Random;
+  const gridBlurredRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (gridBlurredRef.current && !randomSortRef.current) {
+        void queryClient.refetchQueries(
+          { queryKey: ["library-items"], type: "active", stale: true },
+          { cancelRefetch: false },
+        );
+      }
+      return () => {
+        gridBlurredRef.current = true;
+      };
+    }, [queryClient]),
   );
 
   // Collections library: Phase 1 fetches all BoxSets with single-column
@@ -1492,6 +1530,7 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
             name: library?.Name ?? "",
           })}
           accent={accent}
+          draftRef={searchDraftRef}
           onSearchTermChange={setSearchTerm}
         />
         {filterBar}

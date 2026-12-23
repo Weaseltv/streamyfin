@@ -514,7 +514,7 @@ export const defaultValues: Settings = {
   enableDoubleTapToSeek: true,
   hideVolumeSlider: false,
   hideBrightnessSlider: false,
-  usePopularPlugin: Boolean(Platform.isTV),
+  usePopularPlugin: true,
   mergeNextUpAndContinueWatching: true,
   useEpisodeImagesForNextUp: false,
   // TV-specific settings

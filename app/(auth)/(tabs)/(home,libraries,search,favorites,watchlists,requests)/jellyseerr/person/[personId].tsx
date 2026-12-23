@@ -78,7 +78,8 @@ export default function JellyseerrPersonPage() {
         phoneSignal(ctx, Platform.isTV),
       ),
     enabled: !!jellyseerrApi && !!personId,
-    staleTime: Freshness.person,
+    // Request and availability badges, so not kept as long as the bio
+    staleTime: Freshness.default,
     refetchOnWindowFocus: false,
     retry: 1,
   });

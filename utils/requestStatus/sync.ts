@@ -70,6 +70,11 @@ export interface SyncInput {
   downloadObserved: ReadonlySet<number>;
   /** Detail 404s per missing request, from earlier complete syncs. */
   missing: ReadonlyMap<number, number>;
+  /**
+   * Rows restored from the saved snapshot and not read since. They get no
+   * second chance on a 404: they may have been removed while the app was closed.
+   */
+  snapshotOnly?: ReadonlySet<number>;
   isCurrent(): boolean;
   nowMs?: number;
   today?: string;
@@ -334,8 +339,9 @@ export async function syncOwnRequests(
       const { id, prior, error } = check;
       const count = httpStatus(error) === 404 ? (missing.get(id) ?? 0) + 1 : 0;
       missing.set(id, count);
-      if (count < 2 && prior) items.push({ ...prior, fresh: false });
-      else if (count >= 2) confirmedGone.add(id);
+      if (count >= 2) confirmedGone.add(id);
+      else if (prior && !(count === 1 && input.snapshotOnly?.has(id)))
+        items.push({ ...prior, fresh: false });
     }
   }
   if (!input.isCurrent()) return { kind: "superseded" };

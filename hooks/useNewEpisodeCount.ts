@@ -3,6 +3,7 @@ import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { InteractionManager } from "react-native";
+import { Freshness } from "@/constants/queryFreshness";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import {
   countNewEpisodes,
@@ -199,8 +200,8 @@ async function runPooled<T>(
 /**
  * How many episodes a Recently Added Season or Series card's latest batch
  * holds ("26 New"). Keyed on `(item.Id, item.DateCreated)` and persisted per
- * user in MMKV so unchanged shows hit cache in 0ms while newly updated shows
- * automatically refetch via a max-3 concurrency pool after interactions.
+ * user in MMKV so a card shows its last count in 0ms while the count itself is
+ * read again via a max-3 concurrency pool after interactions.
  */
 export function useNewEpisodeCount(
   item: Pick<BaseItemDto, "Id" | "Type" | "DateCreated">,
@@ -248,8 +249,11 @@ export function useNewEpisodeCount(
       eligible
         ? readCachedCount(basePath, userId, itemId, dateCreated)
         : undefined,
+    // The saved count only fills in until this run's first read: the card's
+    // own date can lag behind the newest episode, so it can't prove the count.
+    initialDataUpdatedAt: 0,
     enabled: eligible,
-    staleTime: Number.POSITIVE_INFINITY,
+    staleTime: Freshness.libraryCount,
     gcTime: 30 * 60 * 1000,
     retry: 1,
   });

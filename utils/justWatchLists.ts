@@ -95,6 +95,14 @@ export function clearJustWatchCache(basePath?: string, userId?: string): void {
   }
 }
 
+/**
+ * Forget Home's cached JustWatch cards, keeping the ranked lists. The cards
+ * carry watched marks, so they go stale when anything is played.
+ */
+export function clearJustWatchItems(): void {
+  batchedHomeCache.clear();
+}
+
 /** [loadJustWatchLists], shared by every row that reads the same member's lists. */
 export function cachedJustWatchLists(
   api: Api,
