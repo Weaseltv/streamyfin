@@ -5,6 +5,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { NEW_EPISODE_COUNT_ROOT } from "@/utils/jellyfin/showCards";
+import { clearJustWatchItems } from "@/utils/justWatchLists";
 
 export const PROGRESSION_QUERY_KEYS = [
   ["home", "continueAndNextUp"],
@@ -69,6 +70,8 @@ export class PlaybackRefreshQueue {
   private library = false;
   private itemIds = new Set<string>();
   private seriesIds = new Set<string>();
+  /** An id came in that no cached item explains: any show may be affected. */
+  private unknownSeries = false;
   private reports = new Set<Promise<unknown>>();
   private downloadSync = new Map<string, () => Promise<unknown>>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -94,11 +97,16 @@ export class PlaybackRefreshQueue {
     this.progression = true;
     for (const id of ids) {
       this.itemIds.add(id);
+      let known = false;
       for (const [, item] of this.client.getQueriesData<BaseItemDto>({
         queryKey: ["item", id],
       })) {
-        if (item?.SeriesId) this.seriesIds.add(item.SeriesId);
+        if (!item?.Type) continue;
+        known = true;
+        if (item.SeriesId) this.seriesIds.add(item.SeriesId);
+        if (item.Type === "Series") this.seriesIds.add(id);
       }
+      if (!known) this.unknownSeries = true;
     }
     this.schedule();
   }
@@ -115,8 +123,10 @@ export class PlaybackRefreshQueue {
     sync?: () => Promise<unknown>,
   ) {
     if (!item.Id) return;
-    this.userDataChanged([item.Id]);
+    this.progression = true;
+    this.itemIds.add(item.Id);
     if (item.SeriesId) this.seriesIds.add(item.SeriesId);
+    this.schedule();
     this.reports.add(report);
     if (sync) this.downloadSync.set(item.Id, sync);
     const ids = new Set([item.Id]);
@@ -185,6 +195,10 @@ export class PlaybackRefreshQueue {
       this.library = false;
       this.itemIds = new Set();
       this.seriesIds = new Set();
+      const unknownSeries = this.unknownSeries;
+      this.unknownSeries = false;
+      // Home's JustWatch cards carry watched marks too
+      if (progression) clearJustWatchItems();
       if (!onlineManager.isOnline()) return;
       await this.client.invalidateQueries(
         {
@@ -199,7 +213,7 @@ export class PlaybackRefreshQueue {
               isItemMetadataKey(key, ids) ||
               (SERIES_ROOTS.has(String(key[0])) &&
                 typeof key[1] === "string" &&
-                series.has(key[1]))
+                (unknownSeries || series.has(key[1])))
             );
           },
         },

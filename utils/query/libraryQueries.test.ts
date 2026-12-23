@@ -118,6 +118,14 @@ describe("libraryGridColumns & libraryGridPageSize", () => {
     expect(libraryGridColumns(768)).toBe(6);
     expect(libraryGridPageSize(768)).toBe(24);
   });
+
+  test("searches use whole-row pages of at least 100, as the server caps results at three pages", () => {
+    for (const width of [320, 390, 600, 768]) {
+      const size = libraryGridPageSize(width, true);
+      expect(size).toBeGreaterThanOrEqual(100);
+      expect(size % libraryGridColumns(width)).toBe(0);
+    }
+  });
 });
 
 describe("resolveInitialMobileFilters & deduplicatedSortBy", () => {

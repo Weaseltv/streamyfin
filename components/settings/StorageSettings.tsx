@@ -73,6 +73,13 @@ export const StorageSettings: React.FC = () => {
     refetchInterval: isFocused && isDownloading ? 10 * 1000 : false,
   });
 
+  // Downloads and other apps change the numbers while Settings is out of sight,
+  // and the polling above stops before the last download's size is counted.
+  useEffect(() => {
+    if (!isFocused || isDownloading) return;
+    void queryClient.invalidateQueries({ queryKey: ["appSize"] });
+  }, [isFocused, isDownloading, queryClient]);
+
   const onDeleteClicked = () => {
     confirm({
       title: t("home.settings.storage.delete_all_downloaded_files_confirm"),

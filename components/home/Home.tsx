@@ -55,7 +55,10 @@ import { useManualRefresh } from "@/hooks/useManualRefresh";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { clearNewEpisodeCountCache } from "@/hooks/useNewEpisodeCount";
 import { useRefreshLibraryOnFocus } from "@/hooks/useRefreshLibraryOnFocus";
-import { useInvalidatePlaybackProgressCache } from "@/hooks/useRevalidatePlaybackProgressCache";
+import {
+  useInvalidatePlaybackProgressCache,
+  useSyncDownloadedPlayback,
+} from "@/hooks/useRevalidatePlaybackProgressCache";
 import {
   useCompletedDownloads,
   useDownloadActions,
@@ -115,6 +118,9 @@ import { serverHost } from "@/utils/serverHost";
  * rejecting; a healthy or cleanly-failing Home passes the gate well before this.
  */
 const PRIORITY_GATE_DEADLINE_MS = 8000;
+
+/** Home's first requests go ahead of the downloads' progress sync. */
+const START_SYNC_DELAY_MS = 3000;
 
 /**
  * TV platforms keep Wave-2 rows staggered behind Wave-1 Continue Watching /
@@ -431,6 +437,7 @@ const HomeMobile = () => {
   // spurious `invalidateCache()` refetch storm; only offline -> online does.
   const prevIsConnected = useRef<boolean>(isConnected);
   const invalidateCache = useInvalidatePlaybackProgressCache();
+  const syncDownloadedPlayback = useSyncDownloadedPlayback();
   const queryClient = useQueryClient();
   const resetHomeRows = useResetHomeRows();
 
@@ -499,6 +506,20 @@ const HomeMobile = () => {
     }
     prevIsConnected.current = isConnected;
   }, [isConnected, invalidateCache]);
+
+  // The effect above skips a start that is already online, but downloads
+  // watched offline before the app was closed still have progress to send.
+  const syncedAtStartRef = useRef(!isConnected);
+  useEffect(() => {
+    if (syncedAtStartRef.current) return;
+    const timer = setTimeout(() => {
+      syncedAtStartRef.current = true;
+      void syncDownloadedPlayback().then((serverChanged) => {
+        if (serverChanged) return invalidateCache();
+      });
+    }, START_SYNC_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [syncDownloadedPlayback, invalidateCache]);
 
   useEffect(() => {
     if (Platform.isTV) {

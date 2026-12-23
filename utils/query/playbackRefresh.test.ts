@@ -33,6 +33,7 @@ const setup = () => {
   ])
     client.setQueryData(key, {
       Id: key[1],
+      Type: "Movie",
       UserData: { PlaybackPositionTicks: 10 },
     });
   const stale = (key: readonly unknown[]) =>
@@ -83,6 +84,24 @@ describe("playback refresh ordering", () => {
       ["downloadedItems"],
     ])
       expect(stale(key)).toBe(false);
+  });
+
+  test("a change to an item no cache holds refreshes every show's episode lists", async () => {
+    const { queue, stale } = setup();
+    queue.userDataChanged(["never-seen-episode"]);
+    await queue.flush();
+    expect(stale(["episodes", "show"])).toBe(true);
+    expect(stale(["episodes", "other-show"])).toBe(true);
+    expect(stale(["library-items", "movies"])).toBe(false);
+  });
+
+  test("a show's own change refreshes its lists, a known movie's none", async () => {
+    const { client, queue, stale } = setup();
+    client.setQueryData(["item", "show"], { Id: "show", Type: "Series" });
+    queue.userDataChanged(["show", "other-client"]);
+    await queue.flush();
+    expect(stale(["episodes", "show"])).toBe(true);
+    expect(stale(["episodes", "other-show"])).toBe(false);
   });
 
   test("reconciles only the played download after stop reporting and transition", async () => {

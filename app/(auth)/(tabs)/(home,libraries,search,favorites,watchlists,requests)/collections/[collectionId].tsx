@@ -968,9 +968,9 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
     ({ item, index }: { item: BaseItemDto; index: number }) => {
       const cell = isPortrait ? CELL_PORTRAIT_STYLE : CELL_LANDSCAPE_STYLE;
       const column =
-        index % 3 === 0
+        index % nrOfCols === 0
           ? COL_END_STYLE
-          : (index + 1) % 3 === 0
+          : (index + 1) % nrOfCols === 0
             ? COL_START_STYLE
             : COL_CENTER_STYLE;
       // A title not loaded yet: an empty card of the same size, not tappable
@@ -996,7 +996,7 @@ const MobileCollectionPage: React.FC<{ collectionId: string }> = ({
         </TouchableItemRouter>
       );
     },
-    [isPortrait, posterWidth, pendingTileStyle],
+    [isPortrait, nrOfCols, posterWidth, pendingTileStyle],
   );
 
   // Phone grid: a cell is keyed by its place in the whole list, so a tile and

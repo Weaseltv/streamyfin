@@ -31,6 +31,7 @@ import {
 } from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useSettings } from "@/utils/atoms/settings";
+import { changedFields } from "@/utils/changedFields";
 import { getDefaultPlaySettings } from "@/utils/jellyfin/getDefaultPlaySettings";
 import { getDownloadUrl } from "@/utils/jellyfin/media/getDownloadUrl";
 import { writeInfoLog } from "@/utils/log";
@@ -161,17 +162,26 @@ const DownloadOptionsSheet: React.FC<{
       defaultAudioIndex,
     ],
   );
+  // Only what the viewer changed. The defaults can still be filling in (the
+  // media source of an episode is read when the sheet opens), and a full copy
+  // taken at the first change would keep the empty ones.
   const [overrideOptions, setOverrideOptions] = useState<
-    SelectedOptions | undefined
-  >(undefined);
-  const selectedOptions = overrideOptions ?? defaults;
+    Partial<SelectedOptions>
+  >({});
+  const selectedOptions = useMemo<SelectedOptions>(
+    () => ({ ...defaults, ...overrideOptions }),
+    [defaults, overrideOptions],
+  );
   const setSelectedOptions = useCallback(
     (
       updater: (
         prev: SelectedOptions | undefined,
       ) => SelectedOptions | undefined,
     ) => {
-      setOverrideOptions((prev) => updater(prev ?? defaults));
+      setOverrideOptions((prev) => {
+        const current: SelectedOptions = { ...defaults, ...prev };
+        return { ...prev, ...changedFields(current, updater(current)) };
+      });
     },
     [defaults],
   );

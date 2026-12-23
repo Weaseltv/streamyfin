@@ -38,9 +38,9 @@ export type TitleIndex = {
 };
 
 /** At most this many matches (tiers 0–2) per section… */
-export const MAX_MATCHES = 15;
+export const MAX_MATCHES = 50;
 /** …and this many typo matches (tier 3). */
-export const MAX_TYPOS = 5;
+export const MAX_TYPOS = 10;
 
 const fold = (text: string) =>
   text
@@ -316,10 +316,10 @@ export type TitleMatches = Record<TitleType, SectionMatches>;
 /**
  * The index's matches for [query]. Matches: the key itself (tier 0), keys
  * starting with it (1), keys containing it (2), by tier, then the shorter
- * key, then the name, at most 15 per type. Typos, for 5+ characters: keys
+ * key, then the name, at most 50 per type. Typos, for 5+ characters: keys
  * within 1 edit (5–8 characters) or 2 (9+) from one of the name's word
  * starts (3), the closest first, then the shorter key, then the name, at most
- * 5 per type. Under 2 characters, nothing.
+ * 10 per type. Under 2 characters, nothing.
  */
 export function matchTitles(
   titles: readonly TitleEntry[],
@@ -417,8 +417,15 @@ export async function loadIndexedTitles(
 }
 
 /**
- * Fetches Movie, Series, and BoxSet index matches in ONE bounded `/Items?ids=`
- * request and partitions them back into rank order per section.
+ * Ids per `/Items?ids=` request. Three full sections are 180 ids, which would
+ * make a request line close to the 8 KB web servers commonly accept.
+ */
+export const INDEX_IDS_PER_REQUEST = 100;
+
+/**
+ * Fetches Movie, Series, and BoxSet index matches together, in as few
+ * `/Items?ids=` requests as their number allows, and partitions them back into
+ * rank order per section.
  */
 export async function loadBatchedIndexedTitles(
   api: Api,
@@ -438,19 +445,30 @@ export async function loadBatchedIndexedTitles(
       BoxSet: { matches: [], typos: [] },
     };
   }
-  const response = await getItemsApi(api).getItems(
-    {
-      userId,
-      ids: [...uniqueIds],
-      enableTotalRecordCount: false,
-      imageTypeLimit: 1,
-      enableImageTypes: ["Primary", "Backdrop"],
-    },
-    { signal },
+  const ids = [...uniqueIds];
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += INDEX_IDS_PER_REQUEST) {
+    chunks.push(ids.slice(i, i + INDEX_IDS_PER_REQUEST));
+  }
+  const responses = await Promise.all(
+    chunks.map((chunk) =>
+      getItemsApi(api).getItems(
+        {
+          userId,
+          ids: chunk,
+          enableTotalRecordCount: false,
+          imageTypeLimit: 1,
+          enableImageTypes: ["Primary", "Backdrop"],
+        },
+        { signal },
+      ),
+    ),
   );
   const byId = new Map<string, BaseItemDto>();
-  for (const item of response.data.Items ?? []) {
-    if (item.Id) byId.set(normalizedId(item.Id), item);
+  for (const response of responses) {
+    for (const item of response.data.Items ?? []) {
+      if (item.Id) byId.set(normalizedId(item.Id), item);
+    }
   }
   const inOrder = (entries: readonly TitleEntry[]) =>
     entries

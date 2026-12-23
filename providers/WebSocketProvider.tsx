@@ -75,15 +75,28 @@ const WS_STARTUP_FALLBACK_MS = 4_000;
 function WebSocketCapabilitiesReporter({
   deviceId,
   isNetworkConnected,
+  isSocketConnected,
 }: {
   deviceId: string;
   isNetworkConnected: boolean;
+  isSocketConnected: boolean;
 }) {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
   const startupReady = useAtomValue(startupReadySessionAtom);
   const sessionKey = startupSessionKey(api?.basePath, user?.Id);
   const postedRef = useRef<string | null>(null);
+
+  // A server that restarted has forgotten what this phone can do. Its socket
+  // dropped too, so every socket after the first one posts again.
+  const socketRef = useRef({ connected: false, hadOne: false });
+  if (socketRef.current.connected !== isSocketConnected) {
+    if (isSocketConnected && socketRef.current.hadOne) postedRef.current = null;
+    socketRef.current = {
+      connected: isSocketConnected,
+      hadOne: socketRef.current.hadOne || isSocketConnected,
+    };
+  }
 
   useEffect(() => {
     if (!deviceId || !api?.accessToken || !isNetworkConnected) {
@@ -129,7 +142,14 @@ function WebSocketCapabilitiesReporter({
 
     const timer = setTimeout(post, CAPABILITIES_STARTUP_FALLBACK_MS);
     return () => clearTimeout(timer);
-  }, [api, deviceId, isNetworkConnected, sessionKey, startupReady]);
+  }, [
+    api,
+    deviceId,
+    isNetworkConnected,
+    isSocketConnected,
+    sessionKey,
+    startupReady,
+  ]);
 
   return null;
 }
@@ -422,6 +442,7 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
         <WebSocketCapabilitiesReporter
           deviceId={deviceId}
           isNetworkConnected={isNetworkConnected}
+          isSocketConnected={isConnected}
         />
         {children}
       </WebSocketContext.Provider>

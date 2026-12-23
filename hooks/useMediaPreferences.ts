@@ -90,7 +90,9 @@ export function useMediaPreferences(): MediaPreferences {
   const store = useStore();
   const queryClient = useQueryClient();
 
-  const { data: user } = useQuery<UserDto | undefined>({
+  const { data: user, isPlaceholderData: isUserPlaceholder } = useQuery<
+    UserDto | undefined
+  >({
     queryKey: ["authUser"],
     queryFn: async (context) => {
       if (!api) return undefined;
@@ -284,7 +286,9 @@ export function useMediaPreferences(): MediaPreferences {
   const seededForUserId = useRef<string | null>(null);
   const correctedForUserId = useRef<string | null>(null);
   useEffect(() => {
-    if (!isReady || !user?.Id) return;
+    // Seeding happens once per user, so it waits for the server's own answer:
+    // the placeholder is the profile as it was at sign-in.
+    if (!isReady || isUserPlaceholder || !user?.Id) return;
 
     const config = user.Configuration;
     const userAudioPreference = config?.AudioLanguagePreference;

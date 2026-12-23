@@ -623,14 +623,8 @@ const SessionCard = memo(function SessionCard({ session }: SessionCardProps) {
 
               <Pressable
                 onPress={handleVolumeDown}
-                disabled={isControlLoading[GeneralCommandType.VolumeDown]}
-                style={({ pressed }) => ({
-                  opacity: isControlLoading[GeneralCommandType.VolumeDown]
-                    ? 0.5
-                    : pressed
-                      ? 0.6
-                      : 1,
-                })}
+                // Never disabled: volume is tapped several times in a row
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
               >
                 <Ionicons name='volume-low' size={24} color={NeonBoard.text} />
               </Pressable>
@@ -657,14 +651,8 @@ const SessionCard = memo(function SessionCard({ session }: SessionCardProps) {
 
               <Pressable
                 onPress={handleVolumeUp}
-                disabled={isControlLoading[GeneralCommandType.VolumeUp]}
-                style={({ pressed }) => ({
-                  opacity: isControlLoading[GeneralCommandType.VolumeUp]
-                    ? 0.5
-                    : pressed
-                      ? 0.6
-                      : 1,
-                })}
+                // Never disabled: volume is tapped several times in a row
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
               >
                 <Ionicons name='volume-high' size={24} color={NeonBoard.text} />
               </Pressable>

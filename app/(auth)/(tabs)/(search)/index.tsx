@@ -5,7 +5,7 @@ import type {
   BaseItemPerson,
   ImageType,
 } from "@jellyfin/sdk/lib/generated-client/models";
-import { getItemsApi, getSearchApi } from "@jellyfin/sdk/lib/utils/api";
+import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useLocalSearchParams, useSegments } from "expo-router";
@@ -64,7 +64,6 @@ import { BACKDROP_QUALITY, imageWidthFor } from "@/utils/imageSizes";
 import { isCancellation } from "@/utils/isCancellation";
 import { getBackdropUrl } from "@/utils/jellyfin/image/getBackdropUrl";
 import { getPrimaryImageUrl } from "@/utils/jellyfin/image/getPrimaryImageUrl";
-import { partitionSearchHints } from "@/utils/jellyfin/searchHints";
 import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type {
   MovieResult,
@@ -404,8 +403,7 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
   const streamyStatsServerUrl = useSetting("streamyStatsServerUrl");
   const marlinServerUrl = useSetting("marlinServerUrl");
 
-  const useJellyfinHints = searchEngine === "Jellyfin";
-  const legacySearchEnabled = !useJellyfinHints;
+  const usesTitleIndex = searchEngine === "Jellyfin";
 
   const searchFn = useCallback(
     ({
@@ -430,46 +428,11 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
     [api, user?.Id, searchEngine, streamyStatsServerUrl, marlinServerUrl],
   );
 
-  // Fast single-query `/Search/Hints` path for Jellyfin (media + people in ONE
-  // SQLite pass, omitting `includeItemTypes` so Jellyfin returns Movie, Series,
-  // Episode, BoxSet, and Person without running two contending scans).
+  // One request per section, on purpose. A single `/Search/Hints` call shares
+  // its limit across every type, so episodes and people crowd out the movies
+  // and shows ("john" came back with 47 people and no movies).
   const {
-    data: searchHints,
-    isFetching: hintsFetching,
-    isError: hintsError,
-    refetch: refetchHints,
-  } = useQuery({
-    queryKey: ["search", "hints", user?.Id, !kid, debouncedSearch],
-    queryFn: async ({ signal }) => {
-      if (!api) return partitionSearchHints([], 10, !kid);
-      try {
-        const response = await getSearchApi(api).getSearchHints(
-          {
-            searchTerm: debouncedSearch,
-            userId: user?.Id,
-            limit: 50,
-            includeMedia: true,
-            includePeople: !kid,
-            includeGenres: false,
-            includeStudios: false,
-            includeArtists: false,
-          },
-          { signal },
-        );
-        return partitionSearchHints(response.data.SearchHints ?? [], 10, !kid);
-      } catch (error) {
-        if (isCancellation(error)) return partitionSearchHints([], 10, !kid);
-        throw error;
-      }
-    },
-    staleTime: Freshness.default,
-    retry: false,
-    enabled: useJellyfinHints && Boolean(api),
-  });
-
-  // Legacy per-category queries (Streamystats & Marlin search engines only).
-  const {
-    data: legacyMovies,
+    data: serverMovies,
     isFetching: l1,
     isError: e1,
     refetch: r1,
@@ -482,11 +445,11 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: legacySearchEnabled,
+    enabled: Boolean(api),
   });
 
   const {
-    data: legacySeries,
+    data: serverSeries,
     isFetching: l2,
     isError: e2,
     refetch: r2,
@@ -499,11 +462,25 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: legacySearchEnabled,
+    enabled: Boolean(api),
   });
 
+  // Movies and shows go first; the other sections follow once both settle. A
+  // slow or failed primary request cannot hold them back for long.
+  const [secondaryQuery, setSecondaryQuery] = useState("");
+  useEffect(() => {
+    if (!debouncedSearch) return;
+    const timeout = setTimeout(() => setSecondaryQuery(debouncedSearch), 650);
+    return () => clearTimeout(timeout);
+  }, [debouncedSearch]);
+  const secondaryEnabled =
+    Boolean(api) &&
+    (((serverMovies !== undefined || e1) &&
+      (serverSeries !== undefined || e2)) ||
+      secondaryQuery === debouncedSearch);
+
   const {
-    data: legacyEpisodes,
+    data: episodes,
     isFetching: l3,
     isError: e3,
     refetch: r3,
@@ -516,11 +493,11 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: legacySearchEnabled,
+    enabled: secondaryEnabled,
   });
 
   const {
-    data: legacyCollections,
+    data: serverCollections,
     isFetching: l7,
     isError: e7,
     refetch: r7,
@@ -539,11 +516,11 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: legacySearchEnabled,
+    enabled: secondaryEnabled,
   });
 
   const {
-    data: legacyActors,
+    data: actors,
     isFetching: l8,
     isError: e8,
     refetch: r8,
@@ -556,31 +533,23 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
         signal,
       }),
     staleTime: Freshness.default,
-    enabled: legacySearchEnabled && !kid,
+    enabled: secondaryEnabled && !kid,
   });
 
   // Fuzzy title search, as on WeaselPlex TV (owner, 2026-10-16): the
   // member's own index of titles finds M*A*S*H for "MASH" and MobLand for
   // "mob land", which the server's search misses. One batched request fetches
   // Movie, Series, and BoxSet index matches together with full BaseItemDtos.
-  const titleIndex = useTitleIndex(useJellyfinHints);
+  const titleIndex = useTitleIndex(usesTitleIndex);
   const titleMatches = useMemo(
     () =>
-      titleIndex && useJellyfinHints
+      titleIndex && usesTitleIndex
         ? matchTitles(titleIndex.titles, debouncedSearch)
         : undefined,
-    [titleIndex, useJellyfinHints, debouncedSearch],
+    [titleIndex, usesTitleIndex, debouncedSearch],
   );
   const { data: batchedIndexed, isFetching: indexedFetching } =
-    useBatchedIndexedTitles(titleMatches, useJellyfinHints);
-
-  const serverMovies = useJellyfinHints ? searchHints?.Movie : legacyMovies;
-  const serverSeries = useJellyfinHints ? searchHints?.Series : legacySeries;
-  const serverCollections = useJellyfinHints
-    ? searchHints?.BoxSet
-    : legacyCollections;
-  const episodes = useJellyfinHints ? searchHints?.Episode : legacyEpisodes;
-  const actors = useJellyfinHints ? searchHints?.Person : legacyActors;
+    useBatchedIndexedTitles(titleMatches, usesTitleIndex);
 
   const movies = useMemo(
     () => mergeSearchResults(batchedIndexed?.Movie, serverMovies),
@@ -605,9 +574,8 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
     );
   }, [episodes, movies, series, collections, actors]);
 
-  const loading = useJellyfinHints
-    ? hintsFetching || indexedFetching
-    : l1 || l2 || l3 || l7 || l8;
+  const loading =
+    !secondaryEnabled || l1 || l2 || l3 || l7 || l8 || indexedFetching;
 
   /**
    * Retry handlers for whichever categories failed. Categories resolve
@@ -615,31 +583,15 @@ const ActiveSearchResults = memo(function ActiveSearchResults({
    * nothing else.
    */
   const failedRetries = useMemo(() => {
-    const entries = useJellyfinHints
-      ? ([[hintsError, refetchHints]] as const)
-      : ([
-          [e1, r1],
-          [e2, r2],
-          [e3, r3],
-          [e7, r7],
-          [e8, r8],
-        ] as const);
+    const entries = [
+      [e1, r1],
+      [e2, r2],
+      [e3, r3],
+      [e7, r7],
+      [e8, r8],
+    ] as const;
     return entries.filter(([isError]) => isError).map(([, retry]) => retry);
-  }, [
-    useJellyfinHints,
-    hintsError,
-    refetchHints,
-    e1,
-    r1,
-    e2,
-    r2,
-    e3,
-    r3,
-    e7,
-    r7,
-    e8,
-    r8,
-  ]);
+  }, [e1, r1, e2, r2, e3, r3, e7, r7, e8, r8]);
 
   const showInitialSkeleton = loading && noResults;
 

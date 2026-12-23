@@ -1,5 +1,5 @@
 import NetInfo from "@react-native-community/netinfo";
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { getLocales } from "expo-localization";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useRef, useState } from "react";
@@ -722,6 +722,9 @@ export function RequestStatusCoordinator() {
       };
       let cancelRefresh: ReturnType<typeof setTimeout> | null = null;
       const forget = (id: number) => {
+        const forgottenMedia = store
+          .get(requestQueueAtom)
+          .items.find((i) => i.request.id === id)?.request;
         setQueue((latest) => {
           if (latest.scopeKey !== scopeKey) return latest;
           const forgotten = forgetRequest(latest.journal, id);
@@ -744,6 +747,18 @@ export function RequestStatusCoordinator() {
           };
         });
         eventBus.emit(LIVE_FORGET_EVENT, id);
+        // The title page, Discover results and filmographies show whether a
+        // title is requested, and a cancel changes that.
+        const stale: QueryKey[] = [
+          ["search", "jellyseerr"],
+          ["jellyseerr", "person"],
+        ];
+        const tmdbId = forgottenMedia?.media?.tmdbId;
+        if (forgottenMedia && tmdbId != null)
+          stale.push(["jellyseerr", "detail", forgottenMedia.type, tmdbId]);
+        void Promise.allSettled(
+          stale.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+        );
       };
       const cancel = async (id: number): Promise<Text | null> => {
         const row = store
@@ -813,6 +828,8 @@ export function RequestStatusCoordinator() {
         writeJournal(storage, scopeKey, journal);
       }
       let missing = new Map<number, number>();
+      // Rows known only from the saved snapshot, not from a read in this run
+      let snapshotOnly = new Set<number>();
       let failures = 0;
       // Plan 5.3 Rule 3: ONLY read a persisted snapshot AFTER verify() confirms ownership.
       const snapshot = !Platform.isTV
@@ -833,6 +850,7 @@ export function RequestStatusCoordinator() {
             phase: "ready",
           };
         }
+        snapshotOnly = new Set(snapshot?.items.map((i) => i.request.id));
         return {
           ...emptyQueueState(),
           accountKey: account,
@@ -876,10 +894,13 @@ export function RequestStatusCoordinator() {
             ],
             downloadObserved: new Set(journal.downloadObserved),
             missing,
+            snapshotOnly,
             isCurrent,
           });
           if (result.kind === "superseded" || !isCurrent()) return;
           missing = result.missing;
+          for (const item of result.items)
+            if (item.fresh) snapshotOnly.delete(item.request.id);
           // Fold in journal changes made meanwhile (the queue was seen) before folding the read.
           const latest = store.get(requestQueueAtom);
           if (latest.scopeKey === scopeKey && latest.verified)

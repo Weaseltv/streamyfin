@@ -263,6 +263,21 @@ describe("show seasons", () => {
 });
 
 describe("removal", () => {
+  test("a row known only from the saved snapshot goes at its first 404, other failures keep it", async () => {
+    const saved = [asItem(movie(5)), asItem(movie(6))];
+    const { api } = fakeApi({ list: [], details: { 5: 404, 6: 500 } });
+    const r = ok(
+      await syncOwnRequests(
+        api,
+        input({ previous: saved, snapshotOnly: new Set([5, 6]) }),
+      ),
+    );
+    expect(r.items.map((i) => i.request.id)).toEqual([6]);
+    // Not yet confirmed: the journal still waits for the second 404
+    expect(r.confirmedGone.size).toBe(0);
+    expect(r.missing.get(5)).toBe(1);
+  });
+
   test("a request missing from a complete list goes after two 404s on separate syncs", async () => {
     const gone = asItem(movie(5));
     const { api } = fakeApi({ list: [movie(1)] });

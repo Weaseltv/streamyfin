@@ -35,6 +35,36 @@ export const seasonNumberEpisodesQueryKey = (
     0,
   ] as const;
 
+/**
+ * A kid page's list of one season (kid-only fields, never the adult entry).
+ * Shares the `["episodes", seriesId, ...]` prefix so playback refresh and
+ * marking played cover it too.
+ */
+export const kidSeasonEpisodesQueryKey = (
+  seriesId: string | null | undefined,
+  seasonId: string | null | undefined,
+  scope: string | null | undefined,
+) => ["episodes", seriesId, "kid-season", seasonId, scope] as const;
+
+/**
+ * The season a list fetched by season NUMBER may be stored under, or undefined
+ * when it can't be told: a show can have two seasons with one number, or mix
+ * specials into a season.
+ */
+export function numberedSeasonId(
+  items: readonly BaseItemDto[],
+  seasonNumber: number,
+): string | undefined {
+  const seasonId = items[0]?.SeasonId;
+  if (!seasonId) return undefined;
+  return items.every(
+    (item) =>
+      item.SeasonId === seasonId && item.ParentIndexNumber === seasonNumber,
+  )
+    ? seasonId
+    : undefined;
+}
+
 function isTvRuntime(): boolean {
   try {
     // Lazy lookup avoids hard-failing pure `bun test` runs when Platform isn't mocked.

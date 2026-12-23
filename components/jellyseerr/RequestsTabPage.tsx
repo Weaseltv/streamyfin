@@ -95,6 +95,7 @@ import {
   resolveIntent,
 } from "@/utils/requestStatus/intent";
 import type { RowMetadata } from "@/utils/requestStatus/metadata";
+import { libraryItemIdFor } from "@/utils/requestStatus/stage";
 import { lookupLibraryItemId } from "@/utils/requestStatus/sync";
 import { store } from "@/utils/store";
 import {
@@ -618,7 +619,8 @@ export function RequestsTabPage() {
                 "movie",
                 Number(tmdb),
               ]);
-              if (cached) return cached as never;
+              if (libraryItemIdFor(cached?.mediaInfo, request.is4k === true))
+                return cached as never;
               const fetched = await client.movieDetails(tmdb);
               if (fetched) {
                 queryClient.setQueryData(
@@ -635,7 +637,8 @@ export function RequestsTabPage() {
                 "tv",
                 Number(tmdb),
               ]);
-              if (cached) return cached as never;
+              if (libraryItemIdFor(cached?.mediaInfo, request.is4k === true))
+                return cached as never;
               const fetched = await client.tvDetails(tmdb);
               if (fetched) {
                 queryClient.setQueryData(

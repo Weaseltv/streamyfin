@@ -64,6 +64,7 @@ import { writeErrorLog, writeInfoLog } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
 import { isAdultOnlyRoute } from "@/utils/profiles/navigation";
 import {
+  clearBiometricsCache,
   forgetProfileBiometric,
   grantIsCurrent,
   isKidProtected,
@@ -2177,7 +2178,11 @@ function PluginSettingsRefresher({
   // Initial per-session fetch: immediate on TV, gated behind startupReady (or
   // 6s fallback) on phones.
   useEffect(() => {
-    if (!api?.accessToken || !sessionKey) return;
+    if (!api?.accessToken || !sessionKey) {
+      // Signed out: signing in again, even as the same person, reads them anew
+      lastRefreshRef.current = { session: "", at: 0 };
+      return;
+    }
     if (lastRefreshRef.current.session === sessionKey) return;
     if (Platform.isTV || startupReady === sessionKey) {
       triggerRefresh(sessionKey, true);
@@ -2194,6 +2199,8 @@ function PluginSettingsRefresher({
   // Foreground refresh with 10-minute cooldown.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextAppState) => {
+      // Face ID or fingerprints can be turned on or off in the phone's settings
+      if (nextAppState === "background") clearBiometricsCache();
       if (nextAppState !== "active") return;
       const currentApi = store.get(apiAtom);
       const currentUser = store.get(userAtom);

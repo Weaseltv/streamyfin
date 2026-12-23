@@ -47,6 +47,7 @@ import {
   pickKidNextEpisode,
 } from "@/utils/kidTitlePlayback";
 import { useNavTimingStage } from "@/utils/navTiming";
+import { kidSeasonEpisodesQueryKey } from "@/utils/query/seasonEpisodes";
 
 type KidSeason = BaseItemDto & { Id: string };
 
@@ -132,11 +133,11 @@ export function KidSeriesPage({
     seasonId ? item.Id === seasonId : item.IndexNumber === Number(seasonIndex),
   );
   // Start season episodes in RTT 1 whenever route `seasonId` is already known,
-  // sharing `["kid-episodes", seriesId, activeSeasonId, scope]` with tap-time
+  // sharing `kidSeasonEpisodesQueryKey` with tap-time
   // prefetch and including `fields: ["Overview"]` to eliminate RTT 4.
   const activeSeasonId = season?.Id ?? seasonId;
   const seasonEpisodes = useQuery({
-    queryKey: ["kid-episodes", seriesId, activeSeasonId, scope],
+    queryKey: kidSeasonEpisodesQueryKey(seriesId, activeSeasonId, scope),
     enabled: showSeason && !!activeSeasonId && !!scope,
     gcTime: 0,
     staleTime: Freshness.detail,
@@ -166,7 +167,7 @@ export function KidSeriesPage({
     useCallback(() => {
       if (didBlurRef.current && scope) {
         void queryClient.invalidateQueries({
-          queryKey: ["kid-episodes", seriesId],
+          queryKey: ["episodes", seriesId, "kid-season"],
         });
         void queryClient.invalidateQueries({
           queryKey: ["nextUp", seriesId, "kid", scope],

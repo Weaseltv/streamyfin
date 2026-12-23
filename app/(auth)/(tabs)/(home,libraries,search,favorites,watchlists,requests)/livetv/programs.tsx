@@ -26,6 +26,8 @@ const TVLiveTVPage = Platform.isTV
       .TVLiveTVPage as typeof import("@/components/livetv/TVLiveTVPage").TVLiveTVPage)
   : null;
 
+/** What is on changes by the minute. */
+const ON_NOW_STALE_MS = 60 * 1000;
 const NEAR_PLACEHOLDER_STYLE = { minHeight: 1 } as const;
 const RAILS_CONTAINER_STYLE = {
   flexDirection: "column" as const,
@@ -268,6 +270,7 @@ function MobileLiveTVPrograms() {
             orientation='horizontal'
             accent={NeonBoard.green}
             onSettled={handleOnNowSettled}
+            staleTime={ON_NOW_STALE_MS}
           />
           <ScrollingCollectionList
             queryKey={showsKey}

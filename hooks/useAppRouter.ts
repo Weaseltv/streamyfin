@@ -251,6 +251,44 @@ function getNavPushGuard(navigation: object): NavPushGuard {
   return guard;
 }
 
+/** How long a push may take to blur its screen before the guard lets go. */
+export const PUSH_GUARD_RELEASE_MS = 500;
+
+type GuardedNavigation = object & {
+  isFocused?: () => boolean;
+  addListener?: (event: any, callback: () => void) => unknown;
+};
+
+/**
+ * Takes the push guard for [navigation], or returns undefined when a push is
+ * already under way or its screen is not focused. Call the returned function
+ * to let go early.
+ *
+ * Coming back to the screen releases the guard. That alone is not enough:
+ * hosts mounted beside the navigator (the long-press sheet, the request
+ * banner, notification taps) hold the ROOT navigation, which never blurs, so
+ * it never gets a "focus" event and one push would lock them for good. If the
+ * push hasn't blurred the screen shortly after, the guard is released too.
+ */
+export function takeNavPushGuard(
+  navigation: GuardedNavigation,
+): (() => void) | undefined {
+  const guard = getNavPushGuard(navigation);
+  if (navigation.isFocused?.() === false || guard.inFlight) return undefined;
+  const release = () => {
+    guard.inFlight = false;
+  };
+  if (!guard.listening && typeof navigation.addListener === "function") {
+    guard.listening = true;
+    navigation.addListener("focus", release);
+  }
+  guard.inFlight = true;
+  setTimeout(() => {
+    if (navigation.isFocused?.() !== false) release();
+  }, PUSH_GUARD_RELEASE_MS);
+  return release;
+}
+
 /**
  * Drop-in replacement for expo-router's useRouter that automatically
  * preserves offline state across navigation and guards against duplicate
@@ -283,18 +321,10 @@ export function useAppRouter() {
       // navigation state (only the native render is slow). Also guards Android
       // TV duplicate select presses fired in the same JS batch before blur.
       // No navigation context => nothing to guard (deep-link pushes from root).
-      let guard: NavPushGuard | undefined;
+      let releaseGuard: (() => void) | undefined;
       if (navigation) {
-        guard = getNavPushGuard(navigation);
-        if (navigation.isFocused?.() === false || guard.inFlight) return;
-        if (!guard.listening && typeof navigation.addListener === "function") {
-          guard.listening = true;
-          const targetGuard = guard;
-          navigation.addListener("focus", () => {
-            targetGuard.inFlight = false;
-          });
-        }
-        guard.inFlight = true;
+        releaseGuard = takeNavPushGuard(navigation);
+        if (!releaseGuard) return;
       }
       try {
         const localPush = resolveLocalStackPush(href, navigation, isOffline);
@@ -319,7 +349,7 @@ export function useAppRouter() {
       } catch (e) {
         // A push that throws never blurs the screen, so the focus listener
         // would never reset the guard — release it here to avoid a stuck lock.
-        if (guard) guard.inFlight = false;
+        releaseGuard?.();
         throw e;
       }
     },

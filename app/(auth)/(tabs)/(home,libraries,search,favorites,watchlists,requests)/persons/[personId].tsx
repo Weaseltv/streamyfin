@@ -168,7 +168,7 @@ const MobileActorPage: React.FC<{ personId: string }> = ({ personId }) => {
         phoneSignal(context, Platform.isTV),
       );
     },
-    staleTime: Freshness.person,
+    staleTime: Freshness.default,
     placeholderData: filmographyPlaceholder,
     getNextPageParam: (lastPage, pages) => {
       if (

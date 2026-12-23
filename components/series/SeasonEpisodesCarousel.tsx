@@ -1,7 +1,7 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useIsFocused } from "expo-router";
-import { useAtomValue } from "jotai";
+import { atom, useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -17,7 +17,10 @@ import { NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
-import { useDownloadActions } from "@/providers/DownloadProvider";
+import {
+  downloadsRefreshAtom,
+  useDownloadActions,
+} from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { useOfflineMode } from "@/providers/OfflineModeProvider";
 import { getDownloadedEpisodesBySeasonId } from "@/utils/downloads/offline-series";
@@ -50,6 +53,8 @@ interface Props {
   containerStyle?: ViewStyle;
 }
 
+const zeroRevisionAtom = atom(0);
+
 const episodeKeyExtractor = (ep: BaseItemDto, idx: number) =>
   ep.Id ?? String(idx);
 
@@ -75,6 +80,11 @@ export const SeasonEpisodesCarousel: React.FC<Props> = ({
     scrollRef.current?.scrollToIndex(index, -16);
   }, []);
 
+  // Offline, a finished or removed download changes the list
+  const offlineRevision = useAtomValue(
+    isOffline ? downloadsRefreshAtom : zeroRevisionAtom,
+  );
+
   const seasonId = item?.SeasonId;
   const seriesId = item?.SeriesId;
   const isKid = user?.Policy?.MaxParentalRating != null;
@@ -87,7 +97,7 @@ export const SeasonEpisodesCarousel: React.FC<Props> = ({
   // no card here draws.
   const { data: episodes, isPending } = useQuery<BaseItemDto[]>({
     queryKey: isOffline
-      ? ["episodes", seasonId, isOffline]
+      ? ["episodes", seasonId, isOffline, offlineRevision]
       : seasonEpisodesQueryKey(seriesId, seasonId),
     queryFn: async (context) => {
       if (isOffline) {
@@ -106,7 +116,7 @@ export const SeasonEpisodesCarousel: React.FC<Props> = ({
     // A list the show page fetched a moment ago is not asked for again.
     // Progress changes do not wait for this: playback and mark-as-played
     // invalidate the list, which refetches it whatever its age.
-    staleTime: isOffline ? Infinity : Freshness.detail,
+    staleTime: isOffline ? 0 : Freshness.progression,
   });
 
   const currentIndex = useMemo(() => {
