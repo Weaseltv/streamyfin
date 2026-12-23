@@ -935,6 +935,10 @@ export const JellyfinProvider: React.FC<{
     [publishPhoneProfile],
   );
 
+  // Only from the profile button. Coming back from the background (or from
+  // picture in picture) keeps the profile that is open: the chooser and its
+  // PIN are asked for when the app starts, not on every return (owner,
+  // 2026-12-23).
   const openProfileChooser = useCallback(() => {
     void clearSessionState();
     if (appRouter.canDismiss()) appRouter.dismissAll();
@@ -1045,23 +1049,6 @@ export const JellyfinProvider: React.FC<{
       }
     }
   }, []);
-
-  useEffect(() => {
-    if (!phoneProfilesEnabled) return;
-    let wasBackgrounded = AppState.currentState === "background";
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "background") wasBackgrounded = true;
-      if (state !== "active" || !wasBackgrounded) return;
-      wasBackgrounded = false;
-      if (
-        store.get(userAtom)?.Id &&
-        profilesFor(getServerUrlFromStorage()).length > 1
-      ) {
-        openProfileChooser();
-      }
-    });
-    return () => subscription.remove();
-  }, [openProfileChooser]);
 
   const headers = useMemo(() => {
     if (!deviceId) return {};
