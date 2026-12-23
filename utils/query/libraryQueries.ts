@@ -462,7 +462,9 @@ function libraryGridStaleTime(
 /**
  * Shared infinite-query options for mobile library grids (`[libraryId].tsx`,
  * tap-time prefetch, and idle warming). Uses the exact 14-element cache key
- * and drops `TotalRecordCount` SQLite count scans on unfiltered queries.
+ * and skips the SQLite count scan on unfiltered queries. The server then answers
+ * with the length of the page as `TotalRecordCount`, so an unfiltered page's
+ * total must never be read as the size of the library.
  */
 export function libraryGridQueryOptions(params: LibraryGridQueryParams) {
   const {
@@ -537,8 +539,16 @@ export function libraryGridQueryOptions(params: LibraryGridQueryParams) {
       );
       return response.data || null;
     },
+    // Dropped here rather than in queryFn so pages already saved on a phone with
+    // a page-length total page on too.
     getNextPageParam: (lastPage, _pages, lastPageParam) =>
-      getNextLibraryPage(lastPage, lastPageParam, pageSize),
+      getNextLibraryPage(
+        unfiltered && lastPage
+          ? { ...lastPage, TotalRecordCount: undefined }
+          : lastPage,
+        lastPageParam,
+        pageSize,
+      ),
     getPreviousPageParam: (_firstPage, _pages, firstPageParam) =>
       getPreviousLibraryPage(firstPageParam, pageSize),
     initialPageParam: jumpStart,

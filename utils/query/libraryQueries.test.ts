@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Api } from "@jellyfin/sdk";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
-import { onlineManager, QueryClient } from "@tanstack/react-query";
+import {
+  InfiniteQueryObserver,
+  onlineManager,
+  QueryClient,
+} from "@tanstack/react-query";
 import { Freshness } from "@/constants/queryFreshness";
 import {
   allCollectionsQueryOptions,
@@ -291,7 +295,7 @@ describe("slimCollectionItem & allCollectionsQueryOptions", () => {
 });
 
 describe("libraryGridQueryOptions", () => {
-  test("uses exact 14-element key, omits TotalRecordCount when unfiltered, keeps it when filtered, and paginates with pageSize", async () => {
+  test("uses exact 14-element key, skips the count when unfiltered, keeps it when filtered, and paginates with pageSize", async () => {
     const seen: URLSearchParams[] = [];
     const api = mockApi((_url, params) => {
       seen.push(params);
@@ -303,8 +307,9 @@ describe("libraryGridQueryOptions", () => {
         Items: Array.from({ length: count }, (_, i) => ({
           Id: `item-${start + i}`,
         })),
+        // As the server answers: the page's own length when not counting
         TotalRecordCount:
-          params.get("enableTotalRecordCount") === "false" ? 0 : 30,
+          params.get("enableTotalRecordCount") === "false" ? count : 30,
       };
     });
 
@@ -339,10 +344,21 @@ describe("libraryGridQueryOptions", () => {
     expect(seen[0].get("enableTotalRecordCount")).toBe("false");
     expect(seen[0].get("limit")).toBe("24");
     expect(page0.pages[0]?.Items).toHaveLength(24);
-    // Continues past page 0 despite TotalRecordCount: 0
+    // Continues past page 0 although the server calls its 24 titles the total
+    expect(page0.pages[0]?.TotalRecordCount).toBe(24);
     expect(
       unfilteredOpts.getNextPageParam(page0.pages[0], page0.pages, 0, [0]),
     ).toBe(24);
+
+    // The page saved on the phone carries that total too; it loads to the end
+    const observer = new InfiniteQueryObserver(client, unfilteredOpts);
+    expect(observer.getCurrentResult().hasNextPage).toBe(true);
+    await observer.fetchNextPage();
+    expect(observer.getCurrentResult().hasNextPage).toBe(false);
+    expect(
+      observer.getCurrentResult().data?.pages.flatMap((p) => p?.Items ?? []),
+    ).toHaveLength(30);
+    seen.length = 1;
 
     // Filtered grid keeps enableTotalRecordCount: true
     const filteredOpts = libraryGridQueryOptions({

@@ -193,7 +193,7 @@ describe("navigation from an arbitrary library page", () => {
     expect(getPreviousLibraryPage(0, 36)).toBeUndefined();
   });
 
-  test("continues pagination when TotalRecordCount is 0 (enableTotalRecordCount: false) and stops on a short or empty page", () => {
+  test("continues pagination without a total and stops on a short or empty page", () => {
     const fullPage = Array.from({ length: 24 }, (_, i) =>
       item(i, `Title ${i}`),
     );
