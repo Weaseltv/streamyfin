@@ -450,12 +450,13 @@ const SeriesPage: React.FC = () => {
   ]);
 
   useEffect(() => {
-    if (allEpisodesError && openDownloadSheetOnLoad) {
+    // A retry over an older copy still reports the last error while it runs
+    if (allEpisodesError && !allEpisodesFetching && openDownloadSheetOnLoad) {
       setOpenDownloadSheetOnLoad(false);
       setDownloadSeriesRequested(false);
       toast.error(t("home.downloads.toasts.failed_to_start_download"));
     }
-  }, [allEpisodesError, openDownloadSheetOnLoad, t]);
+  }, [allEpisodesError, allEpisodesFetching, openDownloadSheetOnLoad, t]);
 
   const handleRequestDownloadSeries = useCallback(() => {
     setDownloadSeriesRequested(true);
