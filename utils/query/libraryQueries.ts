@@ -23,10 +23,7 @@ import type {
   SortOrderOption,
 } from "@/utils/atoms/filters";
 import { groupTag } from "@/utils/collectionGroups";
-import {
-  getNextLibraryPage,
-  getPreviousLibraryPage,
-} from "@/utils/libraryAlphabet";
+import { getPreviousLibraryPage } from "@/utils/libraryAlphabet";
 import { loadJustAdded, loadJustReleased } from "@/utils/libraryRecommended";
 import { libraryGridItemType } from "@/utils/libraryStandIn";
 
@@ -459,6 +456,31 @@ function libraryGridStaleTime(
     : Freshness.catalog;
 }
 
+/** Set by the kid content guard: how many titles it took out of the response. */
+const KID_REMOVED_HEADER = "x-weaselplex-kid-removed";
+
+/** A grid page, with how many of its titles a kid profile may not see. */
+export type LibraryGridPage = BaseItemDtoQueryResult & { kidRemoved?: number };
+
+/**
+ * Where the next page starts, counted in the server's titles: a page the kid
+ * guard shortened is still a full page, not the end of the library.
+ */
+export function nextLibraryGridPage(
+  page: LibraryGridPage | null,
+  startIndex: number,
+  pageSize: number,
+  unfiltered: boolean,
+): number | undefined {
+  if (!page) return undefined;
+  const removed = page.kidRemoved ?? 0;
+  const next = startIndex + (page.Items?.length ?? 0) + removed;
+  if (next === startIndex) return undefined;
+  const total = unfiltered ? 0 : (page.TotalRecordCount ?? 0) + removed;
+  if (total > 0) return next >= total ? undefined : next;
+  return next - startIndex < pageSize ? undefined : next;
+}
+
 /**
  * Shared infinite-query options for mobile library grids (`[libraryId].tsx`,
  * tap-time prefetch, and idle warming). Uses the exact 14-element cache key
@@ -528,27 +550,22 @@ export function libraryGridQueryOptions(params: LibraryGridQueryParams) {
       pageSize,
       group,
     ] as const,
-    queryFn: async ({
-      pageParam,
-      signal,
-    }): Promise<BaseItemDtoQueryResult | null> => {
+    queryFn: async ({ pageParam, signal }): Promise<LibraryGridPage | null> => {
       if (!api || !userId || !libraryId) return null;
       const response = await getItemsApi(api).getItems(
         { ...request, limit: pageSize, startIndex: pageParam },
         { signal },
       );
-      return response.data || null;
+      if (!response.data) return null;
+      const removed = Number(response.headers?.[KID_REMOVED_HEADER]) || 0;
+      return removed > 0
+        ? { ...response.data, kidRemoved: removed }
+        : response.data;
     },
     // Dropped here rather than in queryFn so pages already saved on a phone with
     // a page-length total page on too.
     getNextPageParam: (lastPage, _pages, lastPageParam) =>
-      getNextLibraryPage(
-        unfiltered && lastPage
-          ? { ...lastPage, TotalRecordCount: undefined }
-          : lastPage,
-        lastPageParam,
-        pageSize,
-      ),
+      nextLibraryGridPage(lastPage, lastPageParam, pageSize, unfiltered),
     getPreviousPageParam: (_firstPage, _pages, firstPageParam) =>
       getPreviousLibraryPage(firstPageParam, pageSize),
     initialPageParam: jumpStart,

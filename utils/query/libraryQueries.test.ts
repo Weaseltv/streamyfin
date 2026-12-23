@@ -17,6 +17,7 @@ import {
   libraryGridPageSize,
   libraryGridQueryOptions,
   libraryRecommendedRowQueryOptions,
+  nextLibraryGridPage,
   prefetchLibraryLanding,
   prioritizeLibrariesForWarm,
   resolveInitialMobileFilters,
@@ -386,6 +387,28 @@ describe("libraryGridQueryOptions", () => {
     });
     expect(randomOpts.staleTime).toBe(0);
     client.clear();
+  });
+});
+
+describe("nextLibraryGridPage", () => {
+  const page = (shown: number, kidRemoved = 0, total?: number) => ({
+    Items: Array.from({ length: shown }, (_, i) => ({ Id: `${i}` })),
+    TotalRecordCount: total ?? shown,
+    kidRemoved,
+  });
+
+  test("a page a kid profile sees only part of is not the end", () => {
+    expect(nextLibraryGridPage(page(23, 1), 0, 24, true)).toBe(24);
+    expect(nextLibraryGridPage(page(0, 24), 24, 24, true)).toBe(48);
+    expect(nextLibraryGridPage(page(10, 2), 48, 24, true)).toBeUndefined();
+    expect(nextLibraryGridPage(page(0), 48, 24, true)).toBeUndefined();
+  });
+
+  test("a filtered grid ends at the server's total, hidden titles included", () => {
+    // 60 titles on the server; the guard lowers each page's total by its own
+    expect(nextLibraryGridPage(page(22, 2, 58), 0, 24, false)).toBe(24);
+    expect(nextLibraryGridPage(page(24, 0, 60), 24, 24, false)).toBe(48);
+    expect(nextLibraryGridPage(page(11, 1, 59), 48, 24, false)).toBeUndefined();
   });
 });
 
