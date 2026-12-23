@@ -762,18 +762,6 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     ],
   );
 
-  // Read cached library count (populated by Libraries tab / Home idle warm)
-  // so PageHead tally and alphabet rail render immediately on Frame 1 even
-  // when unfiltered grid pages omit TotalRecordCount.
-  const { data: cachedLibraryCount } = useQuery(
-    libraryCountQueryOptions(
-      api,
-      user?.Id,
-      { Id: libraryId, CollectionType: collectionType },
-      { enabled: false },
-    ),
-  );
-
   const {
     data,
     isFetching,
@@ -1126,17 +1114,28 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     () => alphabet?.entries.map((entry) => entry.letter) ?? [],
     [alphabet],
   );
-  const firstPageTotal = data?.pages?.[0]?.TotalRecordCount;
-  const serverTotalCount = isUnfiltered
-    ? firstPageTotal && firstPageTotal > 0
-      ? firstPageTotal
-      : undefined
-    : firstPageTotal;
+  // Unfiltered grid pages are fetched without a count and carry their own length
+  // as the total, so the tally and the A–Z rail read the library's own count:
+  // cached by the Libraries tab and Home, otherwise fetched after page 1.
+  const { data: libraryCount } = useQuery(
+    libraryCountQueryOptions(
+      api,
+      user?.Id,
+      { Id: libraryId, CollectionType: collectionType },
+      {
+        enabled:
+          isUnfiltered &&
+          !groupedCollections &&
+          !inRecommendedMode &&
+          libraryKnown &&
+          postPageReady,
+      },
+    ),
+  );
+  const unfilteredCount = isUnfiltered ? libraryCount : undefined;
   const totalCount = groupedCollections
-    ? (allCollections?.length ??
-      (isUnfiltered ? cachedLibraryCount : undefined))
-    : (serverTotalCount ??
-      (isUnfiltered ? cachedLibraryCount : undefined) ??
+    ? (allCollections?.length ?? unfilteredCount)
+    : ((isUnfiltered ? unfilteredCount : data?.pages?.[0]?.TotalRecordCount) ??
       alphabet?.totalCount);
   const showAlphabet =
     nameSorted && !groupedCollections && (totalCount ?? 0) > pageSize;
@@ -1584,11 +1583,22 @@ const MobileLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
     [updateRailTop, hasPreviousPage, isFetching, fetchPreviousPage],
   );
 
+  // FlashList reports the end once until its data changes. Reaching it while a
+  // saved grid is refreshing is remembered, or a refresh that brings back the
+  // same titles would leave the list stuck there.
+  const endReachedWhileFetchingRef = useRef(false);
   const handleEndReached = useCallback(() => {
-    if (hasNextPage && !isFetching) {
-      void fetchNextPage({ cancelRefetch: false });
+    if (isFetching) {
+      endReachedWhileFetchingRef.current = true;
+      return;
     }
+    if (hasNextPage) void fetchNextPage({ cancelRefetch: false });
   }, [hasNextPage, isFetching, fetchNextPage]);
+  useEffect(() => {
+    if (isFetching || !endReachedWhileFetchingRef.current) return;
+    endReachedWhileFetchingRef.current = false;
+    if (hasNextPage && !isError) void fetchNextPage({ cancelRefetch: false });
+  }, [isFetching, hasNextPage, isError, fetchNextPage]);
 
   const contentContainerStyle = useMemo(
     () => ({
