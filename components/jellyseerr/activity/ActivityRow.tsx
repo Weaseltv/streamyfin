@@ -394,11 +394,16 @@ export const ActivityRow = memo(function ActivityRow({
         >
           {meta}
         </Text>
-        <Text variant='caption' numberOfLines={1} style={statusStyle}>
+        <Text variant='caption' numberOfLines={2} style={statusStyle}>
           {status}
         </Text>
         {detail ? (
-          <Text variant='caption' muted numberOfLines={2}>
+          <Text
+            variant='caption'
+            muted
+            // A waiting row explains itself in full, also on a small phone with large text.
+            numberOfLines={view.section === "WAITING" ? 6 : 2}
+          >
             {detail}
           </Text>
         ) : null}

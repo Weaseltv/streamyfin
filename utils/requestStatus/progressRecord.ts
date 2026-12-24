@@ -98,6 +98,7 @@ export function isValidRecord(v: unknown): v is RequestProgressRecord {
   )
     return false;
   if (!optional(v.schedule, isSchedule)) return false;
+  if (!optional(v.releaseDate, (x) => typeof x === "string")) return false;
   if (!optional(v.stale, (x) => typeof x === "boolean")) return false;
   if (!optional(v.staleSince, (x) => typeof x === "string")) return false;
   return isInstant(v.observedAt) && isInstant(v.updatedAt);
@@ -157,7 +158,7 @@ export function recordStageLabel(
       return {
         key:
           record.detail === "not_released_yet"
-            ? "request_status.status.waiting_for_release"
+            ? "request_status.status.not_out_yet"
             : "request_status.status.waiting_for_download",
       };
     case "searching":

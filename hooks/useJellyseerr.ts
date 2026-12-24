@@ -803,18 +803,22 @@ export const getJellyseerrTitle = (item?: JellyseerrMediaItem) => {
       : (item as TvDetails)?.name;
 };
 
+/** A movie's release date or a show's first air date, as the request server sends it. */
+export const getJellyseerrReleaseDay = (
+  item?: JellyseerrMediaItem,
+): string | undefined =>
+  isJellyseerrMovieOrTvResult(item)
+    ? item.mediaType === MediaType.MOVIE
+      ? item?.releaseDate
+      : item?.firstAirDate
+    : item?.mediaInfo?.mediaType === MediaType.MOVIE
+      ? (item as MovieDetails)?.releaseDate
+      : (item as TvDetails)?.firstAirDate;
+
 export const getJellyseerrYear = (
   item?: JellyseerrMediaItem,
 ): number | undefined => {
-  const year = new Date(
-    (isJellyseerrMovieOrTvResult(item)
-      ? item.mediaType === MediaType.MOVIE
-        ? item?.releaseDate
-        : item?.firstAirDate
-      : item?.mediaInfo?.mediaType === MediaType.MOVIE
-        ? (item as MovieDetails)?.releaseDate
-        : (item as TvDetails)?.firstAirDate) || "",
-  ).getFullYear();
+  const year = new Date(getJellyseerrReleaseDay(item) || "").getFullYear();
   // No release date yet (or an unreadable one): no year, rather than NaN,
   // which the title page used to show as "NaN".
   return Number.isNaN(year) ? undefined : year;

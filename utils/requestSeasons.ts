@@ -8,11 +8,17 @@ export interface RequestSeason {
   seasonNumber: number;
   episodeCount: number;
   status: MediaStatus;
+  /** "YYYY-MM-DD" the season starts, when known. */
+  airDate?: string | null;
 }
 
 /** The parts of a Seerr series the season picker reads. */
 export interface RequestSeasonsSource {
-  seasons?: { seasonNumber: number; episodeCount: number }[];
+  seasons?: {
+    seasonNumber: number;
+    episodeCount: number;
+    airDate?: string | null;
+  }[];
   mediaInfo?: {
     seasons?: { seasonNumber: number; status: MediaStatus }[];
     requests?: {
@@ -73,6 +79,7 @@ export function requestSeasonsFor(
         seasonNumber: s.seasonNumber,
         episodeCount: s.episodeCount,
         status,
+        airDate: s.airDate,
       };
     })
     .sort((a, b) => a.seasonNumber - b.seasonNumber);

@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createInstance } from "i18next";
 import envelopes from "../../docs/request-notifications/progress-envelopes.fixture.json";
+import en from "../../translations/en.json";
 import {
   type ActivityRowView,
   activityRow,
@@ -10,6 +12,7 @@ import {
   type RowFormat,
   sectionCounts,
 } from "./activityRow";
+import { createRowFormat } from "./format";
 import { normalizeRecord } from "./progressRecord";
 import {
   getCachedRowMetadata,
@@ -331,12 +334,12 @@ describe("rules 3 to 5: waiting", () => {
       key(row(pending, record(liveMovie, { stage: "waiting", detail })));
     expect(w("not_released_yet")).toEqual({
       section: "WAITING",
-      status: "request_status.status.waiting_for_release",
-      detail: "request_status.detail.not_released_yet",
+      status: "request_status.status.not_out_yet",
+      detail: "request_status.detail.no_release_date",
     });
     expect(w("no_release_found_yet")).toEqual({
       section: "WAITING",
-      status: "request_status.status.waiting_for_release",
+      status: "request_status.status.no_release_yet",
       detail: "request_status.detail.no_release_found_yet",
     });
     expect(w(null)).toEqual({
@@ -346,7 +349,7 @@ describe("rules 3 to 5: waiting", () => {
     });
   });
 
-  test("unreleased with no live record: Coming date, or not released yet", () => {
+  test("unreleased with no live record: the same movie wording", () => {
     const unreleased = (date: string | null) => ({
       ...item(movie()),
       stage: deriveRequestStage(movie(), {
@@ -358,13 +361,218 @@ describe("rules 3 to 5: waiting", () => {
     const v = row(unreleased("2026-12-03"));
     expect(key(v)).toEqual({
       section: "WAITING",
-      status: "request_status.status.waiting_for_release",
-      detail: "request_status.detail.coming_on",
+      status: "request_status.status.not_out_until",
+      detail: "request_status.detail.added_after_release",
     });
-    expect(v.detail?.params).toEqual({ date: "release:2026-12-03" });
-    expect(row(unreleased(null)).detail?.key).toBe(
-      "request_status.detail.not_released_yet",
+    expect(v.status.params).toEqual({ date: "release:2026-12-03" });
+    expect(key(row(unreleased(null)))).toEqual({
+      section: "WAITING",
+      status: "request_status.status.not_out_yet",
+      detail: "request_status.detail.no_release_date",
+    });
+    // A last-known row whose day has come since.
+    expect(key(row(unreleased("2026-11-20")))).toEqual({
+      section: "WAITING",
+      status: "request_status.status.no_release_yet",
+      detail: "request_status.detail.no_release_found_yet",
+    });
+  });
+});
+
+describe("not out yet: the row as a member in New York reads it", () => {
+  const zone = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "America/New_York";
+  });
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  const i18n = createInstance();
+  void i18n.init({
+    lng: "en",
+    initAsync: false,
+    resources: { en: { translation: en } },
+    interpolation: { escapeValue: false },
+  });
+  const say = (k: string, p?: Record<string, string | number>) => i18n.t(k, p);
+  const us = createRowFormat({
+    locale: "en-US",
+    timeZone: "America/New_York",
+  });
+  const DEC_24 = Date.parse("2026-12-24T17:00:00Z");
+  const read = (
+    i: RequestStatusItem,
+    live: RequestProgressRecord | null,
+    { stale = false, now = DEC_24 } = {},
+  ) => {
+    const v = activityRow(i, live, stale, now, us);
+    expect(v.section).toBe("WAITING");
+    return [say(v.status.key, v.status.params), detailLine(v, say)];
+  };
+  const waiting = {
+    stage: "waiting",
+    detail: "not_released_yet",
+    stageProgress: null,
+    etaSeconds: null,
+  };
+  const film = (
+    releaseDate: string | null | undefined,
+    availabilityDate: string | null = null,
+    options = {},
+  ) =>
+    read(
+      item(movie(), { availabilityDate }),
+      record(liveMovie, { ...waiting, releaseDate }),
+      options,
     );
+  const series = (
+    schedule: Partial<
+      NonNullable<RequestProgressRecord["schedule"]>
+    > | null = {},
+    options = {},
+    over: Partial<RequestProgressRecord> = {},
+  ) =>
+    read(
+      item(
+        show(
+          9010,
+          400004,
+          { 1: 3 },
+          {
+            media: {
+              status: 3,
+              tmdbId: 400004,
+              seasons: [{ seasonNumber: 1, status: 3 }],
+            },
+          },
+        ),
+      ),
+      record(liveMovie, {
+        ...waiting,
+        mediaType: "tv",
+        episodes: { total: 0, imported: 0 },
+        schedule: schedule && { seasons: [], ...schedule },
+        ...over,
+      }),
+      options,
+    );
+  const AFTER = "It will be added automatically after it's released.";
+  const EPISODES = "It will be added automatically as episodes come out.";
+  const NO_DATE = ["Not out yet", `No release date yet. ${AFTER}`];
+  const NO_RELEASE = [
+    "No release yet",
+    "No release found yet. It will be added automatically when one appears.",
+  ];
+
+  test("a movie: the real titles, each with its date", () => {
+    // The Hunt for Gollum, Fight for '84, Blair Witch Project.
+    expect(film("2027-12-15")).toEqual(["Not out until Dec 15, 2027", AFTER]);
+    expect(film("2027-02-19")).toEqual(["Not out until Feb 19, 2027", AFTER]);
+    expect(film("2027-09-24")).toEqual(["Not out until Sep 24, 2027", AFTER]);
+  });
+
+  test("a movie: the service's date first, then the request server's", () => {
+    expect(film("2027-02-19", "2027-05-01")[0]).toBe(
+      "Not out until Feb 19, 2027",
+    );
+    for (const missing of [undefined, null, "", "soon", "2027-02-19T00:00Z"]) {
+      expect(film(missing, "2027-05-01")[0]).toBe("Not out until May 1, 2027");
+      expect(film(missing)).toEqual(NO_DATE);
+    }
+  });
+
+  test("a movie whose day has come is out, so it never looks unreleased", () => {
+    expect(film("2020-06-15")).toEqual(NO_RELEASE);
+    expect(film("2026-12-24")).toEqual(NO_RELEASE);
+    expect(film("2026-12-25")[0]).toBe("Not out until Dec 25");
+    // 8 PM on Dec 24 in New York is already Dec 25 in UTC.
+    const evening = { now: Date.parse("2026-12-25T01:00:00Z") };
+    expect(film("2026-12-25", null, evening)[0]).toBe("Not out until Dec 25");
+  });
+
+  test("the year only when it isn't this year", () => {
+    expect(film("2026-12-31")[0]).toBe("Not out until Dec 31");
+    expect(film("2027-01-01")[0]).toBe("Not out until Jan 1, 2027");
+  });
+
+  test("a new show premieres on the local day of its first episode", () => {
+    const first = { season: 1, episode: 1 };
+    // The Wanted Man, The Rookie: North (Jan 7 in UTC), The Spot.
+    expect(series({ nextAiring: "2027-01-06T08:00:00Z", next: first })).toEqual(
+      ["Premieres Jan 6, 2027", EPISODES],
+    );
+    expect(series({ nextAiring: "2027-01-07T03:00:00Z", next: first })).toEqual(
+      ["Premieres Jan 6, 2027", EPISODES],
+    );
+    expect(series({ nextAiring: "2027-01-13T08:00:00Z", next: first })).toEqual(
+      ["Premieres Jan 13, 2027", EPISODES],
+    );
+    expect(series({ nextAiring: "2026-12-30T08:00:00Z", next: first })).toEqual(
+      ["Premieres Dec 30", EPISODES],
+    );
+  });
+
+  test("a later season's first episode, and any other episode", () => {
+    const nextAiring = "2027-01-07T03:00:00Z";
+    expect(series({ nextAiring, next: { season: 3, episode: 1 } })).toEqual([
+      "Season 3 premieres Jan 6, 2027",
+      EPISODES,
+    ]);
+    expect(series({ nextAiring, next: { season: 1, episode: 5 } })).toEqual([
+      "Next episode Jan 6, 2027",
+      EPISODES,
+    ]);
+    // The service sent a time but not which episode.
+    expect(series({ nextAiring })[0]).toBe("Premieres Jan 6, 2027");
+  });
+
+  test("a show with no usable time has no date", () => {
+    const next = { season: 1, episode: 1 };
+    expect(series(null)).toEqual(NO_DATE);
+    expect(series({ next })).toEqual(NO_DATE);
+    expect(series({ nextAiring: "2027-01-06", next })).toEqual(NO_DATE);
+    // Aired this morning: passed, though the day is today.
+    expect(series({ nextAiring: "2026-12-24T13:00:00Z", next })).toEqual(
+      NO_DATE,
+    );
+    // Only the schedule dates a show's row.
+    expect(series(null, {}, { releaseDate: "2027-01-06" })).toEqual(NO_DATE);
+  });
+
+  test("a last-known row keeps its suffix", () => {
+    const stale = { stale: true };
+    expect(film("2027-12-15", null, stale)).toEqual([
+      "Not out until Dec 15, 2027",
+      `${AFTER} · Last known status`,
+    ]);
+    expect(series(null, stale)[1]).toBe(`${NO_DATE[1]} · Last known status`);
+  });
+
+  test("out but not found: No release yet", () => {
+    const live = record(liveMovie, {
+      ...waiting,
+      detail: "no_release_found_yet",
+      releaseDate: "2027-12-15",
+    });
+    expect(read(item(movie()), live)).toEqual(NO_RELEASE);
+  });
+
+  test("a partly watchable show keeps its airing row (Frisco King)", () => {
+    const live = record(liveAiring, {
+      seasons: [{ n: 1, availability: "partial" }],
+      episodes: { total: 2, imported: 2 },
+      releaseDate: "2026-12-27",
+      schedule: {
+        nextAiring: "2026-12-27T08:00:00Z",
+        next: { season: 1, episode: 3 },
+        seasons: [{ n: 1, aired: 2, total: 8, imported: 2 }],
+      },
+    });
+    const v = read(item(show(9002, 200002, { 1: 4 })), live);
+    expect(v[0]).toBe("Season 1 airing");
+    expect(v[1]).toStartWith("Next episode Sun, Dec 27 · 3:00");
   });
 });
 

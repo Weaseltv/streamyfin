@@ -41,6 +41,7 @@ envelopes from the Unraid operator (2026-11-21), plus one ordinary ready record 
 | Cancel 404 forgets the row at once | One verifying read through the request server first | Protects the row's unread and pending state |
 | A 403 on a live read is a sign-in problem | Treated as a refusal by the proxy: retried later, no sign-in check | The service never answers 403 on reads; saves sign-in checks against the home's failed sign-in limit |
 | Requests is a side-menu item | Requests is a bottom tab, with the badge | Phone navigation |
+| An unreleased title says "Waiting for release" | The row, poster badge and title page say when it comes out ("Not out until Dec 15, 2027", "Season 3 premieres Jan 6, 2027"); all wording is in `release.ts` | Members took a request without a date for a stuck one (2026-12-24) |
 | No system notifications | A phone notification when a request is ready or couldn't be added | Phones are not always on the app |
 
 The cancel request sends `X-WeaselPlex-Client: tv`. The service accepts only that exact value (the header

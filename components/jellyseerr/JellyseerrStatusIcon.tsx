@@ -7,6 +7,7 @@ import {
   MediaRequestStatus,
   MediaStatus,
 } from "@/utils/jellyseerr/server/constants/media";
+import { isUpcomingDay } from "@/utils/requestStatus/release";
 
 interface Props {
   mediaStatus?: MediaStatus;
@@ -14,6 +15,8 @@ interface Props {
   requestStatus?: MediaRequestStatus;
   /** Show the volt `Request` badge when the item carries no status. */
   showRequestIcon: boolean;
+  /** The title's or season's first day: until then it is "Not out yet", never "Processing". */
+  releaseDay?: string | null;
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
 }
@@ -34,6 +37,7 @@ export const useJellyseerrStatusBadge = (
   mediaStatus?: MediaStatus,
   requestStatus?: MediaRequestStatus,
   showRequestIcon = false,
+  releaseDay?: string | null,
 ): StatusBadge | undefined => {
   const { t } = useTranslation();
   return useMemo(() => {
@@ -60,7 +64,9 @@ export const useJellyseerrStatusBadge = (
         };
       case MediaStatus.PROCESSING:
         return {
-          label: t("jellyseerr.media_status.processing"),
+          label: isUpcomingDay(releaseDay, Date.now())
+            ? t("request_status.status.not_out_yet")
+            : t("jellyseerr.media_status.processing"),
           tint: NeonBoard.cyan,
           filled: false,
         };
@@ -108,7 +114,7 @@ export const useJellyseerrStatusBadge = (
       };
     }
     return undefined;
-  }, [mediaStatus, requestStatus, showRequestIcon, t]);
+  }, [mediaStatus, requestStatus, showRequestIcon, releaseDay, t]);
 };
 
 /** The status badge on Seerr posters and season rows. */
@@ -116,6 +122,7 @@ const JellyseerrStatusIcon: React.FC<Props> = ({
   mediaStatus,
   requestStatus,
   showRequestIcon,
+  releaseDay,
   onPress,
   style,
 }) => {
@@ -123,6 +130,7 @@ const JellyseerrStatusIcon: React.FC<Props> = ({
     mediaStatus,
     requestStatus,
     showRequestIcon,
+    releaseDay,
   );
 
   if (!badge) return null;

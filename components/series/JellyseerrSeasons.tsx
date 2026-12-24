@@ -268,6 +268,7 @@ const JellyseerrSeasons: React.FC<{
                   }
                   mediaStatus={season.status}
                   showRequestIcon={canRequest}
+                  releaseDay={season.airDate}
                 />
               }
             />

@@ -90,14 +90,12 @@ export function useActivityRows(
   }, [hasItems, isFocused]);
   const fmt = useMemo(() => createRowFormat(), []);
   const progress = useAtomValue(progressOverlayAtom);
-  // Only movies still waiting for the library can turn into "Waiting for release".
+  // Only movies still waiting for the library can turn into "Not out until …". Last-known rows
+  // keep their stage but still need the date.
   const candidates = useMemo(
     () =>
       queue.items.filter(
-        (i) =>
-          i.request.type === "movie" &&
-          i.fresh &&
-          i.stage.kind === "WAITING_LIBRARY",
+        (i) => i.request.type === "movie" && i.stage.kind === "WAITING_LIBRARY",
       ),
     [queue.items],
   );
