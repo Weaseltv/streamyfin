@@ -252,9 +252,17 @@ export function activityRow(
         airing.progress,
         true,
       );
+    // Every aired episode is in the library and the schedule has no next date.
+    const upToDate =
+      !!live?.schedule &&
+      !live.schedule.nextAiring &&
+      !!episodes &&
+      (episodes.imported as number) >= (episodes.total as number);
     const rest =
       live?.stage === "waiting" && live.detail === "not_released_yet"
-        ? "request_status.detail.rest_not_out_yet"
+        ? upToDate
+          ? "request_status.detail.rest_not_dated"
+          : "request_status.detail.rest_not_out_yet"
         : live?.stage === "waiting"
           ? "request_status.detail.rest_not_available"
           : live?.stage === "downloading"

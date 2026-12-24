@@ -94,8 +94,8 @@ function nextEpisodeDay(facts: ReleaseFacts, nowMs: number): string | null {
 
 /**
  * The wording for a title the progress service calls `not_released_yet`.
- * `place` "row" names the season of a later premiere; a badge has no room for it. Without a date,
- * "title" says so about the next episode when the library has the others; the row's words stay.
+ * `place` "row" names the season of a later premiere; a badge has no room for it.
+ * Without a date, a show with episodes in the library says so about its next episode.
  */
 export function releaseWording(
   facts: ReleaseFacts,
@@ -121,10 +121,11 @@ export function releaseWording(
   const day = nextEpisodeDay(facts, nowMs);
   if (!day) {
     const inLibrary = facts.inLibrary || (facts.episodes?.imported ?? 0) > 0;
-    return place === "title" && inLibrary
+    return inLibrary
       ? {
-          ...undated,
+          kind: "undated",
           status: { key: "request_status.status.next_not_dated" },
+          detail: { key: "request_status.detail.added_as_episodes_air" },
         }
       : undated;
   }

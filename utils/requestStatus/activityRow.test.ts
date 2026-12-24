@@ -292,6 +292,33 @@ describe("rule 2: partly watchable show", () => {
     expect(row(partialRow).progress).toEqual({ kind: "none" });
   });
 
+  test("partly watchable, every aired episode in and no next date", () => {
+    const partialRow = item(show(9002, 200002, { 3: 4 }));
+    const v = (
+      nextAiring: string | null,
+      episodes: RequestProgressRecord["episodes"],
+    ) => {
+      const { status, detail } = row(
+        partialRow,
+        record(liveAiring, {
+          stage: "waiting",
+          detail: "not_released_yet",
+          episodes,
+          schedule: { nextAiring, next: null, seasons: [] },
+        }),
+      );
+      expect(status.key).toBe("request_status.status.some_episodes_ready");
+      return detail?.key;
+    };
+    const undated = "request_status.detail.rest_not_dated";
+    const before = "request_status.detail.rest_not_out_yet";
+    expect(v(null, { total: 10, imported: 10 })).toBe(undated);
+    // Aired episodes still missing, nothing counted, or a next date: as before.
+    expect(v(null, { total: 10, imported: 9 })).toBe(before);
+    expect(v(null, { total: 0, imported: 0 })).toBe(before);
+    expect(v("2027-01-06T08:00:00Z", { total: 10, imported: 10 })).toBe(before);
+  });
+
   test("a live partial record makes an unfinished show partly watchable", () => {
     const pending = item(
       show(
@@ -346,6 +373,33 @@ describe("rules 3 to 5: waiting", () => {
       section: "WAITING",
       status: "request_status.status.waiting_for_download",
       detail: "request_status.detail.no_download_active",
+    });
+  });
+
+  test("a show not watchable yet, with library episodes and no next date", () => {
+    const pending = item(show(9002, 200002, { 3: 3 }, { media: undefined }));
+    const v = (imported: number) =>
+      key(
+        row(
+          pending,
+          record(liveAiring, {
+            stage: "waiting",
+            detail: "not_released_yet",
+            availability: "none",
+            episodes: { total: imported, imported },
+            schedule: { nextAiring: null, next: null, seasons: [] },
+          }),
+        ),
+      );
+    expect(v(10)).toEqual({
+      section: "WAITING",
+      status: "request_status.status.next_not_dated",
+      detail: "request_status.detail.added_as_episodes_air",
+    });
+    expect(v(0)).toEqual({
+      section: "WAITING",
+      status: "request_status.status.not_out_yet",
+      detail: "request_status.detail.no_release_date",
     });
   });
 

@@ -424,6 +424,14 @@ describe("the viewer's own unreleased titles", () => {
     expect(tv(schedule, { total: 4, imported: 4 }).badge).toBe(
       "Next episode Jan 6, 2027 · 4 of 4 episodes",
     );
+    // No next date: the row and the badge say it's the next episode that has none.
+    expect(
+      tv({ nextAiring: null, seasons: [] }, { total: 10, imported: 10 }),
+    ).toEqual({
+      row: "Next episode not dated yet",
+      badge: "Next episode not dated yet · 10 of 10 episodes",
+    });
+    expect(tv({ nextAiring: null, seasons: [] })).toEqual(same("Not out yet"));
     expect(tv(schedule, { total: 51, imported: 144 }).badge).toBe(
       "Next episode Jan 6, 2027",
     );

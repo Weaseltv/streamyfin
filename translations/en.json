@@ -1249,6 +1249,7 @@
       "next_episode": "Next episode {{date}}",
       "first_episode": "First episode {{date}}",
       "rest_not_out_yet": "The rest is not out yet. Added automatically.",
+      "rest_not_dated": "Next episode not dated yet. Added automatically.",
       "rest_not_available": "The rest isn't available yet. Added automatically.",
       "rest_downloading": "The rest is downloading.",
       "rest_added_automatically": "The rest will be added automatically.",
