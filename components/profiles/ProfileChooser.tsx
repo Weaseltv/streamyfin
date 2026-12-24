@@ -36,17 +36,23 @@ import { effectiveSettingsAtom } from "@/utils/atoms/settings";
 import { needsFirstAvatar } from "@/utils/avatars/avatarCatalog";
 import { getKidHomeCollections } from "@/utils/jellyfin/kidContentGuard";
 import { markNavStart, useNavTimingStage } from "@/utils/navTiming";
+import { choseNoPin } from "@/utils/profiles/noPinChoice";
 import {
+  adultNeedsPin,
+  continueWithoutPin,
   disableKidProtection,
   grantIsCurrent,
+  grownUpsWithoutPin,
   isKidProtected,
   isPhoneKid,
   type KidSignIn,
+  kidsOnPhone,
   lockProfile,
   type PhoneProfile,
   type PreparedProfile,
   profilesFor,
   requiresParent,
+  unlockWithoutPin,
   writePhonePin,
 } from "@/utils/profiles/phoneProfiles";
 import { userViewsQuery } from "@/utils/query/userViews";
@@ -257,6 +263,8 @@ type PinScreen = {
   proceed: () => void | Promise<void>;
 };
 
+type PinChoice = "create" | "without";
+
 type Screen =
   | { kind: "chooser" }
   | { kind: "signIn" }
@@ -266,6 +274,12 @@ type Screen =
       proceed: (parent: PreparedProfile) => void | Promise<void>;
     }
   | { kind: "pinless"; profile: PreparedProfile }
+  | {
+      kind: "choosePin";
+      profile: PreparedProfile;
+      switchTargetUserId?: string;
+      proceed: () => void | Promise<void>;
+    }
   | { kind: "expired"; account: PhoneProfile }
   | {
       kind: "setupAdults";
@@ -304,6 +318,8 @@ export function ProfileChooser() {
   const sequence = useRef(0);
   const working = useRef(false);
   const savedPictures = useRef(new WeakSet<PreparedProfile>());
+  /** What a pinless grown-up picked before signing in again: not asked twice. */
+  const pinChoice = useRef<{ userId: string; choice: PinChoice } | null>(null);
   const currentScreen = useRef<Screen>(screen);
   currentScreen.current = screen;
 
@@ -390,6 +406,7 @@ export function ProfileChooser() {
   const restart = () => {
     sequence.current++;
     working.current = false;
+    pinChoice.current = null;
     preparedMapRef.current.clear();
     setBusy(false);
     setTappedProfileKey(null);
@@ -399,19 +416,24 @@ export function ProfileChooser() {
     renewScreen({ kind: "chooser" });
   };
 
+  // What `action` returns runs once it is done: a `run` inside another does
+  // nothing.
   const run = async (
-    action: (isCurrent: () => boolean) => Promise<void>,
+    action: (
+      isCurrent: () => boolean,
+    ) => Promise<void | (() => void | Promise<void>)>,
     activeKey?: string,
   ) => {
     if (working.current) return;
     const revision = sequence.current;
     const isCurrent = () => revision === sequence.current;
+    let next: (() => void | Promise<void>) | undefined;
     working.current = true;
     setBusy(true);
     setTappedProfileKey(activeKey ?? null);
     setError("");
     try {
-      await action(isCurrent);
+      next = (await action(isCurrent)) || undefined;
     } catch {
       if (isCurrent()) {
         refreshRows();
@@ -423,6 +445,12 @@ export function ProfileChooser() {
         setBusy(false);
         setTappedProfileKey(null);
       }
+    }
+    if (!next || !isCurrent()) return;
+    try {
+      await next();
+    } catch {
+      if (isCurrent()) setError(t("profiles.could_not_open"));
     }
   };
 
@@ -439,6 +467,82 @@ export function ProfileChooser() {
       switchTargetUserId,
       proceed: then,
     });
+
+  const warnWithoutPin = (
+    profile: PreparedProfile,
+    confirmLabel: string,
+    onConfirm: () => void,
+  ) =>
+    Alert.alert(
+      t("profiles.no_pin_warning_title", { name: profile.account.username }),
+      t("profiles.no_pin_warning"),
+      [
+        { text: t("profiles.cancel"), style: "cancel" },
+        { text: confirmLabel, onPress: onConfirm },
+      ],
+    );
+
+  /** "Continue without a PIN": the warning, then `then` as after a new PIN. */
+  const offerWithoutPin = (
+    profile: PreparedProfile,
+    then: PinScreen["proceed"],
+    switchTargetUserId?: string,
+  ) =>
+    warnWithoutPin(
+      profile,
+      t("profiles.continue_without_pin"),
+      () =>
+        void run(async (isCurrent) => {
+          if (await continueWithoutPin(profile, isCurrent)) return then;
+          // They got a PIN meanwhile (website or a TV).
+          if (isCurrent() && profile.pinLength)
+            askPin(profile, then, "verify", switchTargetUserId);
+        }),
+    );
+
+  /** A signed-in grown-up without a PIN: create one, or go without one. */
+  const askPinChoice = (
+    profile: PreparedProfile,
+    then: PinScreen["proceed"],
+    switchTargetUserId?: string,
+  ) => {
+    const choice =
+      pinChoice.current?.userId === profile.user.Id
+        ? pinChoice.current.choice
+        : undefined;
+    pinChoice.current = null;
+    if (choice === "create") {
+      askPin(profile, then, "create", switchTargetUserId);
+      return;
+    }
+    renewScreen({
+      kind: "choosePin",
+      profile,
+      switchTargetUserId,
+      proceed: then,
+    });
+    if (choice === "without")
+      offerWithoutPin(profile, then, switchTargetUserId);
+  };
+
+  /**
+   * A saved grown-up who goes without a PIN, unlocked. Anyone can open their
+   * profile, so asking another grown-up for a PIN would keep nobody out.
+   */
+  const openGrownUp = async (
+    serverUrl?: string | null,
+  ): Promise<PreparedProfile | undefined> => {
+    if (!serverUrl || !isKidProtected()) return undefined;
+    for (const account of grownUpsWithoutPin(serverUrl)) {
+      try {
+        const parent = await getOrPrepareProfile(account);
+        if (await unlockWithoutPin(parent)) return parent;
+      } catch {
+        // Signed out or unreachable: their profile isn't open to anyone.
+      }
+    }
+    return undefined;
+  };
 
   const enterAndWarm = async (
     profile: PreparedProfile,
@@ -467,31 +571,34 @@ export function ProfileChooser() {
     }
     if (ceiling === null && profile.pinLength) {
       askPin(profile, () => enter(profile), "verify", profile.user.Id);
-    } else if (ceiling === null && isKidProtected()) {
+    } else if (adultNeedsPin(profile)) {
       if (profile.fresh)
-        askPin(profile, () => enter(profile), "create", profile.user.Id);
+        askPinChoice(profile, () => enter(profile), profile.user.Id);
       else renewScreen({ kind: "pinless", profile });
     } else if (
-      profile.fresh &&
       ceiling != null &&
-      profilesFor().some(
-        (account) =>
-          account.userId !== profile.user.Id && account.ceiling == null,
-      )
+      (requiresParent(ceiling) ||
+        (profile.fresh &&
+          profilesFor().some(
+            (account) =>
+              account.userId !== profile.user.Id && account.ceiling == null,
+          )))
     ) {
-      chooseParent(
-        (parent) =>
-          withAllAdultPins(parent, (proved) =>
-            enterAndWarm(profile, isCurrent, proved),
-          ),
-        profile.user.Id,
-      );
-    } else if (ceiling != null && requiresParent(ceiling)) {
-      renewScreen({
-        kind: "parent",
-        switchTargetUserId: profile.user.Id,
-        proceed: (parent) => enter(profile, parent),
-      });
+      const open = await openGrownUp(profile.account.serverUrl);
+      if (!isCurrent()) return;
+      if (open) {
+        await enterAndWarm(profile, isCurrent, open);
+      } else {
+        chooseParent(
+          profile.fresh
+            ? (parent) =>
+                withAllAdultPins(parent, (proved) =>
+                  enterAndWarm(profile, isCurrent, proved),
+                )
+            : (parent) => enter(profile, parent),
+          profile.user.Id,
+        );
+      }
     } else {
       await enterAndWarm(profile, isCurrent);
     }
@@ -599,10 +706,17 @@ export function ProfileChooser() {
       const parent = await getOrPrepareProfile(account);
       if (!isCurrent()) return;
       if (parent.account.ceiling !== null) throw new Error();
+      const proceed = () => then(parent);
+      const unlocked =
+        !parent.pinLength &&
+        isKidProtected() &&
+        (await unlockWithoutPin(parent));
+      if (!isCurrent()) return;
+      if (unlocked) return proceed;
       if (parent.pinLength)
-        askPin(parent, () => then(parent), "verify", switchTargetUserId);
+        askPin(parent, proceed, "verify", switchTargetUserId);
       else if (!isKidProtected())
-        askPin(parent, () => then(parent), "create", switchTargetUserId);
+        askPinChoice(parent, proceed, switchTargetUserId);
       else renewScreen({ kind: "pinless", profile: parent });
     }, profileKey(account));
   };
@@ -612,7 +726,15 @@ export function ProfileChooser() {
     proceed: (parent: PreparedProfile) => void | Promise<void>,
   ) =>
     run(async (isCurrent) => {
-      if (!grantIsCurrent(parent)) throw new Error();
+      if (!grantIsCurrent(parent) && !(await unlockWithoutPin(parent)))
+        throw new Error();
+      if (!isCurrent()) return;
+      // Kids can use this grown-up's profile, so nothing is decided here for
+      // the others: they stay locked until they sign in and choose themselves.
+      if (!parent.pinLength && isKidProtected()) {
+        await proceed(parent);
+        return;
+      }
       const otherAdults = profilesFor().filter(
         (account) =>
           account.userId !== parent.user.Id && account.ceiling == null,
@@ -638,7 +760,11 @@ export function ProfileChooser() {
           return;
         }
         const other = result.prepared;
-        if (other.account.ceiling === null && !other.pinLength) {
+        if (
+          other.account.ceiling === null &&
+          !other.pinLength &&
+          !choseNoPin(other.account.serverUrl, other.user.Id)
+        ) {
           renewScreen({
             kind: "setupAdults",
             parent,
@@ -669,6 +795,11 @@ export function ProfileChooser() {
     if (!isCurrent()) return;
     const parent = await getOrPrepareProfile(owner.account, { force: true });
     if (!isCurrent()) return;
+    if (await unlockWithoutPin(parent)) {
+      if (isCurrent()) await addPhoneKid(parent, kid, isCurrent);
+      return;
+    }
+    if (!isCurrent()) return;
     if (!parent.pinLength) throw new Error(t("profiles.could_not_unlock"));
     askPin(parent, () => run((current) => addPhoneKid(parent, kid, current)));
   };
@@ -678,10 +809,13 @@ export function ProfileChooser() {
       const profile = await getOrPrepareProfile(account);
       if (!isCurrent()) return;
       if (profile.account.ceiling !== null && isKidProtected()) {
-        chooseParent(() => renewScreen({ kind: "actions", profile }));
+        const open = await openGrownUp(profile.account.serverUrl);
+        if (!isCurrent()) return;
+        if (open) renewScreen({ kind: "actions", profile });
+        else chooseParent(() => renewScreen({ kind: "actions", profile }));
       } else if (profile.pinLength) {
         askPin(profile, () => renewScreen({ kind: "actions", profile }));
-      } else if (isKidProtected()) {
+      } else if (adultNeedsPin(profile)) {
         renewScreen({ kind: "pinless", profile });
       } else {
         renewScreen({ kind: "actions", profile });
@@ -822,6 +956,31 @@ export function ProfileChooser() {
     );
   }
 
+  const signInToChoose = (profile: PreparedProfile, choice: PinChoice) => {
+    pinChoice.current = { userId: profile.user.Id, choice };
+    renewScreen({ kind: "signIn" });
+  };
+
+  const removePin = (profile: PreparedProfile) =>
+    void run(async (isCurrent) => {
+      await writePhonePin(profile, null, isCurrent);
+      if (isCurrent()) restart();
+    });
+
+  let setUpOther:
+    | { profile: PreparedProfile; proceed: () => Promise<void> }
+    | undefined;
+  if (screen.kind === "setupAdults" && screen.prepared) {
+    const { parent, prepared, proceed } = screen;
+    setUpOther = {
+      profile: prepared,
+      proceed: () => {
+        lockProfile(prepared);
+        return withAllAdultPins(parent, proceed);
+      },
+    };
+  }
+
   const back = (
     <Button variant='border' onPress={restart}>
       {t("profiles.back")}
@@ -919,8 +1078,19 @@ export function ProfileChooser() {
               })}
             </Text>
             <Text muted>{t("profiles.every_adult_needs_pin")}</Text>
-            <Button onPress={() => renewScreen({ kind: "signIn" })}>
+            <Text muted>{t("profiles.sign_in_for_pin")}</Text>
+            <Button
+              disabled={busy}
+              onPress={() => signInToChoose(screen.profile, "create")}
+            >
               {t("profiles.create_pin")}
+            </Button>
+            <Button
+              variant='border'
+              disabled={busy}
+              onPress={() => signInToChoose(screen.profile, "without")}
+            >
+              {t("profiles.continue_without_pin")}
             </Button>
             <Button
               variant='border'
@@ -928,6 +1098,43 @@ export function ProfileChooser() {
               onPress={() => void remove(screen.profile.account)}
             >
               {t("profiles.remove_phone")}
+            </Button>
+            {back}
+          </>
+        ) : null}
+        {screen.kind === "choosePin" ? (
+          <>
+            <Text variant='display'>
+              {t("profiles.needs_pin", {
+                name: screen.profile.account.username,
+              })}
+            </Text>
+            <Text muted>{t("profiles.every_adult_needs_pin")}</Text>
+            <Button
+              disabled={busy}
+              onPress={() =>
+                askPin(
+                  screen.profile,
+                  screen.proceed,
+                  "create",
+                  screen.switchTargetUserId,
+                )
+              }
+            >
+              {t("profiles.create_pin")}
+            </Button>
+            <Button
+              variant='border'
+              disabled={busy}
+              onPress={() =>
+                offerWithoutPin(
+                  screen.profile,
+                  screen.proceed,
+                  screen.switchTargetUserId,
+                )
+              }
+            >
+              {t("profiles.continue_without_pin")}
             </Button>
             {back}
           </>
@@ -952,26 +1159,30 @@ export function ProfileChooser() {
         ) : null}
         {screen.kind === "setupAdults" ? (
           <>
-            <Text variant='display'>{t("profiles.every_adult_needs_pin")}</Text>
-            <Text muted>{screen.other.username}</Text>
-            {screen.prepared ? (
-              <Button
-                disabled={busy}
-                onPress={() => {
-                  const other = screen.prepared;
-                  if (!other) return;
-                  askPin(
-                    other,
-                    () => {
-                      lockProfile(other);
-                      return withAllAdultPins(screen.parent, screen.proceed);
-                    },
-                    "create",
-                  );
-                }}
-              >
-                {t("profiles.create_pin")}
-              </Button>
+            <Text variant='display'>
+              {t("profiles.needs_pin", { name: screen.other.username })}
+            </Text>
+            <Text muted>{t("profiles.every_adult_needs_pin")}</Text>
+            {setUpOther ? (
+              <>
+                <Button
+                  disabled={busy}
+                  onPress={() =>
+                    askPin(setUpOther.profile, setUpOther.proceed, "create")
+                  }
+                >
+                  {t("profiles.create_pin")}
+                </Button>
+                <Button
+                  variant='border'
+                  disabled={busy}
+                  onPress={() =>
+                    offerWithoutPin(setUpOther.profile, setUpOther.proceed)
+                  }
+                >
+                  {t("profiles.continue_without_pin")}
+                </Button>
+              </>
             ) : null}
             <Button
               variant='border'
@@ -1002,9 +1213,15 @@ export function ProfileChooser() {
                 variant='border'
                 disabled={busy}
                 onPress={() =>
-                  chooseParent((parent) => {
-                    disableKidProtection(parent);
-                    restart();
+                  void run(async (isCurrent) => {
+                    const turnOff = (parent: PreparedProfile) => {
+                      disableKidProtection(parent);
+                      restart();
+                    };
+                    const open = await openGrownUp(getServerUrlFromStorage());
+                    if (!isCurrent()) return;
+                    if (open) turnOff(open);
+                    else chooseParent(turnOff);
                   })
                 }
               >
@@ -1044,17 +1261,18 @@ export function ProfileChooser() {
                       : "profiles.create_pin",
                   )}
                 </Button>
-                {screen.profile.pinLength &&
-                profilesFor().every((account) => account.ceiling === null) ? (
+                {screen.profile.pinLength ? (
                   <Button
                     variant='border'
                     disabled={busy}
-                    onPress={() =>
-                      void run(async (isCurrent) => {
-                        await writePhonePin(screen.profile, null, isCurrent);
-                        if (isCurrent()) restart();
-                      })
-                    }
+                    onPress={() => {
+                      const { profile } = screen;
+                      if (kidsOnPhone())
+                        warnWithoutPin(profile, t("profiles.remove_pin"), () =>
+                          removePin(profile),
+                        );
+                      else removePin(profile);
+                    }}
                   >
                     {t("profiles.remove_pin")}
                   </Button>

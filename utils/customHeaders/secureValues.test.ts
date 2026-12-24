@@ -10,6 +10,12 @@ mock.module("expo-secure-store", () => ({
   deleteItemAsync: async (key: string) => {
     secureStoreValues.delete(key);
   },
+  // Bun keeps one mock per module for the whole run: these are for
+  // profiles/phoneProfiles.test.ts.
+  getItemAsync: async (key: string) => secureStoreValues.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => {
+    secureStoreValues.set(key, value);
+  },
 }));
 
 const { resolveCustomHeaderValues, secureCustomHeaderMetadata } = await import(

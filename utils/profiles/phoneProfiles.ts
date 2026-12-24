@@ -15,6 +15,12 @@ import {
   saveAccountCredential,
 } from "@/utils/secureCredentials";
 import {
+  choseNoPin,
+  forgetAllNoPin,
+  forgetNoPin,
+  rememberNoPin,
+} from "./noPinChoice";
+import {
   emptyBackoff,
   isNewPin,
   PIN_LENGTH,
@@ -83,6 +89,27 @@ export function isKidProtected(): boolean {
   return phoneProfilesEnabled && storage.contains(protectionKey);
 }
 
+/** Whether a kid profile is saved on this phone (any server). */
+export function kidsOnPhone(): boolean {
+  return profilesFor().some((account) => account.ceiling !== null);
+}
+
+/**
+ * Whether this grown-up has to enter or decide something before their profile
+ * opens: their PIN, or on a phone with kids whether to go without one. False for
+ * a grown-up who chose to go without a PIN, and for every kid.
+ */
+export function adultNeedsPin(
+  profile: Pick<PreparedProfile, "account" | "pinLength">,
+): boolean {
+  const { ceiling, serverUrl, userId } = profile.account;
+  if (ceiling !== null) return false;
+  return (
+    profile.pinLength > 0 ||
+    (isKidProtected() && !choseNoPin(serverUrl, userId))
+  );
+}
+
 export function requiresParent(ceiling: number): boolean {
   if (!isKidProtected()) return false;
   return ceiling > (storage.getNumber(protectionKey) ?? 0);
@@ -102,14 +129,17 @@ export function lockProfile(profile: PreparedProfile): void {
   profileGrants.delete(profile);
 }
 
+/** Kids added later ask every grown-up again. */
+function removeProtection(): void {
+  storage.remove(protectionKey);
+  forgetAllNoPin();
+}
+
 export function disableKidProtection(profile: PreparedProfile): void {
-  if (
-    !grantIsCurrent(profile) ||
-    profilesFor().some((account) => account.ceiling !== null)
-  ) {
+  if (!grantIsCurrent(profile) || kidsOnPhone()) {
     throw new Error("Remove the kid profiles and enter a grown-up PIN first.");
   }
-  storage.remove(protectionKey);
+  removeProtection();
   lockProfile(profile);
 }
 
@@ -208,6 +238,7 @@ export async function preparePhoneProfile(
     }
   }
   const pinLength = prefs?.pin?.length ?? 0;
+  if (pinLength > 0) forgetNoPin(account.serverUrl, account.userId);
   const biometric =
     pinLength > 0 && (await hasBiometricFor({ account }, prefs?.pinUpdatedAt));
 
@@ -276,6 +307,59 @@ export function verifyPhonePin(
   return pinAttempt;
 }
 
+/** Reads the account's PIN; one found there ends a choice to go without. */
+async function accountHasPin(profile: PreparedProfile): Promise<boolean> {
+  const { CustomPrefs } = await readPreferences(profile);
+  profile.pinLength = CustomPrefs?.pin?.length ?? 0;
+  profile.account.hasAccountPin = profile.pinLength > 0;
+  if (!profile.pinLength) return false;
+  forgetNoPin(profile.account.serverUrl, profile.account.userId);
+  return true;
+}
+
+/**
+ * This grown-up accepted the warning: this phone remembers that they go without
+ * a PIN, and they are unlocked as after a correct one. False, with nothing
+ * saved, if their account has a PIN after all.
+ */
+export async function continueWithoutPin(
+  profile: PreparedProfile,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  if (profile.account.ceiling !== null) return false;
+  if ((await accountHasPin(profile)) || !isCurrent()) return false;
+  rememberNoPin(profile.account.serverUrl, profile.account.userId);
+  grantProfile(profile);
+  return true;
+}
+
+/**
+ * The unlock a correct PIN gives, for a grown-up who has none by choice. False
+ * for anyone else, and when their account got a PIN meanwhile.
+ */
+export async function unlockWithoutPin(
+  profile: PreparedProfile,
+): Promise<boolean> {
+  const { ceiling, serverUrl, userId } = profile.account;
+  if (ceiling !== null || !choseNoPin(serverUrl, userId)) return false;
+  if (await accountHasPin(profile)) return false;
+  grantProfile(profile);
+  return true;
+}
+
+/** The saved grown-ups of this server who chose to go without a PIN. */
+export function grownUpsWithoutPin(serverUrl: string): PhoneProfile[] {
+  return profilesFor(serverUrl).filter(
+    (account) =>
+      account.ceiling === null && choseNoPin(serverUrl, account.userId),
+  );
+}
+
+/**
+ * Creates, changes or (null) removes the account's PIN. Removing it on a phone
+ * with kids is the grown-up's choice to go without one: ask with the warning
+ * first. Kid protection stays on then.
+ */
 export async function writePhonePin(
   profile: PreparedProfile,
   pin: string | null,
@@ -295,14 +379,6 @@ export async function writePhonePin(
   ) {
     throw new Error("Enter the current PIN first.");
   }
-  if (
-    pin === null &&
-    profilesFor().some((account) => account.ceiling !== null)
-  ) {
-    throw new Error(
-      "Every grown-up needs a PIN when there are kid profiles on this phone.",
-    );
-  }
 
   const revision = new Date().toISOString();
   await getDisplayPreferencesApi(profile.api).updateDisplayPreferences(
@@ -321,11 +397,15 @@ export async function writePhonePin(
   );
   profile.pinLength = pin ? PIN_LENGTH : 0;
   profile.account.hasAccountPin = pin !== null;
+  const { serverUrl, userId } = profile.account;
+  const withKids = kidsOnPhone();
+  if (pin) forgetNoPin(serverUrl, userId);
+  else if (withKids) rememberNoPin(serverUrl, userId);
   await forgetProfileBiometric(profile.account.serverUrl, profile.user.Id);
   profile.biometric = false;
   if (!isCurrent()) return;
   if (pin) grantProfile(profile, revision);
-  else storage.remove(protectionKey);
+  else if (!withKids) removeProtection();
 }
 
 function localAuthentication(): typeof LocalAuthenticationModule {
