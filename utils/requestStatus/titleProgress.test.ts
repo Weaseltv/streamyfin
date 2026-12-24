@@ -98,6 +98,22 @@ describe("the title page's blocked request", () => {
       waiting(heading),
     );
   });
+  test("an airing show whose next episode has no date", () => {
+    // Landman, live 2026-12-24: every aired episode is in the library.
+    const show = { type: "tv", detail };
+    const heading = "Already requested · Next episode not dated yet";
+    expect(notice({ ...show, episodes: { total: 10, imported: 10 } })).toEqual(
+      waiting(heading, "10 of 10 episodes"),
+    );
+    expect(notice({ ...show, episodes: { total: 88, imported: 813 } })).toEqual(
+      waiting(heading),
+    );
+    for (const episodes of [null, { total: 0, imported: 0 }]) {
+      expect(notice({ ...show, episodes })).toEqual(
+        waiting("Already requested · Not out yet"),
+      );
+    }
+  });
   test("any other stage keeps its wording", () => {
     for (const [stage, label] of [
       ["downloading", "Downloading"],
@@ -189,6 +205,15 @@ describe("poster and request action", () => {
     expect(tv(null, { total: 0, imported: 0 })?.badge).toBe("Not out yet");
     // Aired: never worded as a coming date.
     expect(tv("2026-12-13")?.badge).toBe("Not out yet");
+    for (const day of [null, "2026-12-13"]) {
+      expect(tv(day, { total: 10, imported: 10 })?.badge).toBe(
+        "Next episode not dated yet · 10 of 10 episodes",
+      );
+    }
+    // Nothing in the library yet.
+    expect(tv(null, { total: 2, imported: 0 })?.badge).toBe(
+      "Not out yet · 0 of 2 episodes",
+    );
   });
   test("stages reuse own-row labels without percentages or private fields", () => {
     for (const [stage, badge] of Object.entries({

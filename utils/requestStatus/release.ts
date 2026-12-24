@@ -69,6 +69,8 @@ export interface ReleaseFacts {
   episodes?: ProgressEpisodes | null;
   /** Some episodes are already out or on the server, even when `episodes` can't be shown. */
   started?: boolean;
+  /** Some episodes are in the library, even when `episodes` can't be shown. */
+  inLibrary?: boolean;
 }
 
 export interface ReleaseWording {
@@ -92,7 +94,8 @@ function nextEpisodeDay(facts: ReleaseFacts, nowMs: number): string | null {
 
 /**
  * The wording for a title the progress service calls `not_released_yet`.
- * `place` "row" names the season of a later premiere; a badge has no room for it.
+ * `place` "row" names the season of a later premiere; a badge has no room for it. Without a date,
+ * "title" says so about the next episode when the library has the others; the row's words stay.
  */
 export function releaseWording(
   facts: ReleaseFacts,
@@ -116,7 +119,15 @@ export function releaseWording(
     };
   }
   const day = nextEpisodeDay(facts, nowMs);
-  if (!day) return undated;
+  if (!day) {
+    const inLibrary = facts.inLibrary || (facts.episodes?.imported ?? 0) > 0;
+    return place === "title" && inLibrary
+      ? {
+          ...undated,
+          status: { key: "request_status.status.next_not_dated" },
+        }
+      : undated;
+  }
   const date = fmt.releaseOn(day, nowMs);
   const next = facts.schedule?.next;
   const someOut =

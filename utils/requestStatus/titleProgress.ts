@@ -133,8 +133,8 @@ export function decodeTitle(value: unknown): [TitleKey, TitleProgress] | null {
   const date = v.releaseDate;
   // A long-running show can report more episodes imported than it tracks ("813 of 88"). That
   // count is never shown, but it still means the show isn't new.
-  const started =
-    v.type === "tv" && ((e?.total ?? 0) > 0 || (e?.imported ?? 0) > 0);
+  const inLibrary = v.type === "tv" && (e?.imported ?? 0) > 0;
+  const started = inLibrary || (v.type === "tv" && (e?.total ?? 0) > 0);
   return [
     key,
     {
@@ -154,6 +154,7 @@ export function decodeTitle(value: unknown): [TitleKey, TitleProgress] | null {
           ? { imported: e.imported, total: e.total }
           : null,
       ...(started ? { started } : null),
+      ...(inLibrary ? { inLibrary } : null),
     },
   ];
 }

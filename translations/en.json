@@ -1238,6 +1238,7 @@
       "paused": "Download paused",
       "no_release_yet": "No release yet",
       "not_out_yet": "Not out yet",
+      "next_not_dated": "Next episode not dated yet",
       "not_out_until": "Not out until {{date}}",
       "premieres": "Premieres {{date}}",
       "season_premieres": "Season {{season}} premieres {{date}}"
