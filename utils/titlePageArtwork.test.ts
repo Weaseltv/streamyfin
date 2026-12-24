@@ -5,7 +5,13 @@ import type {
   BaseItemPerson,
 } from "@jellyfin/sdk/lib/generated-client/models";
 
-mock.module("react-native", () => ({ PixelRatio: { get: () => 3 } }));
+// Bun keeps one mock per module for the whole run, with the names it first had:
+// Linking and Platform are for the other tests.
+mock.module("react-native", () => ({
+  Linking: {},
+  PixelRatio: { get: () => 3 },
+  Platform: { OS: "ios", isTV: false },
+}));
 mock.module("@/utils/customHeaders", () => ({
   getJellyfinHeadersForUrl: () => undefined,
 }));
