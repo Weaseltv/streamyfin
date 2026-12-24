@@ -1258,6 +1258,7 @@
       "added_as_episodes_air": "It will be added automatically as episodes come out.",
       "no_release_date": "No release date yet. It will be added automatically after it's released.",
       "already_on_the_way": "Already on the way.",
+      "already_requested": "Already requested · {{status}}",
       "no_release_found_yet": "No release found yet. It will be added automatically when one appears.",
       "no_download_active": "No download is active yet. Updates appear automatically.",
       "episodes_imported": "{{imported}} of {{total}} episodes imported",

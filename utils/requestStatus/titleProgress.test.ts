@@ -12,6 +12,7 @@ import {
   liveTitles,
   progressForTitle,
   type TitleKey,
+  titleNotice,
   titleStatus,
   titlesToRead,
 } from "./titleProgress";
@@ -45,9 +46,87 @@ function view(overrides: Record<string, unknown> = {}, canRequest = false) {
   return answer && titleStatus(answer[1], canRequest, i18n.t, fmt, NOW);
 }
 
+describe("the title page's blocked request", () => {
+  const notice = (
+    overrides: Record<string, unknown>,
+    { canRequest = false, own = false } = {},
+  ) => {
+    const status = view(overrides, canRequest);
+    return status && titleNotice(status, own, i18n.t);
+  };
+  const waiting = (heading: string, detail: string | null = null) => ({
+    blocked: true,
+    heading,
+    detail,
+  });
+  const detail = "not_released_yet";
+  const releaseDate = "2027-01-06";
+
+  test("waiting for a release: requested, and when it comes out", () => {
+    expect(notice({ detail, releaseDate: "2027-12-15" })).toEqual(
+      waiting("Already requested · Not out until Dec 15, 2027"),
+    );
+    expect(
+      notice({
+        type: "tv",
+        detail,
+        releaseDate,
+        episodes: { total: 0, imported: 0 },
+      }),
+    ).toEqual(waiting("Already requested · Premieres Jan 6, 2027"));
+    expect(notice({ detail })).toEqual(
+      waiting("Already requested · Not out yet"),
+    );
+    expect(notice({})).toEqual(
+      waiting(
+        "Already requested · No release yet",
+        "No release found yet. It will be added automatically when one appears.",
+      ),
+    );
+  });
+  test("the episode count and last known status go under the heading", () => {
+    const show = { type: "tv", detail, releaseDate };
+    const heading = "Already requested · Next episode Jan 6, 2027";
+    const episodes = { total: 2, imported: 2 };
+    expect(notice({ ...show, episodes })).toEqual(
+      waiting(heading, "2 of 2 episodes"),
+    );
+    expect(notice({ ...show, episodes, stale: true })).toEqual(
+      waiting(heading, "2 of 2 episodes · Last known status"),
+    );
+    expect(notice({ ...show, episodes: { total: 88, imported: 813 } })).toEqual(
+      waiting(heading),
+    );
+  });
+  test("any other stage keeps its wording", () => {
+    for (const [stage, label] of [
+      ["downloading", "Downloading"],
+      ["searching", "Searching for a release"],
+    ]) {
+      expect(notice({ stage, detail: null })).toEqual(
+        waiting("Already on the way.", label),
+      );
+    }
+  });
+  test("the viewer's own request, or one that can be requested, has no prefix", () => {
+    const open = {
+      blocked: false,
+      heading: null,
+      detail: "Not out until Jan 6, 2027",
+    };
+    expect(notice({ detail, releaseDate }, { own: true })).toEqual(open);
+    expect(notice({ detail, releaseDate }, { canRequest: true })).toEqual(open);
+  });
+  test("the poster badge never says it", () => {
+    expect(view({ detail, releaseDate })?.badge).toBe(
+      "Not out until Jan 6, 2027",
+    );
+  });
+});
+
 describe("poster and request action", () => {
   test("the monitored movie without a request", () => {
-    expect(view()).toEqual({
+    expect(view()).toMatchObject({
       badge: "No release yet",
       detail:
         "No release found yet. It will be added automatically when one appears.",
@@ -68,7 +147,7 @@ describe("poster and request action", () => {
     // Fight for '84, for everyone else.
     const detail = "not_released_yet";
     const line = "Not out until Feb 19, 2027";
-    expect(view({ detail, releaseDate: "2027-02-19" })).toEqual({
+    expect(view({ detail, releaseDate: "2027-02-19" })).toMatchObject({
       badge: line,
       detail: line,
       blocked: true,
@@ -90,7 +169,7 @@ describe("poster and request action", () => {
       view({ type: "tv", detail: "not_released_yet", releaseDate, episodes });
     const premiere = "Premieres Jan 6, 2027";
     expect(tv("2027-01-06")?.badge).toBe(premiere);
-    expect(tv("2027-01-06", { total: 0, imported: 0 })).toEqual({
+    expect(tv("2027-01-06", { total: 0, imported: 0 })).toMatchObject({
       badge: premiere,
       detail: premiere,
       blocked: true,

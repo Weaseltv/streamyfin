@@ -162,6 +162,28 @@ export interface TitleStatus {
   badge: string;
   detail: string;
   blocked: boolean;
+  /** A blocked request that waits for a release: what the title page says instead. */
+  waiting?: { heading: string; detail: string | null };
+}
+
+/**
+ * The title page's box. Blocked, it stands in for the Request button, so its heading says why it
+ * can't be pressed. The viewer's own request is never blocked.
+ */
+export function titleNotice(
+  status: TitleStatus,
+  own: boolean,
+  t: (key: string) => string,
+): { blocked: boolean; heading: string | null; detail: string | null } {
+  if (own || !status.blocked)
+    return { blocked: false, heading: null, detail: status.detail };
+  return {
+    blocked: true,
+    ...(status.waiting ?? {
+      heading: t("request_status.detail.already_on_the_way"),
+      detail: status.detail,
+    }),
+  };
 }
 
 export function titleStatus(
@@ -192,24 +214,43 @@ export function titleStatus(
   } else if (detail === "download_failed_retrying") {
     line = `${badge} · ${t("request_status.detail.replacement_download")}`;
   }
+  const count =
+    episodes?.imported != null &&
+    (episodes.total ?? 0) > 0 &&
+    episodes.imported <= (episodes.total as number)
+      ? t("request_status.progress.episodes", {
+          imported: episodes.imported,
+          total: episodes.total as number,
+        })
+      : null;
   const withContext = (text: string) => {
-    if (
-      episodes?.imported != null &&
-      (episodes.total ?? 0) > 0 &&
-      episodes.imported <= (episodes.total as number)
-    ) {
-      text += ` · ${t("request_status.progress.episodes", {
-        imported: episodes.imported,
-        total: episodes.total as number,
-      })}`;
-    }
+    const full = count ? `${text} · ${count}` : text;
     return stale
-      ? t("request_status.detail.with_last_known", { detail: text })
-      : text;
+      ? t("request_status.detail.with_last_known", { detail: full })
+      : full;
   };
+  const blocked = !canRequest && stage !== "ready";
   return {
     badge: withContext(badge),
     detail: withContext(line ?? badge),
-    blocked: !canRequest && stage !== "ready",
+    blocked,
+    ...(blocked && release
+      ? {
+          waiting: {
+            heading: t("request_status.detail.already_requested", {
+              status: badge,
+            }),
+            // Only what the heading doesn't say already.
+            detail:
+              [
+                line,
+                count,
+                stale && t("request_status.detail.last_known_status"),
+              ]
+                .filter(Boolean)
+                .join(" · ") || null,
+          },
+        }
+      : null),
   };
 }

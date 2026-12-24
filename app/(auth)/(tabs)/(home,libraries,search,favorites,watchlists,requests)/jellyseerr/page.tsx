@@ -826,9 +826,7 @@ const MobilePage: React.FC = () => {
                 <GenreTags accent={accent} genres={genreNames} />
               </View>
               {status && (!blockingInitialLoad || !!ownRequest) && (
-                <TitleNotice
-                  status={ownRequest ? { ...status, blocked: false } : status}
-                />
+                <TitleNotice status={status} own={!!ownRequest} />
               )}
               {ownRequest ? (
                 // The member's own verified request renders immediately without waiting for `details`.

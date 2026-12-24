@@ -3,7 +3,10 @@ import { View } from "react-native";
 import { Text } from "@/components/common/Text";
 import { NeonBoard } from "@/constants/Colors";
 import { glowChip } from "@/constants/neon";
-import type { TitleStatus } from "@/utils/requestStatus/titleProgress";
+import {
+  type TitleStatus,
+  titleNotice,
+} from "@/utils/requestStatus/titleProgress";
 
 /** A stage can include a release date, episode count and freshness. Allow it to wrap. */
 export function TitleBadge({ label }: { label: string }) {
@@ -36,13 +39,21 @@ export function TitleBadge({ label }: { label: string }) {
 }
 
 /** A disabled request action with a readable reason. Partial shows keep their play/season actions. */
-export function TitleNotice({ status }: { status: TitleStatus }) {
+export function TitleNotice({
+  status,
+  own,
+}: {
+  status: TitleStatus;
+  /** The viewer's own request: its button below still works, so this only informs. */
+  own: boolean;
+}) {
   const { t } = useTranslation();
+  const { blocked, heading, detail } = titleNotice(status, own, t);
   return (
     <View
       accessible
-      accessibilityRole={status.blocked ? "button" : "text"}
-      accessibilityState={status.blocked ? { disabled: true } : undefined}
+      accessibilityRole={blocked ? "button" : "text"}
+      accessibilityState={blocked ? { disabled: true } : undefined}
       style={{
         marginTop: 16,
         padding: 14,
@@ -52,12 +63,12 @@ export function TitleNotice({ status }: { status: TitleStatus }) {
         borderLeftColor: NeonBoard.cyan,
       }}
     >
-      {status.blocked && (
+      {heading && (
         <Text variant='rowTitle' accent={NeonBoard.cyan}>
-          {t("request_status.detail.already_on_the_way")}
+          {heading}
         </Text>
       )}
-      <Text variant='body'>{status.detail}</Text>
+      {detail && <Text variant='body'>{detail}</Text>}
     </View>
   );
 }
