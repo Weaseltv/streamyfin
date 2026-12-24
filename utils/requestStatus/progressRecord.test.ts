@@ -35,6 +35,18 @@ describe("isValidRecord", () => {
     expect(n.stale).toBe(false);
   });
 
+  test("a release date may be a day, null or missing", () => {
+    for (const releaseDate of ["2027-12-15", null, undefined]) {
+      const r = rec({ releaseDate });
+      expect(isValidRecord(r)).toBe(true);
+      expect(
+        normalizeRecord(r as unknown as RequestProgressRecord).releaseDate,
+      ).toBe(releaseDate);
+    }
+    expect("releaseDate" in downloading).toBe(false);
+    expect(isValidRecord(downloading)).toBe(true);
+  });
+
   test("impossible or wrongly typed values are rejected, never repaired", () => {
     const bad: Record<string, unknown>[] = [
       { requestId: 0 },
@@ -54,6 +66,7 @@ describe("isValidRecord", () => {
       { episodes: { imported: 2.5 } },
       { schedule: { seasons: [{ n: 1, aired: "6", total: 10, imported: 6 }] } },
       { schedule: { next: { season: 3 }, seasons: [] } },
+      { releaseDate: 20271215 },
       { observedAt: "yesterday" },
       { updatedAt: "2026-11-20" },
       { observedAt: undefined },
@@ -132,7 +145,7 @@ describe("labels and fraction", () => {
     );
     expect(label("approved")).toBe("request_status.status.request_accepted");
     expect(label("waiting", "not_released_yet")).toBe(
-      "request_status.status.waiting_for_release",
+      "request_status.status.not_out_yet",
     );
     expect(label("waiting", "no_release_found_yet")).toBe(
       "request_status.status.waiting_for_download",

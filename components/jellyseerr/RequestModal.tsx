@@ -255,6 +255,7 @@ export const SeasonPickerList: React.FC<{
                 <JellyseerrStatusIcon
                   mediaStatus={season.status}
                   showRequestIcon={false}
+                  releaseDay={season.airDate}
                 />
               )
             }

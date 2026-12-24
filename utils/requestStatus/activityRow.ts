@@ -10,6 +10,7 @@ import {
   recordFraction,
   recordStageLabel,
 } from "./progressRecord";
+import { isCalendarDay, noReleaseYet, releaseWording } from "./release";
 import { isTerminalStage, parseInstant, requestedAtMs } from "./stage";
 import type {
   ProgressEpisodes,
@@ -91,6 +92,17 @@ export function partlyWatchable(
     item.request.type === "tv" &&
     (item.stage.kind === "PARTIAL" || live?.availability === "partial")
   );
+}
+
+/** The day a requested movie comes out: the service's, else the request server's. Not for shows. */
+export function movieReleaseDay(
+  item: RequestStatusItem,
+  live: RequestProgressRecord | null,
+): string | null {
+  if (item.request.type !== "movie") return null;
+  return isCalendarDay(live?.releaseDate)
+    ? live.releaseDate
+    : (item.availabilityDate ?? null);
 }
 
 /** "Under a minute remaining" or "N min remaining" (minutes rounded up). */
@@ -240,9 +252,17 @@ export function activityRow(
         airing.progress,
         true,
       );
+    // Every aired episode is in the library and the schedule has no next date.
+    const upToDate =
+      !!live?.schedule &&
+      !live.schedule.nextAiring &&
+      !!episodes &&
+      (episodes.imported as number) >= (episodes.total as number);
     const rest =
       live?.stage === "waiting" && live.detail === "not_released_yet"
-        ? "request_status.detail.rest_not_out_yet"
+        ? upToDate
+          ? "request_status.detail.rest_not_dated"
+          : "request_status.detail.rest_not_out_yet"
         : live?.stage === "waiting"
           ? "request_status.detail.rest_not_available"
           : live?.stage === "downloading"
@@ -276,38 +296,34 @@ export function activityRow(
     return view("WAITING", item.stage.label, t(why), { kind: "none" }, false);
   }
 
-  if (live?.stage === "waiting") {
-    const [status, why] =
-      live.detail === "not_released_yet"
-        ? [
-            "request_status.status.waiting_for_release",
-            "request_status.detail.not_released_yet",
-          ]
-        : live.detail === "no_release_found_yet"
-          ? [
-              "request_status.status.waiting_for_release",
-              "request_status.detail.no_release_found_yet",
-            ]
-          : [
-              "request_status.status.waiting_for_download",
-              "request_status.detail.no_download_active",
-            ];
-    return view("WAITING", t(status), t(why), { kind: "none" }, false);
+  const unreleased = live
+    ? live.stage === "waiting" && live.detail === "not_released_yet"
+    : item.stage.kind === "UNRELEASED";
+  if (unreleased) {
+    const { status, detail } = releaseWording(
+      {
+        mediaType: item.request.type,
+        releaseDate: movieReleaseDay(item, live),
+        // A show without a schedule has no date: never fall back to another one.
+        schedule: live?.schedule,
+        episodes: live?.episodes,
+      },
+      nowMs,
+      fmt,
+      "row",
+    );
+    return view("WAITING", status, detail, { kind: "none" }, false);
   }
 
-  if (!live && item.stage.kind === "UNRELEASED") {
-    const why = item.availabilityDate
-      ? t("request_status.detail.coming_on", {
-          date: fmt.releaseOn(item.availabilityDate, nowMs),
-        })
-      : t("request_status.detail.not_released_yet");
-    return view(
-      "WAITING",
-      t("request_status.status.waiting_for_release"),
-      why,
-      { kind: "none" },
-      false,
-    );
+  if (live?.stage === "waiting") {
+    const { status, detail } =
+      live.detail === "no_release_found_yet"
+        ? noReleaseYet()
+        : {
+            status: t("request_status.status.waiting_for_download"),
+            detail: t("request_status.detail.no_download_active"),
+          };
+    return view("WAITING", status, detail, { kind: "none" }, false);
   }
 
   // Everything still moving through the pipeline: accepted, searching, queued, downloading…

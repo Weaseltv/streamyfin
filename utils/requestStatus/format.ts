@@ -80,3 +80,11 @@ export function createRowFormat(options: RowFormatOptions = {}): RowFormat {
       `${(sameYear(ms, nowMs) ? weekday : weekdayYear).format(ms)} · ${time.format(ms)}`,
   };
 }
+
+let device: RowFormat | undefined;
+
+/** The device's own format, made once: `Intl` formatters are slow to create on a phone. */
+export const deviceRowFormat = (): RowFormat => {
+  device ??= createRowFormat();
+  return device;
+};

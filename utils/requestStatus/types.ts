@@ -150,6 +150,11 @@ export interface RequestProgressRecord {
   detail?: string | null;
   episodes?: ProgressEpisodes | null;
   schedule?: ProgressSchedule | null;
+  /**
+   * "YYYY-MM-DD" a title that isn't out yet comes out. Null when no date is known; missing from
+   * a service older than 2026-12-24.
+   */
+  releaseDate?: string | null;
   stale: boolean;
   staleSince?: string | null;
   observedAt: string;

@@ -15,6 +15,7 @@ import { NeonBoard } from "@/constants/Colors";
 import { rgba, Sizes } from "@/constants/neon";
 import {
   getJellyseerrMediaType,
+  getJellyseerrReleaseDay,
   getJellyseerrTitle,
   getJellyseerrYear,
   SEERR_IMAGE_SIZES,
@@ -141,11 +142,13 @@ const JellyseerrPoster: React.FC<Props> = memo(function JellyseerrPoster({
     return status === MediaStatus.AVAILABLE;
   }, [mediaRequest, is4k]);
 
+  const releaseDay = getJellyseerrReleaseDay(item);
   const mediaStatus = mediaRequest?.media?.status || item?.mediaInfo?.status;
   const statusBadge = useJellyseerrStatusBadge(
     mediaStatus,
     mediaRequest?.status,
     canRequest,
+    releaseDay,
   );
 
   const typeText =
@@ -204,6 +207,7 @@ const JellyseerrPoster: React.FC<Props> = memo(function JellyseerrPoster({
             showRequestIcon={canRequest}
             requestStatus={mediaRequest?.status}
             mediaStatus={mediaStatus}
+            releaseDay={releaseDay}
           />
         ) : (
           <JellyseerrMediaIcon

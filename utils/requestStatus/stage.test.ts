@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import fixture from "../../docs/request-notifications/request-stages.fixture.json";
+import { createRowFormat } from "./format";
 import {
   deriveRequestStage,
   eventKey,
@@ -160,12 +161,14 @@ describe("stages", () => {
     const s = deriveRequestStage(movie(), {
       futureRelease: "2026-12-03",
       today: TODAY,
+      nowMs: NOW,
     });
     expect(s.kind).toBe("UNRELEASED");
     expect(s.label).toEqual({
-      key: "request_status.status.not_out_yet",
-      params: { date: "2026-12-03" },
+      key: "request_status.status.not_out_until",
+      params: { date: createRowFormat().releaseOn("2026-12-03", NOW) },
     });
+    expect(s.label.params?.date).not.toContain("2026");
     expect(
       deriveRequestStage(movie(), { futureRelease: TODAY, today: TODAY }).kind,
     ).toBe("WAITING_LIBRARY");

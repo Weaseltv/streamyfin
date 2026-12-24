@@ -75,7 +75,7 @@ export function titleMetadata(
 
 /**
  * The row with its metadata applied: a fresh movie row is re-derived with its availability date,
- * so an unreleased movie waits as "Waiting for release" (the TV's `loadMetadata`).
+ * so an unreleased movie waits as "Not out until …" (the TV's `loadMetadata`).
  */
 export function withMetadata(
   item: RequestStatusItem,

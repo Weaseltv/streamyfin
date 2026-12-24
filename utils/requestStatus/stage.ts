@@ -6,6 +6,8 @@
  * download queue. `docs/request-notifications/request-stages.fixture.json` (copied unchanged
  * from the TV) locks the stages and keys.
  */
+import { deviceRowFormat } from "./format";
+import { isCalendarDay, localDay, notOutUntil } from "./release";
 import type {
   OwnRequest,
   RequestFailure,
@@ -38,16 +40,6 @@ export const isReadyStage = (s: RequestStage): boolean =>
 
 export const isTerminalStage = (s: RequestStage): boolean =>
   s.kind === "READY" || s.kind === "FAILED";
-
-/** "YYYY-MM-DD" for the device's local calendar day. */
-export function localDay(nowMs: number): string {
-  const d = new Date(nowMs);
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
-}
-
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const finite = (n: unknown): n is number =>
   typeof n === "number" && Number.isFinite(n);
@@ -213,15 +205,12 @@ export function deriveRequestStage(
     rest = stage("CHECKING", text("request_status.status.checking"));
   } else if (
     request.type === "movie" &&
-    typeof options.futureRelease === "string" &&
-    ISO_DAY.test(options.futureRelease) &&
+    isCalendarDay(options.futureRelease) &&
     options.futureRelease > today
   ) {
     rest = stage(
       "UNRELEASED",
-      text("request_status.status.not_out_yet", {
-        date: options.futureRelease,
-      }),
+      notOutUntil(options.futureRelease, nowMs, deviceRowFormat()),
     );
   } else if (
     (request.status === 2 || request.status === 5) &&

@@ -9,7 +9,9 @@ import {
   requestQueueAtom,
   titleReadersAtom,
 } from "@/utils/atoms/requestStatus";
-import { createRowFormat } from "@/utils/requestStatus/format";
+import { storage } from "@/utils/mmkv";
+import { deviceRowFormat } from "@/utils/requestStatus/format";
+import { getCachedRowMetadata } from "@/utils/requestStatus/rowMetadataCache";
 import { TITLE_TTL, type TitleClient } from "@/utils/requestStatus/titleClient";
 import {
   liveTitles,
@@ -20,6 +22,10 @@ import {
   titleStatus,
   titlesToRead,
 } from "@/utils/requestStatus/titleProgress";
+
+/** The date My Requests shows when the service has none, so the badge agrees with the row. */
+const cachedMovieDay = (tmdbId: number) =>
+  getCachedRowMetadata(storage, "movie", tmdbId)?.availabilityDay;
 
 type Answers = Map<TitleKey, TitleProgress>;
 
@@ -54,6 +60,7 @@ export function useTitleProgress(
             progress.records,
             progress.seerrUserId,
             progress.transportStale,
+            cachedMovieDay,
           )
         : new Map<TitleKey, TitleProgress>(),
     [
@@ -132,8 +139,6 @@ export function useTitleProgress(
   );
 }
 
-let format: ReturnType<typeof createRowFormat> | undefined;
-
 export function useTitleStatus(
   progress: TitleProgress | undefined,
   canRequest: boolean,
@@ -141,9 +146,6 @@ export function useTitleStatus(
   const { t } = useTranslation();
   return (
     progress &&
-    titleStatus(progress, canRequest, t, (day) => {
-      format ??= createRowFormat();
-      return format.releaseOn(day, Date.now());
-    })
+    titleStatus(progress, canRequest, t, deviceRowFormat(), Date.now())
   );
 }

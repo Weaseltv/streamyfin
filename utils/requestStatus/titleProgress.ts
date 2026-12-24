@@ -1,8 +1,15 @@
 import { MediaStatus } from "../jellyseerr/server/constants/media";
-import { liveRecordFor } from "./activityRow";
+import { liveRecordFor, movieReleaseDay, type RowFormat } from "./activityRow";
 import { recordStageLabel } from "./progressRecord";
+import {
+  isCalendarDay,
+  noReleaseYet,
+  type ReleaseFacts,
+  releaseWording,
+} from "./release";
 import type {
   ProgressEpisodes,
+  ProgressSchedule,
   RequestProgressRecord,
   RequestStatusItem,
   Text,
@@ -35,12 +42,17 @@ export function eligibleTitle(item?: TitleItem): TitleKey | null {
   return titleKey(type, item?.id);
 }
 
+/** An own show without a schedule has no date, as in My Requests. */
+const NO_SCHEDULE: ProgressSchedule = { seasons: [] };
+
 /** Use the same identity, quality and season checks as My Requests. Prefer HD when both match. */
 export function liveTitles(
   items: readonly RequestStatusItem[],
   records: ReadonlyMap<number, RequestProgressRecord>,
   viewer: number | null,
   stale: boolean,
+  /** The day a movie comes out from the title details already on the phone, when known. */
+  movieDay?: (tmdbId: number) => string | null | undefined,
 ) {
   const result = new Map<TitleKey, TitleProgress>();
   for (const item of items) {
@@ -49,10 +61,14 @@ export function liveTitles(
     const key = titleKey(record.mediaType, record.tmdbId);
     if (!key || (record.is4k && result.has(key))) continue;
     result.set(key, {
+      mediaType: record.mediaType,
       stage: record.stage,
       detail: record.detail,
       episodes: record.episodes,
-      releaseDate: item.availabilityDate,
+      releaseDate:
+        movieReleaseDay(item, record) ??
+        (record.mediaType === "movie" ? movieDay?.(record.tmdbId) : null),
+      schedule: record.schedule ?? NO_SCHEDULE,
       stale: record.stale || stale || !item.fresh,
     });
   }
@@ -96,11 +112,10 @@ const stages = new Set([
 
 export interface TitleProgress
   extends Pick<
-    RequestProgressRecord,
-    "stage" | "detail" | "episodes" | "stale"
-  > {
-  releaseDate?: string | null;
-}
+      RequestProgressRecord,
+      "stage" | "detail" | "episodes" | "stale"
+    >,
+    ReleaseFacts {}
 
 /** Only copy display fields. A batch may be unordered, incomplete or from an older server. */
 export function decodeTitle(value: unknown): [TitleKey, TitleProgress] | null {
@@ -116,18 +131,18 @@ export function decodeTitle(value: unknown): [TitleKey, TitleProgress] | null {
     return null;
   const e = v.episodes as ProgressEpisodes | null;
   const date = v.releaseDate;
+  // A long-running show can report more episodes imported than it tracks ("813 of 88"). That
+  // count is never shown, but it still means the show isn't new.
+  const inLibrary = v.type === "tv" && (e?.imported ?? 0) > 0;
+  const started = inLibrary || (v.type === "tv" && (e?.total ?? 0) > 0);
   return [
     key,
     {
+      mediaType: v.type as string,
       stage: v.stage,
       detail: typeof v.detail === "string" ? v.detail : null,
       stale: v.stale === true,
-      releaseDate:
-        typeof date === "string" &&
-        /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-        Number.isFinite(Date.parse(date))
-          ? date
-          : null,
+      releaseDate: isCalendarDay(date) ? date : null,
       episodes:
         v.type === "tv" &&
         e?.total != null &&
@@ -138,6 +153,8 @@ export function decodeTitle(value: unknown): [TitleKey, TitleProgress] | null {
         e.total >= e.imported
           ? { imported: e.imported, total: e.total }
           : null,
+      ...(started ? { started } : null),
+      ...(inLibrary ? { inLibrary } : null),
     },
   ];
 }
@@ -146,44 +163,95 @@ export interface TitleStatus {
   badge: string;
   detail: string;
   blocked: boolean;
+  /** A blocked request that waits for a release: what the title page says instead. */
+  waiting?: { heading: string; detail: string | null };
+}
+
+/**
+ * The title page's box. Blocked, it stands in for the Request button, so its heading says why it
+ * can't be pressed. The viewer's own request is never blocked.
+ */
+export function titleNotice(
+  status: TitleStatus,
+  own: boolean,
+  t: (key: string) => string,
+): { blocked: boolean; heading: string | null; detail: string | null } {
+  if (own || !status.blocked)
+    return { blocked: false, heading: null, detail: status.detail };
+  return {
+    blocked: true,
+    ...(status.waiting ?? {
+      heading: t("request_status.detail.already_on_the_way"),
+      detail: status.detail,
+    }),
+  };
 }
 
 export function titleStatus(
   progress: TitleProgress,
   canRequest: boolean,
   t: (key: string, params?: Text["params"]) => string,
-  releaseOn: (day: string) => string,
+  fmt: Pick<RowFormat, "releaseOn">,
+  nowMs: number,
 ): TitleStatus {
-  const { stage, detail, releaseDate, episodes, stale } = progress;
+  const { stage, detail, episodes, stale } = progress;
   const label = recordStageLabel(progress);
   let badge = t(label.key, label.params);
   let line: string | undefined;
-  if (stage === "waiting" && detail === "no_release_found_yet") {
-    badge = t("request_status.status.no_release_yet");
-    line = t("request_status.detail.no_release_found_yet");
-  } else if (stage === "waiting" && detail === "not_released_yet") {
-    badge = releaseDate
-      ? t("request_status.status.not_out_yet", { date: releaseOn(releaseDate) })
-      : t("request_status.status.not_out_yet_undated");
+  const release =
+    stage !== "waiting"
+      ? null
+      : detail === "no_release_found_yet"
+        ? noReleaseYet()
+        : detail === "not_released_yet"
+          ? releaseWording(progress, nowMs, fmt, "title")
+          : null;
+  if (release) {
+    badge = t(release.status.key, release.status.params);
+    // Out but not found needs explaining; a date already says it all.
+    if (release.kind === "no_release") line = t(release.detail.key);
   } else if (stage === "ready") {
     badge = t("request_status.status.ready_to_watch");
   } else if (detail === "download_failed_retrying") {
     line = `${badge} · ${t("request_status.detail.replacement_download")}`;
   }
+  const count =
+    episodes?.imported != null &&
+    (episodes.total ?? 0) > 0 &&
+    episodes.imported <= (episodes.total as number)
+      ? t("request_status.progress.episodes", {
+          imported: episodes.imported,
+          total: episodes.total as number,
+        })
+      : null;
   const withContext = (text: string) => {
-    if (episodes?.imported != null && episodes.total != null) {
-      text += ` · ${t("request_status.progress.episodes", {
-        imported: episodes.imported,
-        total: episodes.total,
-      })}`;
-    }
+    const full = count ? `${text} · ${count}` : text;
     return stale
-      ? t("request_status.detail.with_last_known", { detail: text })
-      : text;
+      ? t("request_status.detail.with_last_known", { detail: full })
+      : full;
   };
+  const blocked = !canRequest && stage !== "ready";
   return {
     badge: withContext(badge),
     detail: withContext(line ?? badge),
-    blocked: !canRequest && stage !== "ready",
+    blocked,
+    ...(blocked && release
+      ? {
+          waiting: {
+            heading: t("request_status.detail.already_requested", {
+              status: badge,
+            }),
+            // Only what the heading doesn't say already.
+            detail:
+              [
+                line,
+                count,
+                stale && t("request_status.detail.last_known_status"),
+              ]
+                .filter(Boolean)
+                .join(" · ") || null,
+          },
+        }
+      : null),
   };
 }
