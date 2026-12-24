@@ -751,6 +751,8 @@ export function ProfileChooser() {
       for (const result of checked) {
         if (!result.ok) {
           if (!isExpired(result.error)) throw result.error;
+          if (choseNoPin(result.account.serverUrl, result.account.userId))
+            continue;
           renewScreen({
             kind: "setupAdults",
             parent,
@@ -1160,7 +1162,12 @@ export function ProfileChooser() {
         {screen.kind === "setupAdults" ? (
           <>
             <Text variant='display'>
-              {t("profiles.needs_pin", { name: screen.other.username })}
+              {t(
+                screen.prepared
+                  ? "profiles.needs_pin"
+                  : "profiles.sign_in_again",
+                { name: screen.other.username },
+              )}
             </Text>
             <Text muted>{t("profiles.every_adult_needs_pin")}</Text>
             {setUpOther ? (
