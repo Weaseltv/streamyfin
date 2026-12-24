@@ -99,6 +99,13 @@ describe("poster and request action", () => {
     expect(tv("2026-12-27", { total: 2, imported: 2 })?.badge).toBe(
       "Next episode Dec 27 · 2 of 2 episodes",
     );
+    // The Simpsons and The Rookie, live 2026-12-24: an impossible count, but not a new show.
+    expect(tv("2026-12-27", { total: 88, imported: 813 })?.badge).toBe(
+      "Next episode Dec 27",
+    );
+    expect(tv("2027-01-06", { total: 0, imported: 144 })?.badge).toBe(
+      "Next episode Jan 6, 2027",
+    );
     expect(tv(null)?.badge).toBe("Not out yet");
     expect(tv(null, { total: 0, imported: 0 })?.badge).toBe("Not out yet");
     // Aired: never worded as a coming date.
@@ -312,6 +319,9 @@ describe("the viewer's own unreleased titles", () => {
     expect(tv(schedule)).toEqual(same("Next episode Jan 6, 2027"));
     expect(tv(schedule, { total: 4, imported: 4 }).badge).toBe(
       "Next episode Jan 6, 2027 · 4 of 4 episodes",
+    );
+    expect(tv(schedule, { total: 51, imported: 144 }).badge).toBe(
+      "Next episode Jan 6, 2027",
     );
   });
 });

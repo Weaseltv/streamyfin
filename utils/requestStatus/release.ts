@@ -67,6 +67,8 @@ export interface ReleaseFacts {
   /** A show's own schedule, when the viewer has its live record. */
   schedule?: ProgressSchedule | null;
   episodes?: ProgressEpisodes | null;
+  /** Some episodes are already out or on the server, even when `episodes` can't be shown. */
+  started?: boolean;
 }
 
 export interface ReleaseWording {
@@ -117,7 +119,10 @@ export function releaseWording(
   if (!day) return undated;
   const date = fmt.releaseOn(day, nowMs);
   const next = facts.schedule?.next;
-  const someOut = (facts.episodes?.total ?? 0) > 0;
+  const someOut =
+    facts.started ||
+    (facts.episodes?.total ?? 0) > 0 ||
+    (facts.episodes?.imported ?? 0) > 0;
   const premiere =
     place === "row" && next
       ? next.episode === 1
