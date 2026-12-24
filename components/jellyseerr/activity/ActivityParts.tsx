@@ -94,7 +94,12 @@ export function WatchNowPill({ solid }: { solid: boolean }) {
       ]}
     >
       <Feather name='play' size={12} color={content} />
-      <Text variant='caption' style={{ color: content, fontWeight: "700" }}>
+      {/* One line: Android can round the label a pixel short and wrap "now" out of sight. */}
+      <Text
+        variant='caption'
+        numberOfLines={1}
+        style={{ color: content, fontWeight: "700" }}
+      >
         {t("request_status.row.watch_now")}
       </Text>
     </View>
