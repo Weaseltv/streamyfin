@@ -13,6 +13,7 @@ import { ANIME_KEYWORD_ID } from "@/utils/jellyseerr/server/api/themoviedb/const
 import type { TmdbRelease } from "@/utils/jellyseerr/server/api/themoviedb/interfaces";
 import type { MovieDetails } from "@/utils/jellyseerr/server/models/Movie";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
+import { dayAsLocalDate } from "@/utils/requestStatus/release";
 
 interface Release {
   certification: string;
@@ -32,16 +33,18 @@ const PLACEHOLDER_STYLE = { minHeight: 160 } as const;
 const dateFormatCache = new Map<string, Intl.DateTimeFormat>();
 const currencyFormatCache = new Map<string, Intl.NumberFormat>();
 
-function formatDate(iso: string, localeTag: string): string {
+/** Every date here is a calendar day, so it must not move with the time zone. */
+function formatDate(value: string, localeTag: string): string {
+  const day = dayAsLocalDate(value);
   try {
     let fmt = dateFormatCache.get(localeTag);
     if (!fmt) {
       fmt = new Intl.DateTimeFormat(localeTag, dateOpts);
       dateFormatCache.set(localeTag, fmt);
     }
-    return fmt.format(new Date(iso));
+    return fmt.format(day);
   } catch {
-    return new Date(iso).toLocaleDateString(localeTag, dateOpts);
+    return day.toLocaleDateString(localeTag, dateOpts);
   }
 }
 

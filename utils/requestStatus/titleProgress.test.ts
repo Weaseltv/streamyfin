@@ -4,7 +4,7 @@ import envelopes from "../../docs/request-notifications/progress-envelopes.fixtu
 import en from "../../translations/en.json";
 import { activityRow } from "./activityRow";
 import { createRowFormat } from "./format";
-import { isUpcomingDay } from "./release";
+import { dayAsLocalDate, isUpcomingDay } from "./release";
 import { deriveRequestStage } from "./stage";
 import { TitleClient } from "./titleClient";
 import {
@@ -290,6 +290,17 @@ describe("the viewer's own unreleased titles", () => {
     expect(tv(schedule, undefined, NOW - 7_200_000)).toEqual(
       same("Premieres Dec 14"),
     );
+  });
+
+  test("a date on the title page is that day in New York, not the day before", () => {
+    for (const value of ["2027-01-01", "2027-01-01T00:00:00.000Z"]) {
+      const d = dayAsLocalDate(value);
+      expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([
+        2027, 0, 1,
+      ]);
+    }
+    for (const unknown of ["", "2027"])
+      expect(dayAsLocalDate(unknown).getFullYear()).toBeNaN();
   });
 
   test("a badge never calls a later episode a premiere", () => {

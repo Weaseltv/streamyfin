@@ -30,6 +30,7 @@ import {
   type RequestSeason,
   type SeasonPickerStart,
 } from "@/utils/requestSeasons";
+import { dayAsLocalDate, isUpcomingDay } from "@/utils/requestStatus/release";
 
 const ACCENT = sectionAccent("requests");
 const SEASON_STALE_MS = 10 * 60 * 1000;
@@ -123,11 +124,11 @@ const RenderItem = memo(function RenderItem({
 
   const upcomingAirDate = useMemo(() => {
     const airDate = item.airDate;
-    if (airDate) {
-      const airDateObj = new Date(airDate);
-      if (new Date() < airDateObj) {
-        return airDateObj.toLocaleDateString(`${locale}-${region}`, dateOpts);
-      }
+    if (isUpcomingDay(airDate, Date.now())) {
+      return dayAsLocalDate(airDate).toLocaleDateString(
+        `${locale}-${region}`,
+        dateOpts,
+      );
     }
   }, [item.airDate, locale, region]);
 

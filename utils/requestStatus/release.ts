@@ -22,6 +22,17 @@ export const isCalendarDay = (v: unknown): v is string =>
   /^\d{4}-\d{2}-\d{2}$/.test(v) &&
   Number.isFinite(Date.parse(v));
 
+/**
+ * A calendar day (or a date with a time, as TMDB sends it) as a `Date` on that same local day.
+ * `new Date("2027-01-06")` is midnight UTC, which is still Jan 5 in the US.
+ */
+export function dayAsLocalDate(value: string): Date {
+  const day = value.slice(0, 10);
+  if (!isCalendarDay(day)) return new Date(Number.NaN);
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d, 12);
+}
+
 /** A title's first day (a date, or a date with a time) is still to come. */
 export const isUpcomingDay = (
   value: string | null | undefined,

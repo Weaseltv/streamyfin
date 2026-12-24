@@ -9,6 +9,7 @@ import type {
 } from "@/utils/jellyseerr/server/models/Search";
 import { seerr403ClearsSession } from "@/utils/jellyseerrSession";
 import { storage } from "@/utils/mmkv";
+import { dayAsLocalDate } from "@/utils/requestStatus/release";
 import { store } from "@/utils/store";
 import "@/augmentations";
 import { t } from "i18next";
@@ -818,7 +819,9 @@ export const getJellyseerrReleaseDay = (
 export const getJellyseerrYear = (
   item?: JellyseerrMediaItem,
 ): number | undefined => {
-  const year = new Date(getJellyseerrReleaseDay(item) || "").getFullYear();
+  const year = dayAsLocalDate(
+    getJellyseerrReleaseDay(item) || "",
+  ).getFullYear();
   // No release date yet (or an unreadable one): no year, rather than NaN,
   // which the title page used to show as "NaN".
   return Number.isNaN(year) ? undefined : year;
