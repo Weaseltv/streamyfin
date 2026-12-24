@@ -63,7 +63,9 @@ import { subtitleModeFromProfile } from "@/utils/jellyfin/userConfiguration";
 import { writeErrorLog, writeInfoLog } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
 import { isAdultOnlyRoute } from "@/utils/profiles/navigation";
+import { choseNoPin } from "@/utils/profiles/noPinChoice";
 import {
+  adultNeedsPin,
   clearBiometricsCache,
   forgetProfileBiometric,
   grantIsCurrent,
@@ -247,15 +249,15 @@ interface OptimisticAdultBoot {
 /**
  * Strictly gated optimistic cold boot for a single unlocked adult profile on
  * phones. Never triggers if there is more than one profile, any kid ceiling,
- * an account PIN, device kid protection, missing/disabled Policy, or a
- * non-null `MaxParentalRating`. Background live validation still runs and
- * tears down fail-closed on 401/403, PIN addition, or policy change, while
- * `requestPolicyAtom` stays unconfirmed until live `getCurrentUser` resolves.
+ * an account PIN, device kid protection (unless this grown-up chose to go
+ * without a PIN), missing/disabled Policy, or a non-null `MaxParentalRating`.
+ * Background live validation still runs and tears down fail-closed on 401/403,
+ * PIN addition, or policy change, while `requestPolicyAtom` stays unconfirmed
+ * until live `getCurrentUser` resolves.
  */
 function readOptimisticAdultColdBoot(): OptimisticAdultBoot | null {
   if (!phoneProfilesEnabled) return null;
   try {
-    if (isKidProtected()) return null;
     const token = storage.getString("token") || null;
     const serverUrl = storage.getString("serverUrl") || null;
     if (!token || !serverUrl) return null;
@@ -268,6 +270,7 @@ function readOptimisticAdultColdBoot(): OptimisticAdultBoot | null {
     ) {
       return null;
     }
+    if (isKidProtected() && !choseNoPin(serverUrl, storedUser.Id)) return null;
     const saved = profilesFor(serverUrl);
     if (
       saved.length !== 1 ||
@@ -893,10 +896,7 @@ export const JellyfinProvider: React.FC<{
         if (ceiling === undefined)
           throw new Error("Sign this profile in again.");
         if (ceiling === null) {
-          if (
-            (profile.pinLength || isKidProtected()) &&
-            !grantIsCurrent(profile)
-          ) {
+          if (adultNeedsPin(profile) && !grantIsCurrent(profile)) {
             throw new Error("Enter the grown-up PIN first.");
           }
         } else if (requiresParent(ceiling) && !grantIsCurrent(parent)) {
@@ -978,9 +978,8 @@ export const JellyfinProvider: React.FC<{
       noteServerReachable(serverUrl);
       if (!isCurrent()) return;
       if (
-        profile.pinLength ||
         needsFirstAvatar(profile.user) ||
-        (profile.account.ceiling === null && isKidProtected()) ||
+        adultNeedsPin(profile) ||
         (profile.account.ceiling != null &&
           (requiresParent(profile.account.ceiling) ||
             profilesFor().some(
@@ -1708,9 +1707,8 @@ export const JellyfinProvider: React.FC<{
       key,
       validation.then((profile) => {
         if (
-          profile.pinLength > 0 ||
+          adultNeedsPin(profile) ||
           profile.account.ceiling !== null ||
-          isKidProtected() ||
           profile.user.Policy?.IsDisabled
         ) {
           throw new Error("Profile policy requires re-verification");
@@ -1753,9 +1751,8 @@ export const JellyfinProvider: React.FC<{
               if (!isSameBootSession()) return;
 
               if (
-                profile.pinLength > 0 ||
+                adultNeedsPin(profile) ||
                 profile.account.ceiling !== null ||
-                isKidProtected() ||
                 profile.user.Policy?.IsDisabled
               ) {
                 const wipeScope =
@@ -1864,8 +1861,7 @@ export const JellyfinProvider: React.FC<{
                   tokenInKeychain: hasCachedToken,
                 });
                 if (
-                  profile.pinLength ||
-                  (isKidProtected() && profile.account.ceiling === null) ||
+                  adultNeedsPin(profile) ||
                   (profile.account.ceiling != null &&
                     requiresParent(profile.account.ceiling))
                 ) {
@@ -1888,7 +1884,7 @@ export const JellyfinProvider: React.FC<{
                   storedUser.Policy &&
                   ceiling == null &&
                   account?.hasAccountPin === false &&
-                  !isKidProtected()
+                  (!isKidProtected() || choseNoPin(serverUrl, storedUser.Id))
                 ) {
                   activateSessionScope(serverUrl, storedUser.Id, null, false);
                   setApi(

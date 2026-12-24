@@ -8,6 +8,7 @@ import {
 } from "./customHeaders/secureValues";
 import type { CustomHeader } from "./customHeaders/types";
 import { storage } from "./mmkv";
+import { forgetNoPin } from "./profiles/noPinChoice";
 
 const CREDENTIAL_KEY_PREFIX = "credential_";
 const MULTI_ACCOUNT_MIGRATED_KEY = "multiAccountMigrated";
@@ -213,6 +214,7 @@ export async function deleteAccountCredential(
 
   // Remove account from previousServers
   removeAccountFromServer(serverUrl, userId);
+  forgetNoPin(serverUrl, userId);
 }
 
 /**
@@ -360,6 +362,7 @@ export async function removeServerFromList(serverUrl: string): Promise<void> {
     for (const account of server.accounts) {
       const key = credentialKey(serverUrl, account.userId);
       await SecureStore.deleteItemAsync(key);
+      forgetNoPin(serverUrl, account.userId);
     }
     deleteSecureCustomHeaderValues(server.customHeaders ?? []);
   }
