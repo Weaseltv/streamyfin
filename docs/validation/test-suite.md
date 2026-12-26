@@ -61,6 +61,10 @@ bun test --randomize --seed 3 ./utils/androidPushConfig.test.ts ./utils/bundledL
 ```
 
 For end-to-end local checks, `bun run test` also runs TypeScript, Biome
-and Expo Doctor. Its exit code reflects every check. For PR wall time,
-measure from the first related workflow creation through the last completion
-on the same head and event. Adding durations of parallel jobs overstates it.
+and Expo Doctor. Its exit code reflects every check. The type check runs
+the installed TypeScript compiler with Node to reduce peak memory. It uses
+Bun when Node is absent. Both paths use the same project and compiler flags.
+
+For PR wall time, measure from the first related workflow creation through
+the last completion on the same head and event. Adding durations of parallel
+jobs overstates it.
