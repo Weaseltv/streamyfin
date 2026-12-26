@@ -159,8 +159,7 @@ function runTypeCheck(): { ok: boolean } {
   let execArgs: { cmd: string; args: string[] };
   try {
     const tscBin = require.resolve("typescript/bin/tsc");
-    // tsc's Node entry point uses less peak memory on a cold project check.
-    execArgs = { cmd: "node", args: [tscBin, ...runnerArgs] };
+    execArgs = { cmd: process.execPath, args: [tscBin, ...runnerArgs] };
   } catch {
     // fallback to PATH tsc (reuse runnerArgs so --pretty false is preserved)
     execArgs = { cmd: "tsc", args: runnerArgs };
@@ -174,25 +173,12 @@ function runTypeCheck(): { ok: boolean } {
 
     const MAX_BUFFER_SIZE = 64 * 1024 * 1024; // 64MB
 
-    const compile = (command: string) =>
-      execFileSync(command, execArgs.args, {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        maxBuffer: MAX_BUFFER_SIZE,
-        env: { ...process.env, FORCE_COLOR: "0" },
-      });
-
-    try {
-      compile(execArgs.cmd);
-    } catch (error) {
-      // Keep Bun-only installs working. Never retry a compiler failure.
-      if (
-        execArgs.cmd !== "node" ||
-        (error as NodeJS.ErrnoException).code !== "ENOENT"
-      )
-        throw error;
-      compile(process.execPath);
-    }
+    execFileSync(execArgs.cmd, execArgs.args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: MAX_BUFFER_SIZE,
+      env: { ...process.env, FORCE_COLOR: "0" },
+    });
 
     log(
       `✅ ${colors.bold}TypeScript check passed${colors.reset} - no errors found!`,
