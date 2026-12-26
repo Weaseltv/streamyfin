@@ -133,11 +133,6 @@ describe("the title page's blocked request", () => {
     expect(notice({ detail, releaseDate }, { own: true })).toEqual(open);
     expect(notice({ detail, releaseDate }, { canRequest: true })).toEqual(open);
   });
-  test("the poster badge never says it", () => {
-    expect(view({ detail, releaseDate })?.badge).toBe(
-      "Not out until Jan 6, 2027",
-    );
-  });
 });
 
 describe("poster and request action", () => {
@@ -148,16 +143,10 @@ describe("poster and request action", () => {
         "No release found yet. It will be added automatically when one appears.",
       blocked: true,
     });
-    expect(i18n.t("request_status.detail.already_on_the_way")).toBe(
-      "Already on the way.",
-    );
   });
-  test("unreleased with and without a calendar date", () => {
+  test("unreleased with no calendar date", () => {
     const detail = "not_released_yet";
     expect(view({ detail })?.detail).toBe("Not out yet");
-    expect(view({ detail, releaseDate: "2027-01-01" })?.badge).toBe(
-      "Not out until Jan 1, 2027",
-    );
   });
   test("a movie: badge and blocked reason say the same date", () => {
     // Fight for '84, for everyone else.

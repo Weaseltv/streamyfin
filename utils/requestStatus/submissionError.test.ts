@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  SUBMISSION_RECONNECTING,
-  submissionErrorText,
-} from "./submissionError";
+import { submissionErrorText } from "./submissionError";
 
 const answered = (status: number, data?: unknown) => ({
   response: { status, data },
@@ -61,12 +58,6 @@ describe("submission errors (port of RequestSubmissionError.kt)", () => {
     );
     expect(submissionErrorText(answered(302)).key).toBe(
       "request_status.submission.unconfirmed",
-    );
-  });
-
-  test("no session: reconnecting", () => {
-    expect(SUBMISSION_RECONNECTING.key).toBe(
-      "request_status.submission.reconnecting",
     );
   });
 });

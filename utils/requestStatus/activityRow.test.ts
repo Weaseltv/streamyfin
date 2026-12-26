@@ -17,11 +17,9 @@ import { normalizeRecord } from "./progressRecord";
 import {
   getCachedRowMetadata,
   hasFreshRowMetadata,
-  ROW_META_MAX_ENTRIES,
   ROW_META_TTL_MS,
   type RowMetadataStorage,
   setCachedRowMetadata,
-  setCachedRowMetadataBatch,
   TMDB_ROW_META_KEY,
 } from "./rowMetadataCache";
 import { deriveRequestStage } from "./stage";
@@ -808,13 +806,7 @@ describe("rowMetadataCache (public TMDB-only LRU)", () => {
   }
 
   test("persists only public TMDB fields, reloads from storage, and expires after 7d TTL", () => {
-    const backing = new Map<string, string>();
-    const s1: RowMetadataStorage = {
-      getString: (k) => backing.get(k),
-      set: (k, v) => {
-        backing.set(k, v);
-      },
-    };
+    const s1 = memoryStorage();
     setCachedRowMetadata(
       s1,
       "movie",
@@ -832,17 +824,12 @@ describe("rowMetadataCache (public TMDB-only LRU)", () => {
       10_000,
     );
 
-    const raw = backing.get(TMDB_ROW_META_KEY) ?? "";
+    const raw = s1.data.get(TMDB_ROW_META_KEY) ?? "";
     expect(raw).not.toContain("secret-user");
     expect(raw).not.toContain("a@b.com");
 
     // New storage wrapper simulates cold app launch parsing persisted JSON.
-    const s2: RowMetadataStorage = {
-      getString: (k) => backing.get(k),
-      set: (k, v) => {
-        backing.set(k, v);
-      },
-    };
+    const s2 = { ...s1 };
     expect(getCachedRowMetadata(s2, "movie", 550, 10_001)).toEqual({
       title: "Fight Club",
       year: 1999,
@@ -855,31 +842,31 @@ describe("rowMetadataCache (public TMDB-only LRU)", () => {
     ).toBe(false);
   });
 
-  test("caps at ROW_META_MAX_ENTRIES (250) with LRU eviction", () => {
+  test("writing a new row evicts the oldest entry from a full 250-title cache", () => {
     const store = memoryStorage();
-    const entries = Array.from(
-      { length: ROW_META_MAX_ENTRIES + 5 },
-      (_, i) => ({
-        type: "movie",
-        tmdbId: i + 1,
-        metadata: {
-          title: `Movie ${i + 1}`,
-          year: 2024,
-          posterPath: `/p${i + 1}.jpg`,
-          availabilityDay: null,
-        },
-      }),
+    const entries = Array.from({ length: 250 }, (_, i) => [
+      `movie:${i + 1}`,
+      { t: `Movie ${i + 1}`, u: 1000 },
+    ]);
+    store.set(TMDB_ROW_META_KEY, JSON.stringify(Object.fromEntries(entries)));
+    setCachedRowMetadata(
+      store,
+      "movie",
+      251,
+      {
+        title: "Newest",
+        year: 2024,
+        posterPath: null,
+        availabilityDay: null,
+      },
+      1001,
     );
-    setCachedRowMetadataBatch(store, entries, 1000);
-    // Oldest 5 evicted; newest 250 kept.
-    expect(getCachedRowMetadata(store, "movie", 1, 1001)).toBeUndefined();
-    expect(getCachedRowMetadata(store, "movie", 5, 1001)).toBeUndefined();
-    expect(getCachedRowMetadata(store, "movie", 6, 1001)?.title).toBe(
-      "Movie 6",
+    expect(getCachedRowMetadata(store, "movie", 1, 1002)).toBeUndefined();
+    expect(getCachedRowMetadata(store, "movie", 2, 1002)?.title).toBe(
+      "Movie 2",
     );
-    expect(
-      getCachedRowMetadata(store, "movie", ROW_META_MAX_ENTRIES + 5, 1001)
-        ?.title,
-    ).toBe(`Movie ${ROW_META_MAX_ENTRIES + 5}`);
+    expect(getCachedRowMetadata(store, "movie", 251, 1002)?.title).toBe(
+      "Newest",
+    );
   });
 });

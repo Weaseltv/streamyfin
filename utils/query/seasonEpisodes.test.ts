@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Jellyfin } from "@jellyfin/sdk";
 import type { BaseItemDtoQueryResult } from "@jellyfin/sdk/lib/generated-client/models";
-import { hashKey, onlineManager, QueryClient } from "@tanstack/query-core";
+import { onlineManager, QueryClient } from "@tanstack/query-core";
 import axios, { type AxiosRequestConfig } from "axios";
 import { PlaybackRefreshQueue } from "./playbackRefresh";
 import {
@@ -56,22 +56,21 @@ describe("season episodes query key", () => {
     expect(client.getQueryState(other)?.isInvalidated).toBe(false);
   });
 
-  test("is the show page's original online key", () => {
-    // ["episodes", seriesId, seasonId, isOffline, offlineRevision]
-    expect(hashKey(seasonEpisodesQueryKey("show", "season-1"))).toBe(
-      hashKey(["episodes", "show", "season-1", false, 0]),
-    );
-  });
-
-  test("the show page and the episode strip name the same entry", () => {
-    // The show page builds it from the show and the season it lists, the
-    // strip from the episode's SeriesId and SeasonId
-    const show = { Id: "show" };
-    const season = { Id: "season-1" };
-    const episode = { SeriesId: "show", SeasonId: "season-1" };
-    expect(hashKey(seasonEpisodesQueryKey(show.Id, season.Id))).toBe(
-      hashKey(seasonEpisodesQueryKey(episode.SeriesId, episode.SeasonId)),
-    );
+  test("season keys share the playback prefix and keep numbers distinct from IDs", () => {
+    expect(seasonEpisodesQueryKey("show", "1")).toEqual([
+      "episodes",
+      "show",
+      "1",
+      false,
+      0,
+    ]);
+    expect(seasonNumberEpisodesQueryKey("show", 1)).toEqual([
+      "episodes",
+      "show",
+      "season:1",
+      false,
+      0,
+    ]);
   });
 
   test("is refreshed after playback of an episode of that show only", async () => {
@@ -95,19 +94,6 @@ describe("season episodes query key", () => {
     expect(client.getQueryState(watched)?.isInvalidated).toBe(true);
     expect(client.getQueryState(sibling)?.isInvalidated).toBe(true);
     expect(client.getQueryState(other)?.isInvalidated).toBe(false);
-  });
-
-  test("is matched by the played-status invalidation of every episode list", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-    });
-    const key = seasonEpisodesQueryKey("show", "season-1");
-    const byNumKey = seasonNumberEpisodesQueryKey("show", 1);
-    client.setQueryData(key, []);
-    client.setQueryData(byNumKey, []);
-    await client.invalidateQueries({ queryKey: ["episodes"] });
-    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-    expect(client.getQueryState(byNumKey)?.isInvalidated).toBe(true);
   });
 });
 

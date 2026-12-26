@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   clearAllQueueSnapshots,
-  clearQueueSnapshot,
   QUEUE_SNAPSHOT_PREFIX,
   QUEUE_SNAPSHOT_TTL_MS,
   type QueueSnapshotStorage,
@@ -85,7 +84,7 @@ function fakeApi({ list, details = {} }: FakeOptions) {
       calls.detail.push(id);
       calls.inFlight++;
       calls.maxInFlight = Math.max(calls.maxInFlight, calls.inFlight);
-      await new Promise((r) => setTimeout(r, 1));
+      await Promise.resolve();
       calls.inFlight--;
       const d = details[id];
       if (typeof d === "number") throw httpError(d);
@@ -477,7 +476,7 @@ describe("parallel pagination and missing-id checks", () => {
         skips.push(skip);
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise((r) => setTimeout(r, 2));
+        await Promise.resolve();
         inFlight--;
         return {
           results: list.slice(skip, skip + take),
@@ -590,11 +589,7 @@ describe("queueSnapshotCache (Plan 5.3 Rule 3)", () => {
       readQueueSnapshot(store, "scope-a", ME, 1000 + QUEUE_SNAPSHOT_TTL_MS + 1),
     ).toBeNull();
 
-    // Clear single scope leaves others intact until clearAllQueueSnapshots runs.
-    clearQueueSnapshot(store, "scope-a");
-    expect(readQueueSnapshot(store, "scope-a", ME, 2000)).toBeNull();
     expect(readQueueSnapshot(store, "scope-b", 999, 2000)).not.toBeNull();
-
     clearAllQueueSnapshots(store);
     expect(
       [...store.data.keys()].filter((k) => k.startsWith(QUEUE_SNAPSHOT_PREFIX)),

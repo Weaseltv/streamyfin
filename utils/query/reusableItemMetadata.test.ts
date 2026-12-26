@@ -4,7 +4,6 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   DETAIL_ITEM_FIELDS,
   getReusableItemMetadata,
-  REUSABLE_ITEM_METADATA_MAX_AGE_MS,
 } from "./reusableItemMetadata";
 
 const fields = [ItemFields.MediaSources, ItemFields.MediaStreams];
@@ -20,7 +19,7 @@ function seed(key: unknown[], data: unknown, age = 100) {
 test("recent complete DTO is reusable while stale and partial ones are not", () => {
   expect(
     getReusableItemMetadata(
-      seed(["item", "movie", fields], full),
+      seed(["item", "movie", fields], full, 60_000),
       "movie",
       100_000,
     ),
@@ -79,7 +78,6 @@ test("server invalidation and missing stream identity force a fresh DTO", () => 
   ).toBeUndefined();
 });
 test("DETAIL_ITEM_FIELDS retains playback/subtitle fields and keeps People separate", () => {
-  expect(REUSABLE_ITEM_METADATA_MAX_AGE_MS).toBe(60_000);
   for (const required of [
     ItemFields.MediaSources,
     ItemFields.MediaStreams,

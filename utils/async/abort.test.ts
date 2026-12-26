@@ -2,32 +2,30 @@ import { expect, test } from "bun:test";
 import { AbortController as NativeAbortController } from "abort-controller/dist/abort-controller";
 import { assertNotAborted } from "./abort";
 
-test("phone signals without reason produce an abort; native DOMException stays immutable", () => {
+function abortReason(signal: AbortSignal, reason?: unknown) {
+  try {
+    assertNotAborted(signal, reason);
+  } catch (error) {
+    return error;
+  }
+  throw new Error("Expected an aborted signal to throw");
+}
+
+test("phone signals without a reason produce an abort and native errors retain their identity", () => {
   const phone = new NativeAbortController();
   phone.abort();
-  try {
-    assertNotAborted(phone.signal as unknown as AbortSignal);
-  } catch (error) {
-    expect((error as Error).name).toBe("AbortError");
-  }
+  expect(abortReason(phone.signal as unknown as AbortSignal)).toMatchObject({
+    name: "AbortError",
+  });
   const native = new AbortController();
   native.abort();
-  expect(() => assertNotAborted(native.signal)).toThrow();
-  try {
-    assertNotAborted(native.signal);
-  } catch (error) {
-    expect(error).toBe(native.signal.reason);
-    expect((error as Error).name).toBe("AbortError");
-  }
+  expect(abortReason(native.signal)).toBe(native.signal.reason);
 });
-test("the explicit preparation timeout is preserved rather than relabelled as cancellation", () => {
-  const signal = new NativeAbortController();
-  signal.abort();
+
+test("an explicit preparation timeout takes precedence over cancellation", () => {
+  const controller = new AbortController();
+  controller.abort();
   const timeout = new Error("download_preparation_timeout");
-  try {
-    assertNotAborted(signal.signal as unknown as AbortSignal, timeout);
-  } catch (error) {
-    expect(error).toBe(timeout);
-    expect((error as Error).name).toBe("Error");
-  }
+  expect(abortReason(controller.signal, timeout)).toBe(timeout);
+  expect(timeout.name).toBe("Error");
 });

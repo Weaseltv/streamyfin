@@ -1,10 +1,14 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import {
   cloneDownloadMedia,
   DownloadPreparations,
   PreparationQueue,
   preparationStage,
 } from "../providers/Downloads/preparation";
+
+afterEach(() => {
+  jest.useRealTimers();
+});
 
 test("double tap and Low→Max reserve one destination before the first await", () => {
   const registry = new DownloadPreparations();
@@ -19,46 +23,44 @@ test("double tap and Low→Max reserve one destination before the first await", 
   expect(() => next.assertActive()).not.toThrow();
 });
 test("session changes and timeouts block late results but allow retry", async () => {
+  jest.useFakeTimers();
   const registry = new DownloadPreparations();
   const op = registry.reserve("item", "old")!;
-  let resolve!: (value: string) => void;
-  const pending = preparationStage(
-    op,
-    () =>
-      new Promise<string>((r) => {
-        resolve = r;
-      }),
-    5,
-  );
+  const late = Promise.withResolvers<string>();
+  const pending = preparationStage(op, () => late.promise, 5);
+  jest.advanceTimersByTime(5);
   await expect(pending).rejects.toThrow("timeout");
   registry.cancelOwner("old");
   registry.release(op);
   const next = registry.reserve("item", "new")!;
-  resolve("late");
+  late.resolve("late");
   await Promise.resolve();
   expect(() => op.assertActive()).toThrow();
   expect(() => next.assertActive()).not.toThrow();
 });
-test("slow advancing progress is accepted, repeated zero bytes is a stall", async () => {
-  const registry = new DownloadPreparations();
-  const op = registry.reserve("item", "session")!;
-  const result = await preparationStage(
-    op,
-    async (stage) => {
-      for (let bytes = 1; bytes <= 5; bytes++) {
-        await new Promise((r) => setTimeout(r, 3));
-        stage.progress(bytes);
-      }
-      return "ready";
-    },
-    8,
-    100,
-  );
-  expect(result).toBe("ready");
-  await expect(
-    preparationStage(op, () => new Promise(() => {}), 5),
-  ).rejects.toThrow("timeout");
+
+test("only advancing bytes extend the idle deadline, never the hard deadline", async () => {
+  jest.useFakeTimers();
+  const op = new DownloadPreparations().reserve("item", "session")!;
+  const run = (progress: number[]) =>
+    preparationStage(
+      op,
+      async (stage) => {
+        for (const bytes of progress) {
+          jest.advanceTimersByTime(4);
+          stage.progress(bytes);
+        }
+        return "ready";
+      },
+      5,
+      15,
+    );
+
+  await expect(run([1, 2, 3])).resolves.toBe("ready");
+  await expect(run([0, 0])).rejects.toThrow("timeout");
+  await expect(run([1, 2, 3, 4])).rejects.toThrow("timeout");
 });
+
 test("media and subtitle delivery URLs are cloned without changing cached metadata", () => {
   const cached = {
     Id: "source",

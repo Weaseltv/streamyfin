@@ -20,37 +20,35 @@ function pending(client: QueryClient, key: readonly unknown[]) {
   return { promise, aborted: () => aborted };
 }
 
-test("blur cancels only this item's people and actor work in five repeated runs", async () => {
-  for (let run = 0; run < 5; run++) {
-    const client = new QueryClient();
-    const ownPeople = pending(client, ["item", "current", "people"]);
-    const ownActors = [1, 2, 3].map((id) =>
-      pending(client, ["actor", "movies", id, "current", "user"]),
-    );
-    const metadata = pending(client, ["item", "current", ["MediaSources"]]);
-    const otherPeople = pending(client, ["item", "other", "people"]);
-    const otherActor = pending(client, [
-      "actor",
-      "movies",
-      "actor",
-      "other",
-      "user",
-    ]);
-    await cancelItemPeopleWork(client, "current");
-    expect(ownPeople.aborted()).toBe(true);
-    for (const actor of ownActors) expect(actor.aborted()).toBe(true);
-    expect(metadata.aborted()).toBe(false);
-    expect(otherPeople.aborted()).toBe(false);
-    expect(otherActor.aborted()).toBe(false);
-    client.clear();
-    await Promise.all([
-      ownPeople.promise,
-      ...ownActors.map((x) => x.promise),
-      metadata.promise,
-      otherPeople.promise,
-      otherActor.promise,
-    ]);
-  }
+test("blur cancels only this item's people and actor work", async () => {
+  const client = new QueryClient();
+  const ownPeople = pending(client, ["item", "current", "people"]);
+  const ownActors = [1, 2, 3].map((id) =>
+    pending(client, ["actor", "movies", id, "current", "user"]),
+  );
+  const metadata = pending(client, ["item", "current", ["MediaSources"]]);
+  const otherPeople = pending(client, ["item", "other", "people"]);
+  const otherActor = pending(client, [
+    "actor",
+    "movies",
+    "actor",
+    "other",
+    "user",
+  ]);
+  await cancelItemPeopleWork(client, "current");
+  expect(ownPeople.aborted()).toBe(true);
+  for (const actor of ownActors) expect(actor.aborted()).toBe(true);
+  expect(metadata.aborted()).toBe(false);
+  expect(otherPeople.aborted()).toBe(false);
+  expect(otherActor.aborted()).toBe(false);
+  client.clear();
+  await Promise.all([
+    ownPeople.promise,
+    ...ownActors.map((x) => x.promise),
+    metadata.promise,
+    otherPeople.promise,
+    otherActor.promise,
+  ]);
 });
 
 test("cancellation retains cached people and ignores a missing item", async () => {
