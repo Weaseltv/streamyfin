@@ -171,7 +171,8 @@ describe("live stream", () => {
     expect(s.runner.currentMode).toBe("live");
     expect(s.state?.records.size).toBe(3);
     expect(s.effects.filter((e) => e.kind === "record")).toHaveLength(3);
-    for (let i = 0; i < 8; i++) {
+    // Cross the 40s idle deadline while heartbeats keep the stream alive.
+    for (let i = 0; i < 3; i++) {
       await s.clock.advance(15_000);
       s.streams[0].push(": ping\n\n");
     }

@@ -1,56 +1,17 @@
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  mock,
-  test,
-} from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Api } from "@jellyfin/sdk";
 import type { UserDto } from "@jellyfin/sdk/lib/generated-client/models";
 
-const secure = new Map<string, string>();
-const setSecure = (key: string, value: string) => void secure.set(key, value);
+import { saved } from "@/utils/testSupport/mmkv";
+import "@/utils/testSupport/reactNative";
+import { secure } from "@/utils/testSupport/secureStore";
 
-mock.module("react-native", () => ({
-  Linking: {},
-  PixelRatio: { get: () => 3 },
-  Platform: { OS: "ios", isTV: false },
-}));
-mock.module("react-native-mmkv", () => ({ createMMKV: () => ({}) }));
 mock.module("expo-crypto", () => ({}));
-mock.module("expo-secure-store", () => ({
-  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 0,
-  getItem: (key: string) => secure.get(key) ?? null,
-  setItem: setSecure,
-  getItemAsync: async (key: string) => secure.get(key) ?? null,
-  setItemAsync: async (key: string, value: string) => setSecure(key, value),
-  deleteItemAsync: async (key: string) => void secure.delete(key),
-}));
 
-const { storage } = await import("@/utils/mmkv");
 const { choseNoPin } = await import("./noPinChoice");
 const { deleteAccountCredential, saveAccountCredential, savePreviousServers } =
   await import("@/utils/secureCredentials");
 const phone = await import("./phoneProfiles");
-
-// The storage object is shared with other test files in this process, so its
-// methods are swapped here and put back afterwards.
-const saved = new Map<string, string | number>();
-const original = { ...storage };
-const memory = {
-  getString: (key: string) => saved.get(key),
-  getNumber: (key: string) => saved.get(key),
-  contains: (key: string) => saved.has(key),
-  set: (key: string, value: string | number) => void saved.set(key, value),
-  remove: (key: string) => saved.delete(key),
-};
-beforeAll(() => void Object.assign(storage, memory));
-afterAll(() => {
-  for (const key of Object.keys(memory)) Reflect.deleteProperty(storage, key);
-  Object.assign(storage, original);
-});
 
 const SERVER = "https://media.test";
 const always = () => true;

@@ -113,19 +113,10 @@ const rows: RequestSeason[] = [
 ];
 
 describe("season picker selection", () => {
-  test("opening from the show's Request button ticks nothing", () => {
+  test("initial selection respects the entry point and pickable seasons", () => {
     expect(initialSeasonSelection(rows, "none")).toEqual([]);
-  });
-
-  test("a single pickable season is ticked from the start", () => {
     expect(initialSeasonSelection(rows.slice(0, 3), "none")).toEqual([2]);
-  });
-
-  test("Request all ticks only pickable seasons", () => {
     expect(initialSeasonSelection(rows, "all")).toEqual([2, 4]);
-  });
-
-  test("a season's Request badge ticks just that season", () => {
     expect(initialSeasonSelection(rows, 4)).toEqual([4]);
     expect(initialSeasonSelection(rows, 1)).toEqual([]);
   });

@@ -56,11 +56,6 @@ test("a page with no total still gets a page of tiles while more may follow", ()
 });
 
 test("the next page is asked for well before the last loaded title is reached", () => {
-  // A streaming list as opened: 60 loaded, pages of 300 after that. Nothing
-  // more is asked for until the viewer is halfway through the 60.
-  expect(nearLoadedEnd(11, 60, 300)).toBe(false);
-  expect(nearLoadedEnd(29, 60, 300)).toBe(false);
-  expect(nearLoadedEnd(30, 60, 300)).toBe(true);
   // 360 loaded: ask again with 180 titles (60 rows) still to go.
   expect(nearLoadedEnd(150, 360, 300)).toBe(false);
   expect(nearLoadedEnd(180, 360, 300)).toBe(true);

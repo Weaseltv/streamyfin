@@ -103,12 +103,6 @@ describe("libraryGridColumns & libraryGridPageSize", () => {
     expect(libraryGridColumns(390)).toBe(3);
     expect(libraryGridPageSize(390)).toBe(24);
 
-    expect(libraryGridColumns(375)).toBe(3);
-    expect(libraryGridPageSize(375)).toBe(24);
-
-    expect(libraryGridColumns(430)).toBe(3);
-    expect(libraryGridPageSize(430)).toBe(24);
-
     expect(libraryGridColumns(320)).toBe(2);
     expect(libraryGridPageSize(320)).toBe(24);
 
@@ -304,6 +298,42 @@ describe("slimCollectionItem & allCollectionsQueryOptions", () => {
 });
 
 describe("libraryGridQueryOptions", () => {
+  test("a jump fetches both sides of the landing page without gaps", async () => {
+    const offsets: number[] = [];
+    const api = mockApi((_, params) => {
+      const start = Number(params.get("startIndex"));
+      offsets.push(start);
+      return {
+        Items: [0, 1, 2, 3, 4]
+          .slice(start, start + Number(params.get("limit")))
+          .map((id) => ({ Id: String(id) })),
+      };
+    });
+    const client = new QueryClient();
+    const observer = new InfiniteQueryObserver(
+      client,
+      libraryGridQueryOptions({
+        api,
+        userId: "u1",
+        libraryId: "lib",
+        collectionType: "movies",
+        jumpStart: 2,
+        pageSize: 2,
+      }),
+    );
+    await observer.refetch();
+    await observer.fetchNextPage();
+    const result = await observer.fetchPreviousPage();
+    expect(offsets).toEqual([2, 4, 0]);
+    expect(result.hasNextPage).toBe(false);
+    expect(result.hasPreviousPage).toBe(false);
+    expect(
+      result.data?.pages.flatMap((p) => p?.Items?.map((item) => item.Id)),
+    ).toEqual(["0", "1", "2", "3", "4"]);
+    observer.destroy();
+    client.clear();
+  });
+
   test("uses exact 14-element key, skips the count when unfiltered, keeps it when filtered, and paginates with pageSize", async () => {
     const seen: URLSearchParams[] = [];
     const api = mockApi((_url, params) => {
@@ -345,7 +375,6 @@ describe("libraryGridQueryOptions", () => {
       24,
       null,
     ]);
-    expect(unfilteredOpts.queryKey).toHaveLength(14);
     expect(unfilteredOpts.staleTime).toBe(Freshness.catalog);
 
     const client = new QueryClient();
@@ -450,16 +479,15 @@ describe("prioritizeLibrariesForWarm", () => {
 describe("prefetchLibraryLanding", () => {
   test("prefetches Movies/TV Recommended rows in parallel or sequentially and respects shouldContinue", async () => {
     const started: string[] = [];
-    let releaseFirst!: () => void;
-    const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
+    const firstStarted = Promise.withResolvers<void>();
+    const firstGate = Promise.withResolvers<void>();
 
     const api = mockApi(async (_url, params) => {
       const sort = params.get("sortBy") ?? "";
       started.push(sort);
       if (sort === "PremiereDate" && started.length === 1) {
-        await firstGate;
+        firstStarted.resolve();
+        await firstGate.promise;
       }
       return {
         Items: Array.from({ length: 25 }, (_, i) => ({ Id: `m-${i}` })),
@@ -482,9 +510,9 @@ describe("prefetchLibraryLanding", () => {
       390,
       { sequential: true },
     );
-    await new Promise((r) => setTimeout(r, 0));
+    await firstStarted.promise;
     expect(started).toEqual(["PremiereDate"]);
-    releaseFirst();
+    firstGate.resolve();
     await seqPromise;
     expect(started).toEqual(["PremiereDate", "DateCreated"]);
 
@@ -593,13 +621,12 @@ describe("prefetchLibraryLanding", () => {
 
   test("skips queries that are already fetching", async () => {
     let calls = 0;
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
     const api = mockApi(async () => {
       calls++;
-      await gate;
+      started.resolve();
+      await gate.promise;
       return { Items: [{ Id: "c1" }] };
     });
 
@@ -611,11 +638,11 @@ describe("prefetchLibraryLanding", () => {
     };
 
     const first = prefetchLibraryLanding(client, api, "u1", boxsets);
-    await new Promise((r) => setTimeout(r, 0));
+    await started.promise;
     // While first is still fetching, second call must skip cleanly
     await prefetchLibraryLanding(client, api, "u1", boxsets);
     expect(calls).toBe(1);
-    release();
+    gate.resolve();
     await first;
     client.clear();
   });

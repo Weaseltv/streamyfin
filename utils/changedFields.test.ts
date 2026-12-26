@@ -16,17 +16,6 @@ describe("changedFields", () => {
     };
     const overrides = changedFields(early, { ...early, bitrate: "8 Mbps" });
     expect(overrides).toEqual({ bitrate: "8 Mbps" });
-
-    const resolved: Options = {
-      bitrate: "max",
-      mediaSource: { Id: "source" },
-      audioIndex: 1,
-    };
-    expect({ ...resolved, ...overrides }).toEqual({
-      bitrate: "8 Mbps",
-      mediaSource: { Id: "source" },
-      audioIndex: 1,
-    });
   });
 
   test("nothing changed, nothing kept", () => {

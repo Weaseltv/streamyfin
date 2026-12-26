@@ -52,7 +52,9 @@ longer ranges (at most 60 for two-digit and 62 for three-digit ranges), so
 thumbnails still line up within the season. HarfBuzz shaping of
 `assets/fonts/Exo2-Medium.ttf`, kerning included, fits all 3,990 labels
 (`EP 1`–`EP 999` and every two-to-four-episode range up to 999) with at least
-1.3 points to spare. The unit tests check the same set.
+1.3 points to spare. The unit tests use independent HarfBuzz widths for the
+reported regressions, digit boundaries, and widest labels in each group
+(`EP 444`, `EP 44–46`, and `EP 444–446`). Recheck the full set if the font changes.
 
 ## Screens and presentation
 
