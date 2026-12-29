@@ -220,6 +220,7 @@
       ["./plugins/withAndroidAlertColors.ts"],
       ["./plugins/withAndroidChristmasIcon.ts"],
       ["./plugins/withAndroidManifest.ts"],
+      ["./plugins/withAndroidBackupRules.ts"],
       ["./plugins/withAndroidPhoneScale.ts"],
       ["./plugins/withTrustLocalCerts.ts"],
       ["./plugins/withGradleProperties.ts"],
