@@ -1,6 +1,11 @@
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
+import { File, Paths } from "expo-file-system";
+import { Platform } from "react-native";
+import { writeInfoLog } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
+import { withoutMissingVideos } from "./missingVideos";
 import type { DownloadedItem, DownloadsDatabase } from "./types";
+import { filePathToUri } from "./utils";
 
 const DOWNLOADS_DATABASE_KEY = "downloads.v2.json";
 
@@ -15,6 +20,35 @@ let itemsCacheVersion = -1;
 // Performance optimization: Index for O(1) item lookups by ID
 let itemIndex: Map<string, DownloadedItem> | null = null;
 let indexCacheVersion = -1;
+
+/** Unsure (an unreadable path) counts as still there. */
+function videoIsMissing(item: DownloadedItem): boolean {
+  try {
+    if (!item.videoFilePath) return false;
+    if (new File(filePathToUri(item.videoFilePath)).exists) return false;
+    return !(
+      item.videoFileName && new File(Paths.document, item.videoFileName).exists
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A phone transfer can copy this list without the videos. On Android an entry
+ * whose video is gone is left out, so the title streams and can be downloaded
+ * again instead of failing to play. The stored list only changes with the next
+ * download or removal.
+ */
+function readStoredDatabase(file: string): DownloadsDatabase {
+  const stored = JSON.parse(file) as DownloadsDatabase;
+  if (Platform.OS !== "android") return stored;
+  const { db, missing } = withoutMissingVideos(stored, videoIsMissing);
+  if (missing > 0) {
+    writeInfoLog(`Left out ${missing} downloads whose video file is missing`);
+  }
+  return db;
+}
 
 /**
  * Get the downloads database from storage
@@ -32,7 +66,7 @@ export function getDownloadsDatabase(): DownloadsDatabase {
   // Parse from storage and cache the result
   const file = storage.getString(DOWNLOADS_DATABASE_KEY);
   if (file) {
-    cachedDb = JSON.parse(file) as DownloadsDatabase;
+    cachedDb = readStoredDatabase(file);
     return cachedDb;
   }
 
