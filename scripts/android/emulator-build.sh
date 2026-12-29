@@ -83,6 +83,8 @@ if ! grep -q "CN=Android Debug" <<<"$SIGNER"; then
   exit 4
 fi
 
+scripts/android/check-transfer-rules.sh "$APK"
+
 echo "APK OK — $APK ($(du -h "$APK" | cut -f1))"
 
 if [ "$INSTALL" = 1 ]; then
