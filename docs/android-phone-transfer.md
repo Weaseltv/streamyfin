@@ -24,7 +24,7 @@ and with downloads whose videos may not have come across.
    - data stamped by a version with the guard: the stamp is missing from `no_backup`, **and** the
      `ANDROID_ID` in it is another phone's;
    - unstamped data: the saved logins are older than this installation, **and** there is no
-     Keystore key.
+     Keystore key, **and** `no_backup` is empty, so the app has never run on this phone.
 
    So a customer who already opened 1.55 on the new phone keeps their login, on purpose: by then it
    can't be told apart from a phone in normal use.

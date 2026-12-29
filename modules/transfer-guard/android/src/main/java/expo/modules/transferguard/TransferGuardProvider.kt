@@ -34,6 +34,7 @@ class TransferGuardProvider : ContentProvider() {
       copiedBeforeFirstStamp = {
         copiedAndNeverOpened(
           savedLogins,
+          context.noBackupFilesDir,
           context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
         ) {
           KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.aliases().hasMoreElements()

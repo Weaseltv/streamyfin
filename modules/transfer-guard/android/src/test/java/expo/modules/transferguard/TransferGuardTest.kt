@@ -94,13 +94,31 @@ class TransferGuardTest {
   }
 
   @Test
+  fun `a copied 1_55 that was already opened here is left alone`() {
+    val installed = 1_700_000_000_000L
+    val logins = folder.newFile("SecureStore.xml")
+    logins.writeText("<map><string name=\"a\">b</string></map>")
+    logins.setLastModified(installed - 60_000)
+    val noBackup = folder.newFolder("no_backup")
+    fun copied() = copiedAndNeverOpened(logins, noBackup, installed) { false }
+
+    assertTrue(copied())
+    // Seen on an emulator: opened and in use, with the copied logins untouched and no key yet.
+    File(noBackup, "androidx.work.workdb").writeText("")
+    assertFalse(copied())
+    noBackup.deleteRecursively()
+    assertFalse(copied())
+  }
+
+  @Test
   fun `unstamped logins count as copied only when older than the install and without a key`() {
     val installed = 1_700_000_000_000L
     val logins = folder.newFile("SecureStore.xml")
+    val noBackup = folder.newFolder("no_backup")
     fun copied(savedAt: Long, key: Boolean, content: String = "<map><string name=\"a\">b</string></map>"): Boolean {
       logins.writeText(content)
       logins.setLastModified(savedAt)
-      return copiedAndNeverOpened(logins, installed) { key }
+      return copiedAndNeverOpened(logins, noBackup, installed) { key }
     }
 
     assertTrue(copied(installed - 60_000, key = false))
@@ -110,8 +128,8 @@ class TransferGuardTest {
     assertFalse(copied(installed + 60_000, key = false))
     assertFalse(copied(installed - 60_000, key = true))
     assertFalse(copied(installed - 60_000, key = false, content = "<map />"))
-    assertFalse(copiedAndNeverOpened(File(folder.root, "absent"), installed) { false })
+    assertFalse(copiedAndNeverOpened(File(folder.root, "absent"), noBackup, installed) { false })
     logins.setLastModified(installed - 60_000)
-    assertFalse(copiedAndNeverOpened(logins, 0L) { false })
+    assertFalse(copiedAndNeverOpened(logins, noBackup, 0L) { false })
   }
 }

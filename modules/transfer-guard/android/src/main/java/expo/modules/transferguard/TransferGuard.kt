@@ -81,16 +81,22 @@ internal data class Stamp(val installId: String, val androidId: String?) {
  * Data from a version that had no stamp (1.55 and older): was it copied here and not opened yet?
  *
  * The saved logins must be older than this installation, and the Keystore key that encrypted them
- * must be absent. An update keeps both the first install time and the key. Once the app has been
- * opened on the new phone it has made a key there, and the customer may be using it, so from then
- * on the data is left alone.
+ * must be absent. An update keeps both the first install time and the key.
+ *
+ * Nothing may be in no_backup either. Android never copies that directory, and every version
+ * writes there as soon as it runs (Firebase, WorkManager). So a file in it means the app has
+ * already run on this phone and the customer may be using the copied login. The missing key
+ * doesn't rule that out: a copied 1.55 works from MMKV and may make its key much later.
  */
 internal fun copiedAndNeverOpened(
   savedLogins: File,
+  noBackupDir: File,
   firstInstallTime: Long,
   hasKeystoreKey: () -> Boolean
 ): Boolean {
   if (firstInstallTime <= 0L || !savedLogins.isFile) return false
+  // Unreadable counts as already used.
+  if (noBackupDir.list()?.isEmpty() != true) return false
   val savedAt = savedLogins.lastModified()
   if (savedAt <= 0L || savedAt >= firstInstallTime) return false
   return savedLogins.readText().contains("<string") && !hasKeystoreKey()
