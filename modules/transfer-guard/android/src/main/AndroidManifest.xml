@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Not a data source: Android creates providers before Application.onCreate, highest
+         initOrder first, so copied data is gone before Firebase (100) or MMKV opens it. -->
+    <provider
+      android:name="expo.modules.transferguard.TransferGuardProvider"
+      android:authorities="${applicationId}.transferguard"
+      android:exported="false"
+      android:initOrder="1000" />
+  </application>
+</manifest>

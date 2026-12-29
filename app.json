@@ -2,7 +2,7 @@
   "expo": {
     "name": "WeaselPlex",
     "slug": "weaselfin",
-    "version": "1.55",
+    "version": "1.56",
     "orientation": "default",
     "icon": "./assets/images/weaselplex-icon-1024.png",
     "scheme": "weaselfin",
@@ -51,7 +51,7 @@
         "android.permission.ACCESS_FINE_LOCATION"
       ],
       "blockedPermissions": ["android.permission.ACTIVITY_RECOGNITION"],
-      "versionCode": 56
+      "versionCode": 57
     },
     "plugins": [
       [
@@ -220,6 +220,7 @@
       ["./plugins/withAndroidAlertColors.ts"],
       ["./plugins/withAndroidChristmasIcon.ts"],
       ["./plugins/withAndroidManifest.ts"],
+      ["./plugins/withAndroidBackupRules.ts"],
       ["./plugins/withAndroidPhoneScale.ts"],
       ["./plugins/withTrustLocalCerts.ts"],
       ["./plugins/withGradleProperties.ts"],
