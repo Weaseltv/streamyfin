@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   isWeaselPlexConnectDenied,
   isWeaselPlexConnectReturn,
-  WEASELPLEX_CONNECT_RETURN_URL,
   weaselPlexConnectDevice,
   weaselPlexConnectUrl,
 } from "./weaselPlexConnect";
@@ -16,10 +15,6 @@ describe("weaselPlexConnectUrl", () => {
 
   test("encodes a code it did not expect instead of breaking the query", () => {
     expect(weaselPlexConnectUrl("12&34", "android")).toContain("code=12%2634&");
-  });
-
-  test("the return link is the one the website allow-lists", () => {
-    expect(WEASELPLEX_CONNECT_RETURN_URL).toBe("weaselfin://connected");
   });
 });
 

@@ -1,22 +1,6 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 
-const secureStoreValues = new Map<string, string>();
-
-mock.module("expo-secure-store", () => ({
-  getItem: (key: string) => secureStoreValues.get(key) ?? null,
-  setItem: (key: string, value: string) => {
-    secureStoreValues.set(key, value);
-  },
-  deleteItemAsync: async (key: string) => {
-    secureStoreValues.delete(key);
-  },
-  // Bun keeps one mock per module for the whole run: these are for
-  // profiles/phoneProfiles.test.ts.
-  getItemAsync: async (key: string) => secureStoreValues.get(key) ?? null,
-  setItemAsync: async (key: string, value: string) => {
-    secureStoreValues.set(key, value);
-  },
-}));
+import { secure as secureStoreValues } from "@/utils/testSupport/secureStore";
 
 const { resolveCustomHeaderValues, secureCustomHeaderMetadata } = await import(
   "./secureValues"

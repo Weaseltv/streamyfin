@@ -39,7 +39,8 @@ function server() {
         active++;
         maxActive = Math.max(maxActive, active);
         try {
-          await new Promise((resolve) => setTimeout(resolve, 1));
+          // Yield with the request in flight so concurrent writes would overlap.
+          await Promise.resolve();
           const body = config.data
             ? (JSON.parse(config.data) as DisplayPreferencesDto)
             : undefined;

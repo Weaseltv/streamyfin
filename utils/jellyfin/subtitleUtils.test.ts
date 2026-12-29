@@ -209,34 +209,18 @@ describe("resolveSubtitleTrack — embedded matching", () => {
 });
 
 describe("compareTracksForMenu — jellyfin-web order", () => {
-  test("externals sort after embedded despite lower Index", () => {
-    const sorted = [
-      ext(0, { Language: "eng" }),
-      emb(7, { Language: "fra" }),
-    ].sort(compareTracksForMenu);
-    expect(sorted.map((s) => s.Index)).toEqual([7, 0]);
+  test("embedded tracks precede external tracks sorted by index", () => {
+    const tracks = [ext(2), emb(7), ext(0)].sort(compareTracksForMenu);
+    expect(tracks.map((s) => s.Index)).toEqual([7, 0, 2]);
   });
 
   test("forced then default float to the top within a group", () => {
     const sorted = [
-      emb(2, { Language: "eng" }),
+      emb(0, { Language: "eng" }),
       emb(1, { Language: "eng", IsDefault: true }),
-      emb(0, { Language: "eng", IsForced: true }),
+      emb(2, { Language: "eng", IsForced: true }),
     ].sort(compareTracksForMenu);
-    expect(sorted.map((s) => s.Index)).toEqual([0, 1, 2]);
-  });
-
-  test("full Okiku order: embedded first, externals last by Index", () => {
-    const streams = [
-      ext(0, { Language: "eng" }),
-      ext(1, { Language: "eng" }),
-      ext(2, { Language: "fra" }),
-      ext(3, { Language: "fra" }),
-      emb(7, { Language: "fra", Title: "French" }),
-    ];
-    expect([...streams].sort(compareTracksForMenu).map((s) => s.Index)).toEqual(
-      [7, 0, 1, 2, 3],
-    );
+    expect(sorted.map((s) => s.Index)).toEqual([2, 1, 0]);
   });
 });
 

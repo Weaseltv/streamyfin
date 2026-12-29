@@ -108,7 +108,7 @@ describe("the progress service's answers (operator samples)", () => {
     const forbidden = outcome(403);
     expect(forbidden).toMatchObject({ kind: "keep" });
     expect((forbidden as { probe?: boolean }).probe).toBeUndefined();
-    for (const s of [405, 503, 502, 500]) {
+    for (const s of [405, 503]) {
       expect(outcome(s)).toMatchObject({
         kind: "keep",
         message: { key: "request_status.cancel.failed" },

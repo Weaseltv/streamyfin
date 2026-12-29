@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { hashKey, onlineManager, QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
 import { Freshness } from "@/constants/queryFreshness";
 import type { RTRating } from "@/utils/jellyseerr/server/api/rating/rottentomatoes";
-import { MediaType } from "@/utils/jellyseerr/server/constants/media";
 import type { MovieDetails } from "@/utils/jellyseerr/server/models/Movie";
 import type { TvDetails } from "@/utils/jellyseerr/server/models/Tv";
 import {
@@ -72,48 +71,21 @@ function createClient() {
   });
 }
 
-describe("jellyseerrDetail query keys", () => {
-  test("detail keys match jellyseerr/page.tsx for movie and tv", () => {
-    expect(jellyseerrDetailQueryKey("movie", 550)).toEqual([
+test("detail and rating caches distinguish movies from shows with the same id", () => {
+  for (const type of ["movie", "tv"] as const) {
+    expect(jellyseerrDetailQueryKey(type, 550)).toEqual([
       "jellyseerr",
       "detail",
-      "movie",
+      type,
       550,
     ]);
-    expect(jellyseerrDetailQueryKey("tv", 1396)).toEqual([
-      "jellyseerr",
-      "detail",
-      "tv",
-      1396,
-    ]);
-    expect(hashKey(jellyseerrDetailQueryKey(MediaType.MOVIE, 550))).toBe(
-      hashKey(["jellyseerr", "detail", "movie", 550]),
-    );
-    expect(hashKey(jellyseerrDetailQueryKey(MediaType.TV, 1396))).toBe(
-      hashKey(["jellyseerr", "detail", "tv", 1396]),
-    );
-  });
-
-  test("ratings keys match components/Ratings.tsx for movie and tv", () => {
-    expect(jellyseerrRatingsQueryKey("movie", 550)).toEqual([
+    expect(jellyseerrRatingsQueryKey(type, 550)).toEqual([
       "jellyseerr",
       550,
-      "movie",
+      type,
       "ratings",
     ]);
-    expect(jellyseerrRatingsQueryKey("tv", 1396)).toEqual([
-      "jellyseerr",
-      1396,
-      "tv",
-      "ratings",
-    ]);
-    expect(hashKey(jellyseerrRatingsQueryKey(MediaType.MOVIE, 550))).toBe(
-      hashKey(["jellyseerr", 550, "movie", "ratings"]),
-    );
-    expect(hashKey(jellyseerrRatingsQueryKey(MediaType.TV, 1396))).toBe(
-      hashKey(["jellyseerr", 1396, "tv", "ratings"]),
-    );
-  });
+  }
 });
 
 describe("prefetchJellyseerrDetail", () => {

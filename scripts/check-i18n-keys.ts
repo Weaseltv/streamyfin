@@ -5,7 +5,8 @@
  * Detects:
  *   - MISSING keys: a static `t("a.b.c")` / `i18nKey="a.b.c"` referenced in the code
  *     that does not exist in the source locale (translations/en.json). These are bugs —
- *     the app renders the raw key. Always fails CI.
+ *     the app renders the raw key. Also checks bare request_status keys passed
+ *     through status descriptors. Always fails CI.
  *   - UNUSED (dead) keys: a key in the source locale that is referenced nowhere in the
  *     code, neither statically nor via a detected dynamic prefix (`t(`a.b.${x}`)`).
  *     These are dead weight that also clutter every locale on Crowdin.
@@ -124,9 +125,16 @@ const walk = (dir: string, files: string[] = []): string[] => {
       continue;
     }
     if (st.isDirectory()) {
-      if (config.excludeDirs.includes(name)) continue;
+      if (
+        config.excludeDirs.includes(name) ||
+        full === join(ROOT, "utils", "jellyseerr")
+      )
+        continue;
       walk(full, files);
-    } else if (config.srcExtensions.includes(extname(name))) {
+    } else if (
+      config.srcExtensions.includes(extname(name)) &&
+      !/\.test\.[jt]sx?$/.test(name)
+    ) {
       files.push(full);
     }
   }
@@ -147,7 +155,10 @@ const TPL_DYN_RE = /\bt\(\s*`([^`$]*)\$\{/g; // t(`a.b.${x}`) -> prefix "a.b."
 const I18NKEY_RE = /\bi18nKey\s*=\s*(?:\{\s*)?(['"])((?:\\.|(?!\1).)+?)\1/g; // <Trans i18nKey="a.b">
 const KEY_SHAPE = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/; // dotted key, e.g. home.x.y
 
-const usedStatic = new Set<string>(); // keys passed to t(...) / i18nKey — used for MISSING detection
+const usedStatic = new Set<string>();
+// Index ordinary key literals once instead of rescanning the whole app per key.
+const literals = new Set<string>();
+const LITERAL_RE = /(["'`])([A-Za-z0-9_.-]+)\1/g;
 const dynamicPrefixes = new Set<string>();
 const fullyDynamic: Array<{ file: string; line: number }> = [];
 let codeBlob = ""; // all (comment-stripped) source text — searched for delimited key literals
@@ -168,6 +179,11 @@ for (const file of files) {
   const text = readFileSync(file, "utf8");
   const clean = stripComments(text);
   codeBlob += `\n${clean}`;
+  for (const [, , key] of clean.matchAll(LITERAL_RE)) {
+    literals.add(key);
+    // Request rows carry keys in descriptors and translate them at render time.
+    if (key.startsWith("request_status.")) usedStatic.add(key);
+  }
   for (const m of clean.matchAll(STATIC_RE)) usedStatic.add(m[2]);
   for (const m of clean.matchAll(TPL_STATIC_RE)) usedStatic.add(m[1]);
   for (const m of clean.matchAll(I18NKEY_RE)) usedStatic.add(m[2]);
@@ -191,9 +207,11 @@ const literalUsed = (key: string): boolean =>
   codeBlob.includes(`'${key}'`) ||
   codeBlob.includes(`\`${key}\``);
 const isUsed = (key: string): boolean =>
-  literalUsed(key) ||
+  literals.has(key) ||
   prefixList.some((p) => key.startsWith(p)) ||
-  config.ignoreUnused.some((g) => globMatch(key, g));
+  config.ignoreUnused.some((g) => globMatch(key, g)) ||
+  // Preserve exact matching for keys with unusual punctuation or spaces.
+  literalUsed(key);
 
 // ---- compute ----
 const unused = sourceKeys.filter((k) => !isUsed(k)).sort();
@@ -202,11 +220,8 @@ const unused = sourceKeys.filter((k) => !isUsed(k)).sort();
 const missing = [...usedStatic]
   .filter((k) => KEY_SHAPE.test(k) && !sourceKeySet.has(k))
   .sort();
-// Known limitation: only keys seen in a static t("…") / i18nKey="…" / t(`…`) call are
-// validated for MISSING. A key stored as a bare string constant and resolved via t(variable)
-// counts as USED (via literalUsed → not flagged unused) but its existence in en.json is not
-// checked here — static analysis can't resolve which key a runtime variable holds. Streamyfin
-// keys are static literals in practice; revisit if dynamic key constants become common.
+// Other bare constants can count as used without being passed to t(); unlike
+// request_status descriptors we cannot infer that they are translation keys.
 
 // ---- optional fix: strip dead keys from the source locale (en.json) ----
 const removeKey = (obj: LocaleTree, parts: string[]): void => {

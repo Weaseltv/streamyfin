@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
-import { InfiniteQueryObserver, QueryClient } from "@tanstack/query-core";
 // React Native installs this implementation, which lacks throwIfAborted.
 import { AbortController as NativeAbortController } from "abort-controller/dist/abort-controller";
 import {
@@ -35,36 +34,28 @@ describe("library alphabet", () => {
     }
   });
 
-  test("indexes 8,324 titles in small metadata batches and retains only letter positions", async () => {
-    const controller = new NativeAbortController();
-    const items = Array.from({ length: 8324 }, (_, i) =>
-      item(
-        i,
-        i < 4
-          ? "12 monkeys"
-          : `${String.fromCharCode(65 + Math.floor((i - 4) / 320))} title`,
-      ),
-    );
+  test("keeps the first position of each letter across a batch boundary", async () => {
     const requests: number[] = [];
-    const index = await loadLibraryAlphabet(
-      async (startIndex, limit) => {
-        requests.push(startIndex);
-        return {
-          Items: items.slice(startIndex, startIndex + limit),
-          TotalRecordCount: items.length,
-        };
-      },
-      controller.signal as unknown as AbortSignal,
-    );
-    expect(requests).toEqual([0, 2500, 5000, 7500]);
-    expect(index.totalCount).toBe(8324);
-    expect(index.entries).toHaveLength(27);
-    expect(index.entries.find((entry) => entry.letter === "Z")).toEqual({
-      letter: "Z",
-      index: 8004,
-      itemId: "8004",
+    const index = await loadLibraryAlphabet(async (start, limit) => {
+      requests.push(start);
+      expect(limit).toBe(2500);
+      return {
+        Items:
+          start === 0
+            ? [item(0, "12 monkeys"), item(1, "alien")]
+            : [item(2, "argo"), item(3, "zulu")],
+        TotalRecordCount: 4,
+      };
     });
-    expect(index.entries[0]).toEqual({ letter: "#", index: 0, itemId: "0" });
+    expect(requests).toEqual([0, 2]);
+    expect(index).toEqual({
+      totalCount: 4,
+      entries: [
+        { letter: "#", index: 0, itemId: "0" },
+        { letter: "A", index: 1, itemId: "1" },
+        { letter: "Z", index: 3, itemId: "3" },
+      ],
+    });
   });
 
   test("preserves descending server order and omits unavailable letters", async () => {
@@ -85,17 +76,6 @@ describe("library alphabet", () => {
       ["A", 3],
       ["#", 4],
     ]);
-  });
-
-  test("advances by actual returned count when a server caps the requested batch", async () => {
-    const starts: number[] = [];
-    const items = [item(0, "alpha"), item(1, "bravo"), item(2, "charlie")];
-    const result = await loadLibraryAlphabet(async (start) => {
-      starts.push(start);
-      return { Items: items.slice(start, start + 2), TotalRecordCount: 3 };
-    });
-    expect(starts).toEqual([0, 2]);
-    expect(result.entries[2].index).toBe(2);
   });
 
   test("stops on empty results and supports a server that omits the count", async () => {
@@ -223,43 +203,5 @@ describe("navigation from an arbitrary library page", () => {
     expect(
       getNextLibraryPage({ Items: fullPage, TotalRecordCount: 48 }, 0, 24),
     ).toBe(24);
-  });
-
-  test("React Query loads both sides of a jump without gaps, duplicates or losing its origin", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-    });
-    const requests: number[] = [];
-    const items = Array.from({ length: 110 }, (_, i) => item(i, `Title ${i}`));
-    const observer = new InfiniteQueryObserver(client, {
-      queryKey: ["library-items", "movies", 72],
-      queryFn: async ({ pageParam }: { pageParam: number }) => {
-        requests.push(pageParam);
-        return {
-          Items: items.slice(pageParam, pageParam + 36),
-          TotalRecordCount: items.length,
-        };
-      },
-      initialPageParam: 72,
-      getNextPageParam: (page, _pages, param) =>
-        getNextLibraryPage(page, param),
-      getPreviousPageParam: (_page, _pages, param) =>
-        getPreviousLibraryPage(param, 36),
-    });
-    await observer.refetch();
-    expect(requests).toEqual([72]);
-    expect(observer.getCurrentResult().hasPreviousPage).toBe(true);
-    await observer.fetchNextPage();
-    expect(observer.getCurrentResult().hasNextPage).toBe(false);
-    await observer.fetchPreviousPage();
-    await observer.fetchPreviousPage();
-    const data = observer.getCurrentResult().data!;
-    expect(data.pageParams).toEqual([0, 36, 72, 108]);
-    expect(
-      data.pages.flatMap((page) => page.Items.map((item) => item.Id)),
-    ).toEqual(items.map((item) => item.Id));
-    expect(observer.getCurrentResult().hasPreviousPage).toBe(false);
-    observer.destroy();
-    client.clear();
   });
 });

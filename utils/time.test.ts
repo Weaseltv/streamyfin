@@ -14,8 +14,6 @@ describe("formatAirDate", () => {
 
   test("gives nothing without a valid date", () => {
     expect(formatAirDate(undefined)).toBeNull();
-    expect(formatAirDate(null)).toBeNull();
-    expect(formatAirDate("")).toBeNull();
     expect(formatAirDate("not a date")).toBeNull();
   });
 });

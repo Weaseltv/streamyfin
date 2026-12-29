@@ -1,6 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import type { ConfigContext } from "expo/config";
-import configure from "../app.config";
+
+// Expo registers this Node hook to load TypeScript plugins. Bun loads them
+// itself, and the hook breaks later relative JSON imports on Bun 1.3.
+mock.module("tsx/cjs", () => ({}));
+const { default: configure } = await import("../app.config");
 
 const savedGoogleServices = process.env.GOOGLE_SERVICES_JSON;
 afterEach(() => {

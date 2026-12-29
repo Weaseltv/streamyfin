@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { Jellyfin } from "@jellyfin/sdk";
 import {
   getItemsApi,
@@ -109,20 +109,6 @@ function fixture(
 }
 
 describe("TV kid content checkpoint", () => {
-  // In a full Bun run, Axios's V8 stack rewrite can throw on its plain
-  // object target and replace the actual HTTP error we need to assert.
-  const captureStackTrace = Object.getOwnPropertyDescriptor(
-    Error,
-    "captureStackTrace",
-  );
-  beforeAll(() => {
-    Reflect.deleteProperty(Error, "captureStackTrace");
-  });
-  afterAll(() => {
-    if (captureStackTrace)
-      Object.defineProperty(Error, "captureStackTrace", captureStackTrace);
-  });
-
   test("adults go straight through and kid library requests add rule fields and remove hidden titles", async () => {
     const films = [
       poltergeist,

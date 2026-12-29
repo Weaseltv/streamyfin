@@ -1,6 +1,8 @@
 // @ts-expect-error -- bun:test is provided by the Bun runtime (tsconfig excludes bun types)
-import { describe, expect, mock, test } from "bun:test";
+import * as bunTest from "bun:test";
 import { createContext } from "react";
+
+const { afterEach, beforeEach, describe, expect, jest, mock, test } = bunTest;
 
 mock.module("expo-router", () => ({
   useRouter: () => ({
@@ -337,8 +339,12 @@ describe("resolveLocalStackPush", () => {
 });
 
 describe("takeNavPushGuard", () => {
-  const afterRelease = () =>
-    new Promise((resolve) => setTimeout(resolve, PUSH_GUARD_RELEASE_MS + 50));
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
 
   function fakeNavigation() {
     const onFocus: (() => void)[] = [];
@@ -356,19 +362,23 @@ describe("takeNavPushGuard", () => {
     return nav;
   }
 
-  test("a second tap is ignored; the root navigation, which never blurs, is not locked for good", async () => {
+  test("a second tap is ignored; the root navigation, which never blurs, is not locked for good", () => {
     const root = fakeNavigation();
     expect(takeNavPushGuard(root)).toBeDefined();
     expect(takeNavPushGuard(root)).toBeUndefined();
-    await afterRelease();
+    jest.advanceTimersByTime(PUSH_GUARD_RELEASE_MS - 1);
+    expect(takeNavPushGuard(root)).toBeUndefined();
+    jest.advanceTimersByTime(1);
     expect(takeNavPushGuard(root)).toBeDefined();
   });
 
-  test("a covered screen stays guarded until it is focused again", async () => {
+  test("a covered screen stays guarded until it is focused again", () => {
     const screen = fakeNavigation();
     expect(takeNavPushGuard(screen)).toBeDefined();
     screen.focused = false;
-    await afterRelease();
+    jest.advanceTimersByTime(PUSH_GUARD_RELEASE_MS);
+    // Check the guard before dispatching focus, independently of isFocused().
+    screen.focused = true;
     expect(takeNavPushGuard(screen)).toBeUndefined();
     screen.focus();
     expect(takeNavPushGuard(screen)).toBeDefined();

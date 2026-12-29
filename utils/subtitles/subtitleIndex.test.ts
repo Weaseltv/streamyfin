@@ -1,9 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   isLocalSubtitleIndex,
-  LOCAL_SUBTITLE_INDEX_BASE,
   localSubtitleIndex,
-  localSubtitlePosition,
   SUBTITLES_OFF,
   toServerSubtitleIndex,
 } from "./subtitleIndex";
@@ -18,16 +16,9 @@ describe("isLocalSubtitleIndex", () => {
     expect(isLocalSubtitleIndex(-99)).toBe(false);
   });
 
-  it("accepts the sidecar block", () => {
-    expect(isLocalSubtitleIndex(LOCAL_SUBTITLE_INDEX_BASE)).toBe(true);
-    expect(isLocalSubtitleIndex(localSubtitleIndex(0))).toBe(true);
+  it("recognises the first sidecar and later positions", () => {
+    expect(isLocalSubtitleIndex(-100)).toBe(true);
     expect(isLocalSubtitleIndex(localSubtitleIndex(5))).toBe(true);
-  });
-
-  it("still recognises the retired -1000 native sentinel", () => {
-    // A session or route param minted before the two encodings were merged
-    // must not come back as a server stream index.
-    expect(isLocalSubtitleIndex(-1000)).toBe(true);
   });
 
   it("treats absent and non-numeric input as not-local", () => {
@@ -39,21 +30,8 @@ describe("isLocalSubtitleIndex", () => {
   });
 });
 
-describe("localSubtitleIndex / localSubtitlePosition", () => {
-  it("round-trips every position", () => {
-    for (const position of [0, 1, 2, 17]) {
-      expect(localSubtitlePosition(localSubtitleIndex(position))).toBe(
-        position,
-      );
-    }
-  });
-
-  it("gives each sidecar a distinct index", () => {
-    // The block exists precisely so carry-over knows *which* sidecar was
-    // showing; a single shared sentinel could not.
-    const indexes = [0, 1, 2].map(localSubtitleIndex);
-    expect(new Set(indexes).size).toBe(3);
-  });
+it("encodes separate sidecars for the player and route params", () => {
+  expect([0, 1, 2].map(localSubtitleIndex)).toEqual([-100, -101, -102]);
 });
 
 describe("toServerSubtitleIndex", () => {
@@ -68,6 +46,7 @@ describe("toServerSubtitleIndex", () => {
     // for "no subtitles" or the server picks an unrelated stream.
     expect(toServerSubtitleIndex(localSubtitleIndex(0))).toBe(SUBTITLES_OFF);
     expect(toServerSubtitleIndex(localSubtitleIndex(3))).toBe(SUBTITLES_OFF);
+    // Sessions created before the native sentinel was retired.
     expect(toServerSubtitleIndex(-1000)).toBe(SUBTITLES_OFF);
   });
 

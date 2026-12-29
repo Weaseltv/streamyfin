@@ -259,20 +259,6 @@ test("a streaming service's card is kept whole", () => {
   expect(tappedCardFor("collection", "c1", "c1")).toBe(service);
 });
 
-test("only the last few taps are kept", () => {
-  for (let i = 0; i < 12; i++)
-    holdTappedCard({ Id: `m${i}`, Type: "Movie" } as BaseItemDto);
-  expect(tappedCardFor("item", "m0", "m0")).toBeUndefined();
-  expect(tappedCardFor("item", "m3", "m3")).toBeUndefined();
-  expect(tappedCardFor("item", "m4", "m4")?.Id).toBe("m4");
-  expect(tappedCardFor("item", "m11", "m11")?.Id).toBe("m11");
-  // Tapping a card again keeps it among the newest
-  holdTappedCard({ Id: "m4", Type: "Movie" } as BaseItemDto);
-  holdTappedCard({ Id: "m12", Type: "Movie" } as BaseItemDto);
-  expect(tappedCardFor("item", "m4", "m4")?.Id).toBe("m4");
-  expect(tappedCardFor("item", "m5", "m5")).toBeUndefined();
-});
-
 test("LRU eviction applies uniformly across seasons, collections, and people", () => {
   holdTappedPerson({ Id: "p0", Name: "First Person" });
   holdTappedCard({
@@ -295,6 +281,16 @@ test("LRU eviction applies uniformly across seasons, collections, and people", (
   expect(tappedCardFor("series", "s1", "s1")?.Name).toBe("Show 1");
   expect(tappedCardFor("collection", "c1", "c1")?.Name).toBe("Col 1");
   expect(tappedCardFor("item", "m5", "m5")?.Id).toBe("m5");
+  // Tapping a season again protects it from the next eviction.
+  holdTappedCard({
+    Id: "se1",
+    Type: "Season",
+    SeriesId: "s1",
+    SeriesName: "Show 1",
+  });
+  holdTappedCard({ Id: "m6", Type: "Movie" });
+  expect(tappedCardFor("series", "s1", "s1")?.Name).toBe("Show 1");
+  expect(tappedCardFor("collection", "c1", "c1")).toBeUndefined();
 });
 
 test("details are ready only when they are here", () => {

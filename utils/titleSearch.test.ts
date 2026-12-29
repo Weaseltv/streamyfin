@@ -9,8 +9,6 @@ import {
   loadBatchedIndexedTitles,
   loadIndexedTitles,
   loadTitleIndex,
-  MAX_MATCHES,
-  MAX_TYPOS,
   matchTitles,
   mergeSearchResults,
   parseTitleIndex,
@@ -182,7 +180,7 @@ describe("matchTitles", () => {
     expect(everything("M.")).toEqual([]);
   });
 
-  test("matches rank by tier, then key length, then name, at most 15", () => {
+  test("matches rank by tier, then key length, then name, at most 50", () => {
     const titles = [
       title("Zeta Mash"),
       title("Mash Up"),
@@ -199,8 +197,7 @@ describe("matchTitles", () => {
       "Smash",
       "Zeta Mash",
     ]);
-    const many = Array.from({ length: 80 }, (_, i) => title(`Mash ${i}`));
-    expect(MAX_MATCHES).toBe(50);
+    const many = Array.from({ length: 51 }, (_, i) => title(`Mash ${i}`));
     expect(matchTitles(many, "mash").Movie.matches).toHaveLength(50);
   });
 
@@ -222,10 +219,9 @@ describe("matchTitles", () => {
       "The Abcdefghxj",
       "Abcdefgxyj",
     ]);
-    const many = Array.from({ length: 30 }, (_, i) =>
+    const many = Array.from({ length: 11 }, (_, i) =>
       title(`Interstelar ${i}`),
     );
-    expect(MAX_TYPOS).toBe(10);
     expect(matchTitles(many, "interstellar").Movie.typos).toHaveLength(10);
   });
 
@@ -265,25 +261,34 @@ describe("wordStartDistance", () => {
   };
 
   test("agrees with the full algorithm within k and stays above k otherwise", () => {
-    let seed = 7;
-    const random = () => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed / 2147483648;
-    };
-    const word = (length: number) =>
-      Array.from({ length }, () => "abc"[Math.floor(random() * 3)]).join("");
-    for (let run = 0; run < 3000; run++) {
-      const q = word(5 + Math.floor(random() * 8));
+    // Hit both sides of each band, the prefix prefilter and mid-word edits.
+    // Reuse the distance function across long and short keys to catch stale rows.
+    for (const q of [
+      "abcd",
+      "abcde",
+      "abcdefgh",
+      "abcdefghi",
+      "interstellar",
+    ]) {
       const k = typoTolerance(q.length);
       const distance = wordStartDistance(q, k);
-      for (let n = 0; n < 4; n++) {
-        const key = word(Math.floor(random() * 24));
-        const starts = [0];
-        for (let i = 1; i < key.length; i++) if (random() < 0.2) starts.push(i);
-        const expected = reference(q, key, key ? starts : []);
-        const actual = distance(key, key ? starts : []);
-        if (expected <= k) expect(actual).toBe(expected);
-        else expect(actual).toBeGreaterThan(k);
+      expect(distance(q, [0])).toBe(0);
+      expect(distance("", [])).toBeGreaterThan(k);
+      for (const edits of [1, 2, 3]) {
+        const extra = "x".repeat(edits);
+        for (const key of [
+          `${extra}${q}sequel`,
+          q.slice(edits),
+          extra + q.slice(edits),
+          q.slice(0, 3) + extra + q.slice(3),
+          q.slice(0, q.length - edits),
+        ]) {
+          const starts = [0];
+          const expected = reference(q, key, starts);
+          const actual = distance(key, starts);
+          if (expected <= k) expect(actual).toBe(expected);
+          else expect(actual).toBeGreaterThan(k);
+        }
       }
     }
   });

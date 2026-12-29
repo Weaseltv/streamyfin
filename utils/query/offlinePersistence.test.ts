@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { dehydrate, QueryClient } from "@tanstack/query-core";
 import type { PersistedClient } from "@tanstack/react-query-persist-client";
 import {
@@ -20,6 +20,7 @@ const disposers: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposers) dispose();
   disposers.length = 0;
+  jest.useRealTimers();
 });
 const snapshot = (
   entries: { key: unknown[]; data: unknown; updatedAt?: number }[],
@@ -65,7 +66,6 @@ const makePersister = (
   disposers.push(persister.dispose);
   return persister;
 };
-const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const gate = () => {
   const listeners = new Set<(held: boolean) => void>();
@@ -210,34 +210,19 @@ describe("bounded offline snapshot", () => {
         .sort(),
     ).toEqual(["home", "item"]);
   });
-  test("caps total characters, query count and retention", () => {
-    const entries = Array.from({ length: 80 }, (_, i) => ({
-      key: ["item", String(i)],
-      data: { Id: i, padding: "x".repeat(35000) },
-    }));
-    entries.push({
-      key: ["item", "too-large"],
-      data: { Id: 100, padding: "x".repeat(1_100_000) },
-    });
+  test("retains a day-old item and drops one just past the deadline", () => {
+    const now = Date.now();
+    const cutoff = now - 24 * 60 * 60 * 1000;
     const client = snapshot([
-      ...entries,
-      {
-        key: ["item", "expired"],
-        data: 1,
-        updatedAt: Date.now() - OFFLINE_CACHE_LIMITS.ageMs - 100,
-      },
+      { key: ["item", "kept"], data: 1, updatedAt: cutoff },
+      { key: ["item", "expired"], data: 2, updatedAt: cutoff - 1 },
     ]);
-    const value = serializeOfflineCache(client)!;
-    expect(value.length).toBeLessThanOrEqual(OFFLINE_CACHE_LIMITS.characters);
-    const saved = JSON.parse(value);
-    expect(saved.clientState.queries.length).toBeLessThanOrEqual(
-      OFFLINE_CACHE_LIMITS.queries,
-    );
-    expect(
-      saved.clientState.queries.some((query: { queryKey: string[] }) =>
-        ["too-large", "expired"].includes(query.queryKey[1]),
-      ),
-    ).toBe(false);
+    const saved = JSON.parse(
+      serializeOfflineCache(client, now)!,
+    ) as PersistedClient;
+    expect(saved.clientState.queries.map((q) => q.queryKey)).toEqual([
+      ["item", "kept"],
+    ]);
   });
   test("does not truncate a season or album array", () => {
     const seasons = Array.from({ length: 80 }, (_, i) => ({ Id: i }));
@@ -250,12 +235,10 @@ describe("bounded offline snapshot", () => {
   });
   test("migrates an old large cache and preserves paused mutations", () => {
     const storage = fakeStorage();
-    const client = snapshot(
-      Array.from({ length: 50 }, (_, i) => ({
-        key: ["item", String(i)],
-        data: "x".repeat(25000),
-      })),
-    );
+    const client = snapshot([
+      { key: ["item", "too-large"], data: "x".repeat(1_000_000) },
+      { key: ["item", "small"], data: "kept", updatedAt: Date.now() - 1 },
+    ]);
     client.clientState.mutations = [
       {
         mutationKey: ["favorite"],
@@ -269,11 +252,9 @@ describe("bounded offline snapshot", () => {
     storage.values.set(OFFLINE_CACHE_KEY, JSON.stringify(client));
     const persister = makePersister(storage);
     const restored = persister.restoreClient() as PersistedClient;
-    expect(OFFLINE_CACHE_LIMITS.queries).toBe(80);
-    expect(OFFLINE_CACHE_LIMITS.characters).toBe(1_000_000);
-    expect(restored.clientState.queries.length).toBeLessThanOrEqual(
-      OFFLINE_CACHE_LIMITS.queries,
-    );
+    expect(restored.clientState.queries.map((q) => q.queryKey)).toEqual([
+      ["item", "small"],
+    ]);
     expect(restored.clientState.mutations).toEqual(
       client.clientState.mutations,
     );
@@ -338,7 +319,7 @@ describe("what is saved first when the cache is over a limit", () => {
       ...home(top),
     ]);
     const keys = savedKeys(serializeOfflineCache(client, now));
-    expect(keys).toHaveLength(OFFLINE_CACHE_LIMITS.queries);
+    expect(keys).toHaveLength(80);
     // The top rank is where it was: first, whatever its age
     expect(keys.slice(0, top.length).map((key) => key[1])).toEqual(
       expect.arrayContaining(top.map((key) => key[1])),
@@ -374,38 +355,23 @@ describe("what is saved first when the cache is over a limit", () => {
     expect(keys).toHaveLength(20 + rows.length + top.length);
     expect(visits(keys)).toEqual(upTo(20));
   });
-  test("character limit: all of Home, then the most recent visited titles that fit", () => {
-    // 30 visits of 40,000 characters do not fit in 1,000,000 by themselves
+  test("the character limit keeps Home rows on phones and recent visits on TV", () => {
+    // Five visits fit on their own. With Home included only four fit.
     const client = snapshot([
-      ...visited(30, 40_000),
-      ...home(rows, 20_000),
-      ...home(top, 1_000),
+      ...visited(5, 195_000),
+      ...home(rows, 5_000),
+      ...home(top),
     ]);
-    const value = serializeOfflineCache(client, now)!;
-    expect(value.length).toBeLessThanOrEqual(OFFLINE_CACHE_LIMITS.characters);
-    const keys = savedKeys(value);
-    // This is the character limit at work, not the query limit
-    expect(keys.length).toBeLessThan(OFFLINE_CACHE_LIMITS.queries);
-    expect(keys.slice(0, top.length).map((key) => key[1])).toEqual(
-      expect.arrayContaining(top.map((key) => key[1])),
-    );
-    expect(homeRows(keys)).toHaveLength(rows.length);
-    const kept = visits(keys);
-    expect(kept.length).toBeGreaterThan(0);
-    expect(kept.length).toBeLessThan(30);
-    expect(kept).toEqual(upTo(kept.length));
-  });
-  test("character limit: before, visited titles took the room and Home's rows lost it", () => {
-    const client = snapshot([
-      ...visited(30, 40_000),
-      ...home(rows, 20_000),
-      ...home(top, 1_000),
-    ]);
-    const before = serializeOfflineCache(client, now, "visitedFirst")!;
-    expect(before.length).toBeLessThanOrEqual(OFFLINE_CACHE_LIMITS.characters);
-    expect(homeRows(savedKeys(before)).length).toBeLessThan(rows.length);
-    const after = savedKeys(serializeOfflineCache(client, now, "homeFirst"));
-    expect(visits(after).length).toBeLessThan(visits(savedKeys(before)).length);
+    const phone = serializeOfflineCache(client, now, "homeFirst")!;
+    const tv = serializeOfflineCache(client, now, "visitedFirst")!;
+    expect(phone.length).toBeLessThanOrEqual(1_000_000);
+    expect(tv.length).toBeLessThanOrEqual(1_000_000);
+    const phoneKeys = savedKeys(phone);
+    const tvKeys = savedKeys(tv);
+    expect(homeRows(phoneKeys)).toHaveLength(rows.length);
+    expect(visits(phoneKeys)).toEqual([0, 1, 2, 3]);
+    expect(visits(tvKeys)).toEqual([0, 1, 2, 3, 4]);
+    expect(homeRows(tvKeys).length).toBeLessThan(rows.length);
   });
   test("a persister saves and restores in its own order, and leaves downloads alone", () => {
     const client = snapshot([...visited(85), ...home(rows), ...home(top)]);
@@ -440,7 +406,8 @@ describe("what is saved first when the cache is over a limit", () => {
 });
 
 describe("persistence pacing and cancellation", () => {
-  test("coalesces changed responses and ignores fetch-state-only events", async () => {
+  test("coalesces changed responses and ignores fetch-state-only events", () => {
+    jest.useFakeTimers();
     const storage = fakeStorage();
     const persister = makePersister(storage, { quietMs: 15, maxWaitMs: 100 });
     const first = snapshot([{ key: ["item", "one"], data: { progress: 1 } }]);
@@ -449,7 +416,9 @@ describe("persistence pacing and cancellation", () => {
     persister.persistClient(
       snapshot([{ key: ["item", "one"], data: { progress: 2 } }]),
     );
-    await tick(35);
+    jest.advanceTimersByTime(14);
+    expect(storage.writes).toBe(0);
+    jest.advanceTimersByTime(1);
     expect(storage.writes).toBe(1);
     const restored = persister.restoreClient() as PersistedClient;
     expect(restored.clientState.queries[0].state.data).toEqual({ progress: 2 });
@@ -457,22 +426,24 @@ describe("persistence pacing and cancellation", () => {
     persister.persistClient(same);
     persister.flush();
     persister.persistClient({ ...same, timestamp: Date.now() + 1 });
-    await tick(35);
+    jest.advanceTimersByTime(15);
     expect(storage.writes).toBe(2);
   });
-  test("holds writes through playback and the closing transition", async () => {
+  test("holds writes through playback and the closing transition", () => {
+    jest.useFakeTimers();
     const storage = fakeStorage();
     const pause = gate();
     const persister = makePersister(storage, { gate: pause, quietMs: 5 });
     pause.set(true);
     persister.persistClient(snapshot([{ key: ["item", "one"], data: 1 }]));
-    await tick(15);
+    jest.advanceTimersByTime(5);
     expect(storage.writes).toBe(0);
     pause.set(false);
-    await tick(20);
+    jest.advanceTimersByTime(5);
     expect(storage.writes).toBe(1);
   });
-  test("removeClient cancels delayed and idle writes instead of resurrecting logout data", async () => {
+  test("removeClient cancels delayed and idle writes instead of resurrecting logout data", () => {
+    jest.useFakeTimers();
     const storage = fakeStorage();
     let idle: (() => void) | undefined;
     const persister = makePersister(storage, {
@@ -485,11 +456,11 @@ describe("persistence pacing and cancellation", () => {
       },
     });
     persister.persistClient(snapshot([{ key: ["item", "one"], data: 1 }]));
-    await tick(15);
+    jest.advanceTimersByTime(5);
     expect(idle).toBeDefined();
     persister.removeClient();
-    idle?.();
-    await tick(15);
+    expect(idle).toBeUndefined();
+    jest.runAllTimers();
     expect(storage.values.has(OFFLINE_CACHE_KEY)).toBe(false);
     expect(storage.writes).toBe(0);
     expect(storage.values.get("download-records")).toBe("authoritative");
@@ -788,7 +759,8 @@ describe("scoped persistence, gcTime:0 guard, priority tiers, and dirty-flag flu
     live.clear();
   });
 
-  test("dirty-flag mode calls getClient/dehydrate only once on flush and ignores observer events", async () => {
+  test("dirty-flag mode calls getClient/dehydrate only once on flush and ignores observer events", () => {
+    jest.useFakeTimers();
     const storage = fakeStorage();
     const live = new QueryClient({
       defaultOptions: { queries: { gcTime: Infinity } },
@@ -812,7 +784,7 @@ describe("scoped persistence, gcTime:0 guard, priority tiers, and dirty-flag flu
 
     // Non-catalog key does not mark dirty
     live.setQueryData(["search", "movies"], [1]);
-    await tick(30);
+    jest.advanceTimersByTime(15);
     expect(dehydrateCalls).toBe(0);
     expect(storage.writes).toBe(0);
 
@@ -821,7 +793,7 @@ describe("scoped persistence, gcTime:0 guard, priority tiers, and dirty-flag flu
     live.setQueryData(["item", "b"], { Id: "b" });
     live.setQueryData(["item", "c"], { Id: "c" });
     expect(dehydrateCalls).toBe(0);
-    await tick(35);
+    jest.advanceTimersByTime(15);
     expect(dehydrateCalls).toBe(1);
     expect(storage.writes).toBe(1);
 

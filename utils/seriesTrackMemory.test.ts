@@ -1,16 +1,8 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client";
 import type { TrackMenuRow } from "@/utils/subtitles/trackMenu";
 
-const store = new Map<string, string>();
-mock.module("react-native-mmkv", () => ({
-  createMMKV: () => ({
-    getString: (key: string) => store.get(key),
-    set: (key: string, value: string) => void store.set(key, value),
-    delete: (key: string) => void store.delete(key),
-  }),
-}));
-mock.module("@/utils/log", () => ({ writeInfoLog: () => undefined }));
+import { saved } from "@/utils/testSupport/trackMemory";
 
 const { getSeriesTrackMemory, rememberSeriesTrackFromRow } = await import(
   "./seriesTrackMemory"
@@ -28,7 +20,7 @@ const row = (patch: Partial<TrackMenuRow>): TrackMenuRow => ({
   ...patch,
 });
 
-beforeEach(() => store.clear());
+beforeEach(() => saved.clear());
 
 describe("rememberSeriesTrackFromRow", () => {
   test("stores the language carried on the row", () => {

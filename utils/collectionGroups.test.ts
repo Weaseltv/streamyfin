@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   collectionGroup,
-  GROUP_ORDER,
   groupTag,
   inGroupOrder,
   orderedGroups,
@@ -37,7 +36,6 @@ describe("Collections page groups, as on the TV", () => {
       "Apple",
       "Zebra",
     ]);
-    expect(GROUP_ORDER).toHaveLength(12);
   });
 
   test("ALL lists group by group, names in order within a group, untagged last", () => {

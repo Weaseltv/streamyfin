@@ -15,8 +15,6 @@ import {
   loadStreamingCollections,
   rowBadges,
   STREAMING_COLLECTION_TAG,
-  STREAMING_FIRST_PAGE_SIZE,
-  streamingCollectionPage0QueryKey,
   streamingCollectionPage0QueryOptions,
   streamingService,
   streamingServiceCode,
@@ -58,27 +56,19 @@ function server(respond: (params: URLSearchParams) => BaseItemDtoQueryResult) {
 }
 
 describe("collection poster presentation", () => {
-  const layout = () => ({ width: 132 });
+  const layout = { width: 132 };
 
-  test("only the exact streaming tag on BoxSets removes captions, irrespective of names", () => {
-    for (const tag of [STREAMING_COLLECTION_TAG]) {
-      expect(
-        collectionCardPresentation(
-          { Type: "BoxSet", Tags: ["Other", tag] },
-          layout(),
-        ).imageOnly,
-      ).toBe(true);
-      for (const Type of [
-        "Movie",
-        "Series",
-        "Episode",
-        "CollectionFolder",
-      ] as const) {
-        expect(
-          collectionCardPresentation({ Type, Tags: [tag] }, layout()).imageOnly,
-        ).toBe(false);
-      }
-    }
+  test("only the exact streaming tag on a BoxSet hides its caption and preserves rail width", () => {
+    const Tags = ["Other", STREAMING_COLLECTION_TAG];
+    expect(
+      collectionCardPresentation({ Type: "BoxSet", Tags }, layout),
+    ).toEqual({
+      imageOnly: true,
+      width: 132,
+    });
+    expect(
+      collectionCardPresentation({ Type: "Movie", Tags }, layout).imageOnly,
+    ).toBe(false);
     for (const Tags of [
       undefined,
       null,
@@ -89,22 +79,8 @@ describe("collection poster presentation", () => {
       ["weaselplex streaming"],
     ]) {
       expect(
-        collectionCardPresentation({ Type: "BoxSet", Tags }, layout())
-          .imageOnly,
+        collectionCardPresentation({ Type: "BoxSet", Tags }, layout).imageOnly,
       ).toBe(false);
-    }
-  });
-
-  test("streaming collections keep the standard rail width", () => {
-    for (const width of [116, 132]) {
-      for (const tag of [STREAMING_COLLECTION_TAG]) {
-        expect(
-          collectionCardPresentation(
-            { Type: "BoxSet", Tags: [tag] },
-            { width },
-          ),
-        ).toEqual({ imageOnly: true, width });
-      }
     }
   });
 });
@@ -264,9 +240,8 @@ describe("streaming collections via the Jellyfin SDK", () => {
   });
 
   test("streamingCollectionPage0QueryOptions targets the exact default collection-items key with 24 items", async () => {
-    expect(STREAMING_FIRST_PAGE_SIZE).toBe(24);
     const { api, requests } = server(() => ({
-      Items: Array.from({ length: STREAMING_FIRST_PAGE_SIZE }, (_, i) => ({
+      Items: Array.from({ length: 24 }, (_, i) => ({
         Id: `title-${i}`,
       })),
       TotalRecordCount: 100,
@@ -275,13 +250,6 @@ describe("streaming collections via the Jellyfin SDK", () => {
       api,
       "member-p0",
       "netflix-id",
-    );
-    expect(opts.queryKey).toEqual(
-      streamingCollectionPage0QueryKey(
-        "https://jellyfin.example",
-        "member-p0",
-        "netflix-id",
-      ),
     );
     expect(opts.queryKey).toEqual([
       "collection-items",
@@ -301,7 +269,7 @@ describe("streaming collections via the Jellyfin SDK", () => {
 
     const client = new QueryClient();
     const data = await client.fetchInfiniteQuery(opts);
-    expect(data.pages[0]?.Items).toHaveLength(STREAMING_FIRST_PAGE_SIZE);
+    expect(data.pages[0]?.Items).toHaveLength(24);
     expect(requests[0].get("limit")).toBe("24");
     expect(requests[0].get("startIndex")).toBe("0");
     expect(requests[0].getAll("fields")).toEqual(["PrimaryImageAspectRatio"]);

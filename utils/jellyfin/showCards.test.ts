@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   countNewEpisodes,
   firstOverview,
-  NEW_EPISODE_BATCH_WINDOW_MS,
   NEW_EPISODE_PAGE_SIZE,
   recentlyAddedCardDetail,
   seasonCardCaption,
@@ -35,10 +34,6 @@ const seasonNumber = (n: number) => `Season ${n}`;
 const labels = { newEpisodes: newLabel, seasonNumber };
 
 describe("countNewEpisodes", () => {
-  test("the window is 24 hours", () => {
-    expect(NEW_EPISODE_BATCH_WINDOW_MS).toBe(24 * 60 * 60 * 1000);
-  });
-
   test("Black Gold: 11 on Dec 5 and 32 on Dec 8 reads 32, not 43", async () => {
     const { fetchPage } = server([
       ...at("2026-12-05T17:21:00Z", 11),

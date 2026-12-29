@@ -5,14 +5,8 @@ import type {
 } from "@jellyfin/sdk/lib/generated-client";
 import type { Settings } from "@/utils/atoms/settings";
 
-const store = new Map<string, string>();
-mock.module("react-native-mmkv", () => ({
-  createMMKV: () => ({
-    getString: (k: string) => store.get(k),
-    set: (k: string, v: string) => void store.set(k, v),
-    delete: (k: string) => void store.delete(k),
-  }),
-}));
+import { saved } from "@/utils/testSupport/trackMemory";
+
 mock.module("@/components/BitrateSelector", () => ({
   BITRATES: [{ key: "Max", value: undefined }],
 }));
@@ -47,7 +41,7 @@ const simple = item([
   },
 ]);
 
-beforeEach(() => store.clear());
+beforeEach(() => saved.clear());
 
 describe("offline", () => {
   test("uses the download record rather than the server media source", () => {

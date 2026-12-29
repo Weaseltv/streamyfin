@@ -61,7 +61,8 @@ bun run typecheck             # TypeScript check
 bun run check                 # BiomeJS check
 bun run lint                  # BiomeJS lint + fix
 bun run format                # BiomeJS format
-bun run test                  # Run all checks (typecheck, lint, format, doctor)
+bun run test:unit             # Run the Bun suite
+bun run test                  # Typecheck, unit tests, Biome, i18n and Expo Doctor in parallel (read-only)
 
 # iOS-specific
 bun run ios:install-metal-toolchain  # Fix "missing Metal Toolchain" build errors
