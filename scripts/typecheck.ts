@@ -204,9 +204,12 @@ function runTypeCheck(): { ok: boolean } {
 
     // Filter out jellyseerr utils errors - this is a third-party git submodule
     // that generates a large volume of known type errors
+    let inSubmodule = false;
     const filteredLines = errorOutput.split("\n").filter((line) => {
-      const trimmedLine = line.trim();
-      return trimmedLine && !trimmedLine.includes("utils/jellyseerr");
+      if (!line.trim()) return false;
+      // An indented line explains the error above it.
+      if (!/^\s/.test(line)) inSubmodule = line.startsWith("utils/jellyseerr/");
+      return !inSubmodule;
     });
 
     if (filteredLines.length > 0) {
