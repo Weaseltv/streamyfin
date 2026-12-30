@@ -33,6 +33,7 @@
     "player.search_subtitles",
     "player.subtitle_search",
     "player.subtitle_download_hint",
+    "player.episode_count_one",
     "player.subtitle_tracks",
     "player.using_jellyfin_server",
     "player.swipe_down_settings",

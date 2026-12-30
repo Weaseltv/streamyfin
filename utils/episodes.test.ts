@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import {
+  countDownloadedEpisodes,
   countEpisodes,
   formatEpisodeNumber,
   getAdjacentEpisode,
@@ -123,6 +124,12 @@ describe("episode coverage counts", () => {
       ]),
     ).toBe(7);
     expect(countEpisodes(undefined)).toBe(0);
+  });
+
+  test("two downloads with the same number are two episodes to delete", () => {
+    const twins = [episode(5), { ...episode(5), Id: "other-five" }];
+    expect(countDownloadedEpisodes(twins)).toBe(2);
+    expect(countDownloadedEpisodes([exit9B, episode(3)])).toBe(3);
   });
 });
 
