@@ -129,7 +129,7 @@ export function deleteAllAssociatedFiles(item: DownloadedItem): void {
     }
 
     // Delete local file-based thumbnail if present
-    const itemId = item.item.Id;
+    const itemId = item.item?.Id;
     if (itemId) {
       try {
         const thumbFile = new File(

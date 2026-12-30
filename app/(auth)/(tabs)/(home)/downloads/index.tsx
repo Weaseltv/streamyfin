@@ -243,7 +243,11 @@ export default function DownloadsPage() {
           text: t("home.downloads.delete"),
           style: "destructive",
           onPress: async () => {
-            await deleteAllFiles();
+            try {
+              await deleteAllFiles();
+            } catch {
+              toast.error(t("home.settings.toasts.error_deleting_files"));
+            }
             setShowMigration(false);
           },
         },
