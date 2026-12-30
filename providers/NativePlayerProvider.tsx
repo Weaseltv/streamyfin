@@ -688,6 +688,9 @@ const NativePlayerProviderInner: React.FC<{
             releaseLiveStream(session);
             return false;
           }
+          // The player goes on playing through a swap, and only announces
+          // changes: without a pause it says nothing about the new stream.
+          session.isPlaying = previous.isPlaying;
           sessionRef.current = session;
           await loadNativePlayerStream(built.config);
         } else {
@@ -1340,6 +1343,10 @@ const NativePlayerProviderInner: React.FC<{
       addNativePlayerListener("onPlaybackStateChange", (payload) => {
         const session = sessionRef.current;
         if (!session || session.awaitingLoad) return;
+        // The new file is open, so progress is about this session from here on.
+        if (payload.isReadyToSeek && session.isPlaying) {
+          session.hasPlaybackStarted = true;
+        }
         if (payload.isPlaying === undefined && payload.isPaused === undefined) {
           return;
         }
