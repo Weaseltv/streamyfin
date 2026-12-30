@@ -58,6 +58,8 @@ export const useTwoWaySync = () => {
     // watched further while the server answered.
     const localItem = getDownloadedItemById(itemId);
     if (!remoteItem || !localItem) return false;
+    // Another profile opened in the meantime: the answer isn't theirs.
+    if (localItem.progressUserId !== user.Id) return false;
 
     const localLastPlayed = localItem.item.UserData?.LastPlayedDate
       ? new Date(localItem.item.UserData.LastPlayedDate)

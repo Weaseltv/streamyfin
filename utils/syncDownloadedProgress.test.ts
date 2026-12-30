@@ -89,12 +89,14 @@ const movie = (position: number, minute: number, videoFilePath = "/old.mp4") =>
       UserData: { PlaybackPositionTicks: position, LastPlayedDate: at(minute) },
     },
     videoFilePath,
+    progressUserId: "user",
   }) as never;
 const saved = () => downloads.getDownloadedItemById("movie");
 
 beforeEach(() => {
   sent = [];
   answer = Promise.resolve();
+  downloads.setDownloadsUser("user");
   downloads.clearAllDownloadedItems();
   downloads.addDownloadedItem(movie(10, 10));
   serverItem = {
