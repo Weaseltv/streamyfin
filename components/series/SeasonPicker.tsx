@@ -617,6 +617,10 @@ export const SeasonPicker: React.FC<Props> = ({
       : undefined;
 
   const episodes = episodesById ?? usableSpeculativeEpisodes;
+  // Rows asked for by season NUMBER can belong to another season: two seasons
+  // may share a number. They may be shown, but the season's Download and Played
+  // buttons wait for the list of the season itself.
+  const seasonConfirmed = episodesById !== undefined;
   const isPending =
     episodes !== undefined
       ? false
@@ -761,7 +765,7 @@ export const SeasonPicker: React.FC<Props> = ({
       openSeasonMenu,
       episodes,
       isOffline,
-      seasonActionsReady,
+      seasonActionsReady: seasonActionsReady && seasonConfirmed,
       loading: seasonsLoading || episodesLoading,
     }),
     [
@@ -771,6 +775,7 @@ export const SeasonPicker: React.FC<Props> = ({
       episodes,
       isOffline,
       seasonActionsReady,
+      seasonConfirmed,
       seasonsLoading,
       episodesLoading,
     ],
