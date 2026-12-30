@@ -91,3 +91,8 @@ export function getAdjacentEpisode(
     ? candidate
     : null;
 }
+
+/** Every downloaded video counts, also when two have the same episode number. */
+export function countDownloadedEpisodes(items: readonly BaseItemDto[]): number {
+  return Math.max(items.length, countEpisodes(items));
+}

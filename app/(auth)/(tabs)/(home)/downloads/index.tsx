@@ -37,7 +37,7 @@ import { userAtom } from "@/providers/JellyfinProvider";
 import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { buildDownloadRows, type DownloadRow } from "@/utils/downloadRows";
-import { countEpisodes } from "@/utils/episodes";
+import { countDownloadedEpisodes } from "@/utils/episodes";
 import { writeToLog } from "@/utils/log";
 import { markNavTap, useNavTimingStage } from "@/utils/navTiming";
 import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
@@ -410,7 +410,9 @@ export default function DownloadsPage() {
       if (isPhoneKid(store.get(userAtom))) return;
       confirmDelete({
         title: items[0]?.SeriesName ?? undefined,
-        message: t("player.episode_count", { count: countEpisodes(items) }),
+        message: t("player.episode_count", {
+          count: countDownloadedEpisodes(items),
+        }),
         onConfirm: () => {
           void deleteItems(
             items

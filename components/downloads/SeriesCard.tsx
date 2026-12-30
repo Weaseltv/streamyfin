@@ -7,7 +7,7 @@ import { SectionHeader } from "@/components/common/SectionHeader";
 import { MovieCard } from "@/components/downloads/MovieCard";
 import { NeonBoard } from "@/constants/Colors";
 import { sortEpisodes } from "@/utils/downloadRows";
-import { countEpisodes } from "@/utils/episodes";
+import { countDownloadedEpisodes } from "@/utils/episodes";
 
 const _EPISODE_ROW = 44;
 
@@ -55,7 +55,7 @@ export const SeriesHeader: React.FC<{
       <SectionHeader
         title={items[0]?.SeriesName ?? ""}
         accent={NeonBoard.show}
-        count={`${t("home.downloads.series")} · ${t("player.episode_count", { count: countEpisodes(items) })}`}
+        count={`${t("home.downloads.series")} · ${t("player.episode_count", { count: countDownloadedEpisodes(items) })}`}
         className='px-4'
         bleedRule
       />

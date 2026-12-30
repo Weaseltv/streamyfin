@@ -782,6 +782,7 @@
     "live": "LIVE",
     "shuffle": "Shuffle",
     "entire_series": "Entire series",
+    "episode_count_one": "{{count}} episode",
     "episode_count": "{{count}} episodes",
     "menu": {
       "quality": "Quality",
