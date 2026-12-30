@@ -27,6 +27,10 @@ const SIGN_OUT_BUDGET_MS = 5_000;
 
 let state: PushState = newAppSession(readState());
 let chain: Promise<unknown> = Promise.resolve();
+/** Goes up when the state is cleared, so that later answers don't refill it. */
+let session = 0;
+/** Being registered right now; the website may already hold it. */
+let registering: Registration | null = null;
 
 function readState(): PushState {
   try {
@@ -101,7 +105,11 @@ export function registerPush(
 ): Promise<void> {
   return serialized(async () => {
     if (!isCurrent()) return;
+    const startedIn = session;
+    registering = target;
     const { status, retryAfter } = await write("POST", mediaToken, target);
+    registering = null;
+    if (startedIn !== session) return;
     // A late answer from an older generation still records what the website may hold.
     saveState(
       afterRegister(state, target, status, Date.now(), sessionKey, retryAfter),
@@ -121,6 +129,7 @@ export function unregisterPush(
   mediaToken: string,
   budgetMs = WRITE_TIMEOUT_MS,
 ): Promise<void> {
+  const startedIn = session;
   return serialized(async () => {
     for (const target of targets) {
       const { status, retryAfter } = await write(
@@ -129,7 +138,10 @@ export function unregisterPush(
         target,
         budgetMs,
       );
-      saveState(afterUnregister(state, target, status, Date.now(), retryAfter));
+      if (startedIn === session)
+        saveState(
+          afterUnregister(state, target, status, Date.now(), retryAfter),
+        );
     }
   });
 }
@@ -146,6 +158,9 @@ export async function unregisterBeforeSignOut(
   const targets = [
     ...(state.confirmed ? [state.confirmed] : []),
     ...state.uncertain,
+    ...(registering && registering.expoToken !== state.confirmed?.expoToken
+      ? [registering]
+      : []),
   ].map(({ expoToken, deviceId, jellyfinUserId }) => ({
     expoToken,
     deviceId,
@@ -162,5 +177,6 @@ export async function unregisterBeforeSignOut(
 
 /** A forced session expiry clears local state and sends nothing (the website couldn't verify it). */
 export function resetPushState(): void {
+  session++;
   saveState(emptyPushState());
 }
