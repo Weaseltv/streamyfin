@@ -496,12 +496,20 @@ export const VideoProvider: React.FC<{
             ) {
               return;
             }
+            if (result.kind !== "notFound" && result.kind !== "burnedIn")
+              return;
+            // A download has no server to ask, and a reload would leave it for
+            // the online version: stay with the subtitle on screen.
+            if (offline) {
+              router.setParams({
+                subtitleIndex: String(currentSubtitleIndex),
+              });
+              return;
+            }
             // Safety net: a menu-listed sub the player can't select (server-
             // burned Encode, sidecar never sub-added) only shows up after the
             // server re-processes the stream with it.
-            if (result.kind === "notFound" || result.kind === "burnedIn") {
-              replacePlayer({ subtitleIndex: String(row.index) });
-            }
+            replacePlayer({ subtitleIndex: String(row.index) });
           });
         },
       }));
