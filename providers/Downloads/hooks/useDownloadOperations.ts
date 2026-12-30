@@ -27,6 +27,7 @@ import {
 import {
   clearAllDownloadedItems,
   getAllDownloadedItems,
+  getDownloadedItemById,
   removeDownloadedItem,
 } from "../database";
 import {
@@ -444,11 +445,14 @@ export function useDownloadOperations({
 
   const deleteFile = useCallback(
     async (id: string) => {
-      const itemToDelete = removeDownloadedItem(id);
+      const itemToDelete = getDownloadedItemById(id);
 
       if (itemToDelete) {
         try {
+          // Files first: if the video can't be deleted, its entry has to stay,
+          // or the video takes up space with no way left to delete it.
           deleteAllAssociatedFiles(itemToDelete);
+          removeDownloadedItem(id);
           toast.success(
             t("home.downloads.toasts.file_deleted", {
               item: itemToDelete.item.Name,
@@ -457,6 +461,7 @@ export function useDownloadOperations({
           onDataChange?.();
         } catch (error) {
           console.error("Failed to delete files:", error);
+          toast.error(t("home.downloads.toasts.could_not_delete_download"));
         }
       }
     },
@@ -472,15 +477,24 @@ export function useDownloadOperations({
     [deleteFile],
   );
 
+  /** Rejects when a video couldn't be deleted; its entry then stays. */
   const deleteAllFiles = useCallback(async () => {
     const allItems = getAllDownloadedItems();
+    const deleted: typeof allItems = [];
 
     for (const item of allItems) {
       try {
         deleteAllAssociatedFiles(item);
+        deleted.push(item);
       } catch (error) {
         console.error("Failed to delete file:", error);
       }
+    }
+
+    if (deleted.length < allItems.length) {
+      for (const item of deleted) removeDownloadedItem(item.item?.Id ?? "");
+      onDataChange?.();
+      throw new Error("download_delete_incomplete");
     }
 
     clearAllDownloadedItems();
@@ -488,6 +502,7 @@ export function useDownloadOperations({
     onDataChange?.();
   }, [t, onDataChange]);
 
+  /** Rejects when a video couldn't be deleted; its entry then stays. */
   const deleteFileByType = useCallback(
     async (itemType: string) => {
       const allItems = getAllDownloadedItems();
@@ -504,10 +519,12 @@ export function useDownloadOperations({
         `[DELETE] Deleting ${itemsToDelete.length} items of type: ${itemType}`,
       );
 
+      let deleted = 0;
       for (const item of itemsToDelete) {
         try {
           deleteAllAssociatedFiles(item);
           removeDownloadedItem(item.item.Id || "");
+          deleted++;
         } catch (error) {
           console.error(
             `Failed to delete ${itemType} file ${item.item.Name}:`,
@@ -523,15 +540,20 @@ export function useDownloadOperations({
             ? t("common.episodes")
             : itemType;
 
-      toast.success(
-        t("home.downloads.toasts.files_deleted_by_type", {
-          count: itemsToDelete.length,
-          type: itemLabel,
-          defaultValue: `${itemsToDelete.length} ${itemLabel} deleted`,
-        }),
-      );
+      if (deleted > 0) {
+        toast.success(
+          t("home.downloads.toasts.files_deleted_by_type", {
+            count: deleted,
+            type: itemLabel,
+            defaultValue: `${deleted} ${itemLabel} deleted`,
+          }),
+        );
+      }
 
       onDataChange?.();
+      if (deleted < itemsToDelete.length) {
+        throw new Error("download_delete_incomplete");
+      }
     },
     [t, onDataChange],
   );
