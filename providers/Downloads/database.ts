@@ -263,7 +263,8 @@ export function removeDownloadedItem(id: string): DownloadedItem | undefined {
 }
 
 /**
- * Update a downloaded item in the database
+ * Update a downloaded item in the database. Never adds one: an item deleted in
+ * the meantime stays deleted.
  */
 export function updateDownloadedItem(
   _id: string,
@@ -273,7 +274,7 @@ export function updateDownloadedItem(
   const baseItem = updatedItem.item;
 
   if (baseItem.Type === "Movie" && baseItem.Id) {
-    db.movies[baseItem.Id] = updatedItem;
+    if (db.movies[baseItem.Id]) db.movies[baseItem.Id] = updatedItem;
   } else if (
     baseItem.Type === "Episode" &&
     baseItem.SeriesId &&
