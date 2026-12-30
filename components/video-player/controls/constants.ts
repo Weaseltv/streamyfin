@@ -17,6 +17,9 @@ export const CONTROLS_CONSTANTS = {
   // Progress ticks arrive at most once per second, so the last one before EOF
   // can land anywhere inside the final second — 1.5s guarantees it's caught.
   STILL_WATCHING_EOF_WINDOW_MS: 1500,
+  // A file can end a little before the runtime the server knows. The Android
+  // player takes the last two seconds for a natural end too.
+  COUNTDOWN_EOF_WINDOW_MS: 2000,
 } as const;
 
 export const ICON_SIZES = {

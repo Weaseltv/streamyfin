@@ -19,6 +19,8 @@ interface Props {
   hasContentAfterCredits: boolean;
   willShowNextEpisode: boolean;
   showNextEpisode: boolean;
+  /** The video stands still, so the countdown does too. */
+  nextEpisodeWaits: boolean;
   skipIntro: () => void;
   skipCredit: () => void;
   onNextEpisodeFinish: () => void;
@@ -72,6 +74,7 @@ export const SkipSegmentOverlay: FC<Props> = ({
   hasContentAfterCredits,
   willShowNextEpisode,
   showNextEpisode,
+  nextEpisodeWaits,
   skipIntro,
   skipCredit,
   onNextEpisodeFinish,
@@ -140,6 +143,7 @@ export const SkipSegmentOverlay: FC<Props> = ({
           exact position and can never overlap them. */}
       <NextEpisodeCountDownButton
         show={showNextEpisode}
+        waits={nextEpisodeWaits}
         onFinish={onNextEpisodeFinish}
         onPress={onNextEpisodePress}
       />
