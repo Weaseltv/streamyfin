@@ -35,7 +35,7 @@ import {
   writeJournal,
 } from "@/utils/requestStatus/journal";
 import {
-  readUpdatesEnabled,
+  useUpdatesEnabled,
   writeUpdatesEnabled,
 } from "@/utils/requestStatus/native/runtime";
 import { accountKey } from "@/utils/requestStatus/session";
@@ -52,17 +52,12 @@ function RequestNotificationsControls() {
   const jellyseerrServerUrl = useSetting("jellyseerrServerUrl");
   const permission = useAtomValue(notificationPermissionAtom);
   const account = accountKey(user?.Id, jellyseerrServerUrl);
-  const [updatesEnabled, setLocal] = useState(() =>
-    readUpdatesEnabled(account),
-  );
-
-  useEffect(() => setLocal(readUpdatesEnabled(account)), [account]);
+  const updatesEnabled = useUpdatesEnabled(account);
 
   const setUpdatesEnabled = useCallback(
     (next: boolean) => {
       if (!account) return;
       writeUpdatesEnabled(account, next);
-      setLocal(next);
       // Off turns pending updates into acknowledged ones; the badge still counts.
       store.set(requestQueueAtom, (q) => {
         if (!q.verified || !q.scopeKey) return q;
