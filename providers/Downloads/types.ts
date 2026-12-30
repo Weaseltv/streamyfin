@@ -1,6 +1,7 @@
 import type {
   BaseItemDto,
   MediaSourceInfo,
+  UserItemDataDto,
 } from "@jellyfin/sdk/lib/generated-client/models";
 import { Bitrate } from "@/components/BitrateSelector";
 
@@ -58,6 +59,10 @@ export interface DownloadedItem {
   creditSegments?: MediaTimeSegment[];
   /** The user data for the item. */
   userData: UserData;
+  /** The person whose watched mark and position `item.UserData` holds. */
+  progressUserId?: string;
+  /** Watched marks and positions of everyone else on this phone, by user ID. */
+  otherProgress?: Record<string, UserItemDataDto | null | undefined>;
 }
 /**
  * Represents a downloaded Season, containing a map of its episodes.

@@ -28,6 +28,7 @@ import {
   clearAllDownloadedItems,
   getAllDownloadedItems,
   getDownloadedItemById,
+  getDownloadsUser,
   removeDownloadedItem,
 } from "../database";
 import {
@@ -311,6 +312,7 @@ export function useDownloadOperations({
           creditSegments: assets.creditSegments,
           audioStreamIndex,
           subtitleStreamIndex,
+          progressUserId: getDownloadsUser(),
           activityMetadata,
         });
         writeInfoLog("Download preparation", {

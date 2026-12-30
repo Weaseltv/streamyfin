@@ -46,6 +46,8 @@ export interface PendingDownload {
   creditSegments?: MediaTimeSegment[];
   audioStreamIndex?: number;
   subtitleStreamIndex?: number;
+  /** Who started it; `item.UserData` is their watched mark and position. */
+  progressUserId?: string;
   /** Metadata originally handed to native; reused when re-enqueueing after a relaunch. */
   activityMetadata?: DownloadActivityMetadata;
 }
@@ -179,6 +181,7 @@ export function finalizePendingDownload(
       subtitleStreamIndex: record.subtitleStreamIndex ?? -1,
       isTranscoded: isTranscoded ?? !!record.mediaSource.TranscodingUrl,
     },
+    progressUserId: record.progressUserId,
   };
 
   addDownloadedItem(downloadedItem);

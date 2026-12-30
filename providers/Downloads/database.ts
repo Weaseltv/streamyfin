@@ -25,6 +25,77 @@ let itemsCacheVersion = -1;
 let itemIndex: Map<string, DownloadedItem> | null = null;
 let indexCacheVersion = -1;
 
+/** Whose watched marks and positions the downloads show. */
+let downloadsUserId: string | undefined;
+/** The person `cachedDb` was last prepared for. */
+let cachedDbUserId: string | undefined;
+
+/**
+ * Everyone on the phone shares the downloads, but not what they have watched.
+ * Call this when another profile opens.
+ */
+export function setDownloadsUser(userId: string | undefined): void {
+  if (downloadsUserId === userId) return;
+  downloadsUserId = userId;
+  cachedDbUserId = undefined;
+  cachedItems = null;
+  itemIndex = null;
+  cacheVersion++;
+}
+
+export function getDownloadsUser(): string | undefined {
+  return downloadsUserId;
+}
+
+/** The download with this person's watched mark and position in `item.UserData`. */
+function withProgressOf(
+  userId: string | undefined,
+  download: DownloadedItem,
+): DownloadedItem {
+  const owner = download.progressUserId;
+  if (!userId || owner === userId) return download;
+  // Saved before the app kept people apart. It was last synced with the person
+  // who was signed in, so it is theirs.
+  if (!owner) return { ...download, progressUserId: userId };
+  const { [userId]: progress, ...others } = download.otherProgress ?? {};
+  return {
+    ...download,
+    item: {
+      ...download.item,
+      UserData: progress ?? {
+        Played: false,
+        PlaybackPositionTicks: 0,
+        PlayedPercentage: 0,
+      },
+    },
+    progressUserId: userId,
+    otherProgress: { ...others, [owner]: download.item.UserData },
+  };
+}
+
+function showProgressOf(userId: string, db: DownloadsDatabase): void {
+  const groups = [
+    db.movies,
+    db.other ?? {},
+    ...Object.values(db.series).flatMap((series) =>
+      Object.values(series.seasons).map((season) => season.episodes),
+    ),
+  ];
+  let changed = false;
+  for (const group of groups) {
+    for (const [key, download] of Object.entries(group)) {
+      group[key] = withProgressOf(userId, download);
+      if (group[key] !== download) changed = true;
+    }
+  }
+  if (!changed) return;
+  try {
+    storage.set(DOWNLOADS_DATABASE_KEY, JSON.stringify(db));
+  } catch {
+    // Nothing is lost: the stored list still says whose progress it holds.
+  }
+}
+
 /** Unsure (an unreadable path) counts as still there. */
 function videoIsMissing(item: DownloadedItem): boolean {
   try {
@@ -62,21 +133,19 @@ function readStoredDatabase(file: string): DownloadsDatabase {
  * saveDownloadsDatabase() runs and the derived caches stay consistent.
  */
 export function getDownloadsDatabase(): DownloadsDatabase {
-  // Return cached database if available
-  if (cachedDb !== null) {
-    return cachedDb;
+  if (cachedDb === null) {
+    // Parse from storage and cache the result
+    const file = storage.getString(DOWNLOADS_DATABASE_KEY);
+    cachedDb = file
+      ? readStoredDatabase(file)
+      : { movies: {}, series: {}, other: {} };
+    cachedDbUserId = undefined;
   }
-
-  // Parse from storage and cache the result
-  const file = storage.getString(DOWNLOADS_DATABASE_KEY);
-  if (file) {
-    cachedDb = readStoredDatabase(file);
-    return cachedDb;
+  if (downloadsUserId && cachedDbUserId !== downloadsUserId) {
+    showProgressOf(downloadsUserId, cachedDb);
+    cachedDbUserId = downloadsUserId;
   }
-
-  const emptyDb = { movies: {}, series: {}, other: {} };
-  cachedDb = emptyDb;
-  return emptyDb;
+  return cachedDb;
 }
 
 /**
@@ -175,8 +244,9 @@ function storedEpisodeKey(
 /**
  * Add a downloaded item to the database
  */
-export function addDownloadedItem(item: DownloadedItem): void {
+export function addDownloadedItem(newItem: DownloadedItem): void {
   const db = getDownloadsDatabase();
+  const item = withProgressOf(downloadsUserId, newItem);
   const baseItem = item.item;
 
   if (baseItem.Type === "Movie" && baseItem.Id) {
@@ -286,9 +356,10 @@ export function removeDownloadedItem(id: string): DownloadedItem | undefined {
  */
 export function updateDownloadedItem(
   _id: string,
-  updatedItem: DownloadedItem,
+  changedItem: DownloadedItem,
 ): void {
   const db = getDownloadsDatabase();
+  const updatedItem = withProgressOf(downloadsUserId, changedItem);
   const baseItem = updatedItem.item;
 
   if (baseItem.Type === "Movie" && baseItem.Id) {

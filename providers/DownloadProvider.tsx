@@ -14,10 +14,12 @@ import { Platform } from "react-native";
 import { useHaptic } from "@/hooks/useHaptic";
 import { useSetting } from "@/utils/atoms/settings";
 import { isPhoneKid } from "@/utils/profiles/phoneProfiles";
+import { store } from "@/utils/store";
 import {
   getAllDownloadedItems,
   getDownloadedItemById,
   getDownloadsDatabase,
+  setDownloadsUser,
   updateDownloadedItem,
 } from "./Downloads/database";
 import { getDownloadedItemSize } from "./Downloads/fileOperations";
@@ -41,6 +43,11 @@ const APP_CACHE_DOWNLOAD_DIRECTORY = new Directory(
 
 export const hasProcessesAtom = atom((get) => get(processesAtom).length > 0);
 export const downloadsRefreshAtom = atom<number>(0);
+
+// Runs as soon as another profile opens, before any screen reads the downloads
+const followProfile = () => setDownloadsUser(store.get(userAtom)?.Id);
+followProfile();
+store.sub(userAtom, followProfile);
 
 const DownloadContext = createContext<ReturnType<
   typeof useDownloadProvider
