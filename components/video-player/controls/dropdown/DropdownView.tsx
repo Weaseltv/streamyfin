@@ -45,26 +45,20 @@ const DropdownView = ({
   showTechnicalInfo = false,
   onToggleTechnicalInfo,
 }: DropdownViewProps) => {
-  const { subtitleTracks, audioTracks } = useVideoContext();
+  const { subtitleTracks, audioTracks, getPositionTicks } = useVideoContext();
   const { item, mediaSource } = usePlayerContext();
   const { settings, updateSettings } = useSettings();
   const router = useRouter();
   const isOffline = useOfflineMode();
   const { t } = useTranslation();
 
-  const { subtitleIndex, audioIndex, bitrateValue, playbackPosition } =
-    useLocalSearchParams<{
-      itemId: string;
-      audioIndex: string;
-      subtitleIndex: string;
-      mediaSourceId: string;
-      bitrateValue: string;
-      playbackPosition: string;
-    }>();
-
-  // Use ref to track playbackPosition without causing re-renders
-  const playbackPositionRef = useRef(playbackPosition);
-  playbackPositionRef.current = playbackPosition;
+  const { subtitleIndex, audioIndex, bitrateValue } = useLocalSearchParams<{
+    itemId: string;
+    audioIndex: string;
+    subtitleIndex: string;
+    mediaSourceId: string;
+    bitrateValue: string;
+  }>();
 
   // Stabilize IDs to prevent unnecessary recalculations
   const itemIdRef = useRef(item.Id);
@@ -80,11 +74,11 @@ const DropdownView = ({
         subtitleIndex: subtitleIndex?.toString() ?? "",
         mediaSourceId: mediaSourceIdRef.current ?? "",
         bitrateValue: bitrate.toString(),
-        playbackPosition: playbackPositionRef.current,
+        playbackPosition: `${getPositionTicks()}`,
       }).toString();
       router.replace(`player/direct-player?${queryParams}` as any);
     },
-    [audioIndex, subtitleIndex, router],
+    [audioIndex, subtitleIndex, router, getPositionTicks],
   );
 
   // Create stable identifiers for tracks
