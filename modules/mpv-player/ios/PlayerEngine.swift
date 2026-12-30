@@ -524,7 +524,7 @@ final class MPVPlayerEngine: NSObject {
 // MARK: - MPVLayerRendererDelegate
 
 extension MPVPlayerEngine: MPVLayerRendererDelegate {
-	func renderer(_: MPVLayerRenderer, didUpdatePosition position: Double, duration: Double, cacheSeconds: Double) {
+	func renderer(_ renderer: MPVLayerRenderer, didUpdatePosition position: Double, duration: Double, cacheSeconds: Double) {
 		// mpv reports 0/0 while a stream is stuck loading. Caching that as the
 		// position is what the dismiss report would send to the server, and
 		// it wiped the saved resume point. Live streams have no duration but
@@ -533,8 +533,9 @@ extension MPVPlayerEngine: MPVLayerRendererDelegate {
 		cachedPosition = position
 		cachedDuration = duration
 
+		let load = renderer.currentLoad
 		DispatchQueue.main.async { [weak self] in
-			guard let self else { return }
+			guard let self, renderer.isCurrentLoad(load) else { return }
 
 			if self.pipController?.isPictureInPictureActive == true {
 				self.pipController?.setCurrentTimeFromSeconds(position, duration: duration)
@@ -592,18 +593,20 @@ extension MPVPlayerEngine: MPVLayerRendererDelegate {
 		syncNowPlaying(isPlaying: intendedPlayState)
 	}
 
-	func rendererDidReachEnd(_: MPVLayerRenderer) {
+	func rendererDidReachEnd(_ renderer: MPVLayerRenderer) {
+		let load = renderer.currentLoad
 		DispatchQueue.main.async { [weak self] in
-			guard let self else { return }
+			guard let self, renderer.isCurrentLoad(load) else { return }
 			self.delegate?.engineDidReachEnd(self)
 		}
 	}
 
-	func renderer(_: MPVLayerRenderer, didFailWith failure: MPVPlaybackFailure) {
+	func renderer(_ renderer: MPVLayerRenderer, didFailWith failure: MPVPlaybackFailure) {
 		// Already on main (the renderer hops before calling), but the engine
 		// contract promises main-thread delivery for every callback.
+		let load = renderer.currentLoad
 		DispatchQueue.main.async { [weak self] in
-			guard let self else { return }
+			guard let self, renderer.isCurrentLoad(load) else { return }
 			self.delegate?.engine(self, didFailWith: failure)
 		}
 	}
