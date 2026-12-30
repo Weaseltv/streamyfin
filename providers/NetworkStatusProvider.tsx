@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -107,13 +108,23 @@ export function NetworkStatusProvider({ children }: { children: ReactNode }) {
   const wasServerConnected = useRef<boolean | null>(null);
   const lastHeadersVersionRef = useRef(customHeadersVersion);
 
+  const basePath = api?.basePath;
+  const basePathRef = useRef(basePath);
+  useLayoutEffect(() => {
+    basePathRef.current = basePath;
+  }, [basePath]);
+
   const validateConnection = useCallback(
     async (force = false) => {
-      if (!api?.basePath) return false;
+      if (!basePath) return false;
+      // An answer about an address the app has left says nothing about this one
+      const setAnswer = (reachable: boolean) => {
+        if (basePathRef.current === basePath) setServerConnected(reachable);
+      };
       // Skip startup /System/Info/Public when JellyfinProvider just succeeded
       // on a live getCurrentUser within the last 10 seconds.
-      if (!force && wasServerRecentlyConfirmed(api.basePath, 10_000)) {
-        setServerConnected(true);
+      if (!force && wasServerRecentlyConfirmed(basePath, 10_000)) {
+        setAnswer(true);
         return true;
       }
       // If JellyfinProvider's startup getCurrentUser validation is already in
@@ -121,20 +132,20 @@ export function NetworkStatusProvider({ children }: { children: ReactNode }) {
       // /System/Info/Public probe. If it fails or times out, fall through to
       // checkApiReachable so offline detection is never weakened.
       if (!force) {
-        const inflight = getInflightServerValidation(api.basePath);
+        const inflight = getInflightServerValidation(basePath);
         if (inflight) {
           const validated = await waitForInflightValidation(inflight);
           if (validated) {
-            setServerConnected(true);
+            setAnswer(true);
             return true;
           }
         }
       }
-      const reachable = await checkApiReachable(api.basePath);
-      setServerConnected(reachable);
+      const reachable = await checkApiReachable(basePath);
+      setAnswer(reachable);
       return reachable;
     },
-    [api?.basePath],
+    [basePath],
   );
 
   const retryCheck = useCallback(async () => {
