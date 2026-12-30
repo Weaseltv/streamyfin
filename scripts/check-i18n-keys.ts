@@ -109,21 +109,25 @@ const globMatch = (key: string, pattern: string): boolean => {
   return key === pattern;
 };
 
-const walk = (dir: string, files: string[] = []): string[] => {
-  let entries: string[];
+// Keys used in a file we can't see look unused, and --fix-unused would delete
+// them. Only a path that doesn't exist may be skipped; anything else stops the run.
+const readable = <T>(path: string, read: (path: string) => T): T | null => {
   try {
-    entries = readdirSync(dir);
-  } catch {
-    return files;
+    return read(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    console.error(
+      `Can't read ${relative(ROOT, path) || "."}, so which keys are used is unknown. Nothing was changed.\n${error}`,
+    );
+    process.exit(1);
   }
-  for (const name of entries) {
+};
+
+const walk = (dir: string, files: string[] = []): string[] => {
+  for (const name of readable(dir, (path) => readdirSync(path)) ?? []) {
     const full = join(dir, name);
-    let st: ReturnType<typeof statSync>;
-    try {
-      st = statSync(full);
-    } catch {
-      continue;
-    }
+    const st = readable(full, (path) => statSync(path));
+    if (!st) continue;
     if (st.isDirectory()) {
       if (
         config.excludeDirs.includes(name) ||
