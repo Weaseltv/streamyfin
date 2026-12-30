@@ -137,6 +137,12 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
      * the far-from-duration heuristic below can never see it.
      */
     private var openingFile: Boolean = false
+    /**
+     * From a load or a seek until its PLAYBACK_RESTART. Not the same as
+     * _isLoading, which ends when the file opens or stops buffering: a stream
+     * can open and then never deliver a frame.
+     */
+    private var waitingForPicture: Boolean = false
 
     // Start watchdog. mpv never reports an error for a stream that keeps
     // answering but never yields media (Jellyfin returning HTTP 500 for every
@@ -147,7 +153,8 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
     // produce its first segment.
     private val startWatchdog = Runnable {
         runCommand("watchdog") {
-            if (!isRunning || !_isLoading) return@runCommand
+            if (!isRunning || !(waitingForPicture || _isLoading)) return@runCommand
+            waitingForPicture = false
             _isLoading = false
             _isSeeking = false
             expectingEndFile = true
@@ -815,6 +822,7 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
         invalidateTrackCaches()
 
         _isLoading = true
+        waitingForPicture = true
         isReadyToSeek = false
         // The stop below makes mpv emit END_FILE for whatever was playing.
         expectingEndFile = true
@@ -1292,7 +1300,7 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
                     _isPaused = value
                     // A user pause is not a stall; re-arm on resume if the
                     // stream still has not produced anything.
-                    if (value) disarmStartWatchdog() else if (_isLoading) armStartWatchdog()
+                    if (value) disarmStartWatchdog() else if (waitingForPicture || _isLoading) armStartWatchdog()
                     notifyMain { delegate?.onPauseChanged(value) }
                 }
             }
@@ -1384,6 +1392,7 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
             MPVLib.MPV_EVENT_SEEK -> {
                 // Seek started - show loading indicator and enable immediate progress updates
                 _isSeeking = true
+                waitingForPicture = true
                 armStartWatchdog()
                 if (!_isLoading) {
                     _isLoading = true
@@ -1399,6 +1408,7 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
                 notifyMain { delegate?.onPauseChanged(_isPaused) }
                 // Video playback has started/restarted (including after seek)
                 disarmStartWatchdog()
+                waitingForPicture = false
                 _isSeeking = false
                 if (_isLoading) {
                     _isLoading = false
@@ -1406,7 +1416,12 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
                 }
             }
             MPVLib.MPV_EVENT_END_FILE -> {
-                disarmStartWatchdog()
+                // The end of the file load() replaced arrives after the new
+                // file's timeout has started, and must not stop it.
+                if (!expectingEndFile) {
+                    disarmStartWatchdog()
+                    waitingForPicture = false
+                }
                 // The pinned libmpv-android delivers event(int) with no
                 // end-file reason, so unlike iOS this cannot read
                 // MPV_END_FILE_REASON_ERROR. A file that ends while the
