@@ -22,7 +22,7 @@ import { Text } from "@/components/common/Text";
 import { getItemNavigation } from "@/components/common/TouchableItemRouter";
 import ActiveDownloads from "@/components/downloads/ActiveDownloads";
 import { MovieCard } from "@/components/downloads/MovieCard";
-import { SeriesHeader, sortEpisodes } from "@/components/downloads/SeriesCard";
+import { SeriesHeader } from "@/components/downloads/SeriesCard";
 import { NeonBoard } from "@/constants/Colors";
 import { glowRule, Scrims, Sizes } from "@/constants/neon";
 import useRouter from "@/hooks/useAppRouter";
@@ -36,6 +36,7 @@ import type { DownloadedItem } from "@/providers/Downloads/types";
 import { userAtom } from "@/providers/JellyfinProvider";
 import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
+import { buildDownloadRows, type DownloadRow } from "@/utils/downloadRows";
 import { countEpisodes } from "@/utils/episodes";
 import { writeToLog } from "@/utils/log";
 import { markNavTap, useNavTimingStage } from "@/utils/navTiming";
@@ -242,7 +243,11 @@ export default function DownloadsPage() {
           text: t("home.downloads.delete"),
           style: "destructive",
           onPress: async () => {
-            await deleteAllFiles();
+            try {
+              await deleteAllFiles();
+            } catch {
+              toast.error(t("home.settings.toasts.error_deleting_files"));
+            }
             setShowMigration(false);
           },
         },
@@ -258,9 +263,6 @@ export default function DownloadsPage() {
   );
   useNavTimingStage("downloads", "page", "full", downloadedFiles !== undefined);
 
-  // Single pass over completed downloads: partition into movies / series /
-  // other, accumulate total on-disk bytes for the header tally, and attach
-  // per-item `sizeBytes` to each row so MovieCard skips redundant lookups.
   const { rows, otherMedia, totalBytes, needsMigration } = useMemo(() => {
     const empty = {
       rows: [] as DownloadRow[],
@@ -271,90 +273,7 @@ export default function DownloadsPage() {
     if (!downloadedFiles?.length) return empty;
 
     try {
-      const movies: { item: BaseItemDto; sizeBytes: number }[] = [];
-      const seriesMap = new Map<
-        string,
-        { items: BaseItemDto[]; sizes: Map<BaseItemDto, number> }
-      >();
-      const other: DownloadedItem[] = [];
-      const otherSizes: number[] = [];
-      let total = 0;
-
-      for (const f of downloadedFiles) {
-        const sizeBytes = (f.videoFileSize || 0) + (f.trickPlayData?.size || 0);
-        total += sizeBytes;
-        const type = f.item.Type;
-        if (type === "Movie") {
-          movies.push({ item: f.item, sizeBytes });
-        } else if (type === "Episode") {
-          const seriesName = f.item.SeriesName!;
-          let group = seriesMap.get(seriesName);
-          if (!group) {
-            group = { items: [], sizes: new Map() };
-            seriesMap.set(seriesName, group);
-          }
-          group.items.push(f.item);
-          group.sizes.set(f.item, sizeBytes);
-        } else {
-          other.push(f);
-          otherSizes.push(sizeBytes);
-        }
-      }
-
-      const out: DownloadRow[] = [];
-      if (movies.length > 0) {
-        out.push({
-          kind: "heading",
-          key: "h-movies",
-          section: "movies",
-          count: movies.length,
-        });
-        for (const m of movies) {
-          out.push({
-            kind: "item",
-            key: `m-${m.item.Id}`,
-            item: m.item,
-            sizeBytes: m.sizeBytes,
-          });
-        }
-      }
-      for (const group of seriesMap.values()) {
-        const seriesKey =
-          group.items[0].SeriesId ?? group.items[0].SeriesName ?? "";
-        out.push({ kind: "series", key: `s-${seriesKey}`, items: group.items });
-        for (const ep of sortEpisodes(group.items)) {
-          out.push({
-            kind: "episode",
-            key: `e-${ep.Id}`,
-            item: ep,
-            sizeBytes: group.sizes.get(ep) ?? 0,
-          });
-        }
-      }
-      if (other.length > 0) {
-        out.push({
-          kind: "heading",
-          key: "h-other",
-          section: "other",
-          count: other.length,
-        });
-        for (let i = 0; i < other.length; i++) {
-          const o = other[i];
-          out.push({
-            kind: "item",
-            key: `o-${o.item.Id}`,
-            item: o.item,
-            sizeBytes: otherSizes[i],
-          });
-        }
-      }
-
-      return {
-        rows: out,
-        otherMedia: other,
-        totalBytes: total,
-        needsMigration: false,
-      };
+      return { ...buildDownloadRows(downloadedFiles), needsMigration: false };
     } catch {
       return { ...empty, needsMigration: true };
     }
@@ -652,12 +571,6 @@ export default function DownloadsPage() {
     </OfflineModeProvider>
   );
 }
-
-type DownloadRow =
-  | { kind: "heading"; key: string; section: "movies" | "other"; count: number }
-  | { kind: "item"; key: string; item: BaseItemDto; sizeBytes: number }
-  | { kind: "series"; key: string; items: BaseItemDto[] }
-  | { kind: "episode"; key: string; item: BaseItemDto; sizeBytes: number };
 
 const rowKey = (row: DownloadRow) => row.key;
 const rowType = (row: DownloadRow) => row.kind;

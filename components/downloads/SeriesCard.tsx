@@ -6,6 +6,7 @@ import { Pressable, View } from "react-native";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { MovieCard } from "@/components/downloads/MovieCard";
 import { NeonBoard } from "@/constants/Colors";
+import { sortEpisodes } from "@/utils/downloadRows";
 import { countEpisodes } from "@/utils/episodes";
 
 const _EPISODE_ROW = 44;
@@ -22,14 +23,6 @@ export const EpisodeRow: React.FC<{
 }> = memo(function EpisodeRow({ item, onPress, onLongPress }) {
   return <MovieCard item={item} onPress={onPress} onLongPress={onLongPress} />;
 });
-
-/** Season, then episode order for a series' downloaded episodes. */
-export const sortEpisodes = (items: BaseItemDto[]) =>
-  [...items].sort(
-    (a, b) =>
-      (a.ParentIndexNumber ?? 0) - (b.ParentIndexNumber ?? 0) ||
-      (a.IndexNumber ?? 0) - (b.IndexNumber ?? 0),
-  );
 
 /**
  * A downloaded series' header: the name on a yellow rule with

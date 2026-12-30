@@ -1344,6 +1344,26 @@ function runXcodeBuildCommand(
 }
 
 /**
+ * Refuses an output path that already holds something other than an iOS app.
+ * The simulator build replaces what is there, so a mistyped --output would
+ * erase an unrelated folder.
+ * @param outputPath - Where the simulator .app will be placed
+ * @throws Error if the path exists and is not an app bundle
+ */
+function assertReplaceableApp(outputPath: string): void {
+  if (!fs.existsSync(outputPath)) return;
+  if (
+    outputPath.endsWith(".app") &&
+    fs.existsSync(path.join(outputPath, "Info.plist"))
+  ) {
+    return;
+  }
+  throw new Error(
+    `Output already exists and is not an iOS app, so it won't be replaced: ${outputPath}`,
+  );
+}
+
+/**
  * Orchestrates the production build process (Archive -> Export IPA).
  * Handles both device (IPA) and simulator (.app) builds.
  * @param options - Build options
@@ -1385,6 +1405,12 @@ async function runProductionBuild(options: BuildOptions): Promise<void> {
     : "-project";
 
   if (options.simulator) {
+    const finalPath = sanitizePath(
+      options.output || path.join(outputDir, `${scheme}.app`),
+      options.projectRoot,
+    );
+    assertReplaceableApp(finalPath);
+
     // Simulator build - just build the .app
     log.step("Building for Simulator...");
 
@@ -1433,10 +1459,6 @@ async function runProductionBuild(options: BuildOptions): Promise<void> {
 
     if (appPath && fs.existsSync(appPath)) {
       // Copy to output location
-      const finalPath = sanitizePath(
-        options.output || path.join(outputDir, `${scheme}.app`),
-        options.projectRoot,
-      );
       if (fs.existsSync(finalPath)) {
         fs.rmSync(finalPath, { recursive: true });
       }
@@ -1556,42 +1578,39 @@ async function runProductionBuild(options: BuildOptions): Promise<void> {
       }
 
       const appPath = path.join(productsPath, appName);
-      const payloadDir = path.join(outputDir, "Payload");
       const ipaPath = sanitizePath(
         options.output || path.join(outputDir, `${scheme}.ipa`),
         options.projectRoot,
       );
 
-      // Clean up previous Payload directory if exists
-      if (fs.existsSync(payloadDir)) {
-        fs.rmSync(payloadDir, { recursive: true });
+      // Zip from a folder of our own: a Payload folder next to the output can
+      // be someone else's, or belong to another export running right now.
+      const stagingDir = fs.mkdtempSync(path.join(outputDir, ".ipa-"));
+      let zipResult: ReturnType<typeof spawnSync>;
+      try {
+        // Copy .app to Payload
+        log.info("Copying app to Payload folder...");
+        fs.cpSync(
+          sanitizePath(appPath),
+          path.join(stagingDir, "Payload", path.basename(appPath)),
+          {
+            recursive: true,
+          },
+        );
+
+        // Create IPA (zip the Payload folder)
+        log.info("Creating IPA...");
+        // Using /usr/bin/zip to ensure compatibility
+        const zipArgs = ["-r", "-y", ipaPath, "Payload"];
+
+        zipResult = spawnSync("zip", zipArgs, {
+          cwd: sanitizePath(stagingDir), // So Payload is at root of archive
+          stdio: options.verbose ? "inherit" : "pipe",
+          env: { ...process.env },
+        });
+      } finally {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
       }
-      fs.mkdirSync(payloadDir, { recursive: true });
-
-      // Copy .app to Payload
-      log.info("Copying app to Payload folder...");
-      fs.cpSync(
-        sanitizePath(appPath),
-        path.join(payloadDir, path.basename(appPath)),
-        {
-          recursive: true,
-        },
-      );
-
-      // Create IPA (zip the Payload folder)
-      log.info("Creating IPA...");
-      const safeOutputDir = sanitizePath(outputDir);
-      const safeIpaPath = ipaPath; // Already sanitized above
-
-      // Zip Payload directory to create IPA
-      // Using /usr/bin/zip to ensure compatibility
-      const zipArgs = ["-r", "-y", safeIpaPath, "Payload"];
-
-      const zipResult = spawnSync("zip", zipArgs, {
-        cwd: safeOutputDir, // Run zip from output dir so Payload is at root of archive
-        stdio: options.verbose ? "inherit" : "pipe",
-        env: { ...process.env },
-      });
 
       if (zipResult.status !== 0) {
         log.error("Failed to create IPA");
@@ -1600,9 +1619,6 @@ async function runProductionBuild(options: BuildOptions): Promise<void> {
         }
         process.exit(1);
       }
-
-      // Clean up Payload directory
-      fs.rmSync(payloadDir, { recursive: true });
 
       console.log("");
       log.success("Unsigned IPA created!");
