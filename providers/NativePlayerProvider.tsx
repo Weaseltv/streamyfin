@@ -602,7 +602,12 @@ const NativePlayerProviderInner: React.FC<{
   const beginSession = useCallback(
     async (
       req: PlayRequest,
-      options: { item?: BaseItemDto; replace: boolean },
+      options: {
+        item?: BaseItemDto;
+        replace: boolean;
+        /** The session this continues; it is pointless once that one is gone. */
+        from?: NativeSession;
+      },
     ): Promise<boolean> => {
       const currentSettings = settingsRef.current;
       if (!currentSettings) return false;
@@ -612,6 +617,7 @@ const NativePlayerProviderInner: React.FC<{
       const token = ++playRequestTokenRef.current;
       const isCurrent = () =>
         token === playRequestTokenRef.current &&
+        (!options.from || sessionRef.current === options.from) &&
         atomStore.get(apiAtom) === requestApi;
 
       const built = await buildNativePlayerConfig({
@@ -751,7 +757,12 @@ const NativePlayerProviderInner: React.FC<{
       // Present while a session is active (e.g. WS Play command) swaps in
       // place; beginSession closes the old server session once the new
       // stream is negotiated.
-      return beginSession(req, { replace: sessionRef.current !== null });
+      const presenting = beginSession(req, {
+        replace: sessionRef.current !== null,
+      });
+      const token = playRequestTokenRef.current;
+      // A newer choice took over: nothing is left to play in another player.
+      return (await presenting) || token !== playRequestTokenRef.current;
     },
     [beginSession],
   );
@@ -785,7 +796,11 @@ const NativePlayerProviderInner: React.FC<{
         playbackPositionTicks:
           overrides.positionTicks ?? msToTicks(session.positionMs),
       };
-      return beginSession(req, { item: session.item, replace: true });
+      return beginSession(req, {
+        item: session.item,
+        replace: true,
+        from: session,
+      });
     },
     [beginSession],
   );
@@ -822,6 +837,7 @@ const NativePlayerProviderInner: React.FC<{
       await beginSession(req, {
         item: session.offline ? target : undefined,
         replace: true,
+        from: session,
       });
     },
     [beginSession],
@@ -1473,6 +1489,9 @@ const NativePlayerProviderInner: React.FC<{
         const session = sessionRef.current;
         if (!session || session.awaitingLoad || !payload.itemId) return;
         session.positionMs = payload.positionSec * 1000;
+        // Counts from the tap: looking the episode up must not let it overtake
+        // a later choice.
+        const token = ++playRequestTokenRef.current;
         void (async () => {
           let target: BaseItemDto | undefined;
           if (session.offline) {
@@ -1484,7 +1503,8 @@ const NativePlayerProviderInner: React.FC<{
               .catch(() => null);
             target = res?.data;
           }
-          if (target) await playAdjacentItem(session, target);
+          if (target && token === playRequestTokenRef.current)
+            await playAdjacentItem(session, target);
         })();
       }),
 
