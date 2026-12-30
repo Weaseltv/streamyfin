@@ -255,10 +255,13 @@ export const Controls: FC<Props> = ({
     zIndex: 10,
   }));
 
-  // Initialize progress values - MPV uses milliseconds
+  // Initialize progress values - MPV uses milliseconds. After
+  // picture-in-picture these controls come back in the middle of a video: the
+  // player knows the position then, the item only where it was last saved.
   useEffect(() => {
     if (item) {
-      progress.value = ticksToMs(item?.UserData?.PlaybackPositionTicks);
+      if (progress.get() === 0)
+        progress.value = ticksToMs(item?.UserData?.PlaybackPositionTicks);
       max.value = ticksToMs(item.RunTimeTicks || 0);
     }
   }, [item, progress, max]);
