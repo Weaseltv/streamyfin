@@ -14,12 +14,12 @@ import {
 
 afterEach(closePlayer);
 
-const pick = async (label: string) => {
-  await tap(
-    shown.menus.subtitleTracks.find(
-      ({ name }: { name: string }) => name === label,
-    ).setTrack,
+const row = (label: string) =>
+  shown.menus.subtitleTracks.find(
+    ({ name }: { name: string }) => name === label,
   );
+const pick = async (label: string, from = row(label)) => {
+  await tap(from.setTrack);
   await pass(1);
 };
 
@@ -51,4 +51,11 @@ test("a lost subtitle file leaves the downloaded video as it is", async () => {
   expect(route.params.subtitleIndex).toBe("2");
   await pick("Disable");
   expect(route.params.subtitleIndex).toBe("-1");
+
+  // The Android menu keeps its rows for a while: this one is from before
+  // English was picked
+  const french = row("French");
+  await pick("English");
+  await pick("French", french);
+  expect(route.params.subtitleIndex).toBe("2");
 });

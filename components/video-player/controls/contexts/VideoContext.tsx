@@ -474,6 +474,8 @@ export const VideoProvider: React.FC<{
             router.setParams({ subtitleIndex: "-1" });
             return;
           }
+          // Not from this closure: a menu can keep its rows past a choice
+          const before = muteState.current.currentSubtitleIndex;
           router.setParams({ subtitleIndex: String(row.index) });
           const selectionSource = mediaSource;
           const selectionOwner = playerControls.getSubtitleSelectionOwner?.();
@@ -501,9 +503,7 @@ export const VideoProvider: React.FC<{
             // A download has no server to ask, and a reload would leave it for
             // the online version: stay with the subtitle on screen.
             if (offline) {
-              router.setParams({
-                subtitleIndex: String(currentSubtitleIndex),
-              });
+              router.setParams({ subtitleIndex: String(before) });
               return;
             }
             // Safety net: a menu-listed sub the player can't select (server-
