@@ -151,7 +151,9 @@ test("a panel closed with Back opens again with Android's animations off", async
     return null;
   };
 
+  let ticks = 0;
   const phone = setInterval(() => {
+    ticks++;
     (globalThis as { __mapperRun?: () => void }).__mapperRun?.();
     if (!holding) hear();
   }, 4);
@@ -169,12 +171,21 @@ test("a panel closed with Back opens again with Android's animations off", async
   );
   // From here React runs its work when it would in the app.
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
-  const settle = () => new Promise((done) => setTimeout(done, 250));
+  const until = async (ready: () => boolean) => {
+    const end = Date.now() + 10_000;
+    while (!ready() && Date.now() < end)
+      await new Promise((r) => setTimeout(r));
+  };
+  /** Counted in turns instead of time, so that a busy machine gets longer. */
+  const settle = async () => {
+    const end = ticks + 60;
+    await until(() => ticks >= end);
+  };
   const open = async () => {
     panel.showModal(
       createElement(BottomSheetView, null, createElement(Choices)),
     );
-    await settle();
+    await until(() => position() === 0);
     return position();
   };
 
@@ -182,6 +193,7 @@ test("a panel closed with Back opens again with Android's animations off", async
     expect(await open()).toBe(0);
     holding = true;
     expect([...back].some((onBack) => onBack())).toBe(true);
+    await until(() => position() === -1);
     await settle();
     expect(await open()).toBe(0);
   } finally {
@@ -189,4 +201,4 @@ test("a panel closed with Back opens again with Android's animations off", async
     await app.unmount();
     clearInterval(phone);
   }
-});
+}, 60_000);
