@@ -173,6 +173,7 @@
     "unrs-resolver"
   ],
   "patchedDependencies": {
+    "@gorhom/bottom-sheet@5.2.14": "patches/@gorhom%2Fbottom-sheet@5.2.14.patch",
     "expo-modules-jsi@57.0.4": "patches/expo-modules-jsi@57.0.4.patch",
     "react-native-udp@4.1.7": "patches/react-native-udp@4.1.7.patch"
   }

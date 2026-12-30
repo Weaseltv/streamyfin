@@ -1,0 +1,23 @@
+diff --git a/src/components/bottomSheetModal/BottomSheetModal.tsx b/src/components/bottomSheetModal/BottomSheetModal.tsx
+index 2954b3f42..75882978c 100644
+--- a/src/components/bottomSheetModal/BottomSheetModal.tsx
++++ b/src/components/bottomSheetModal/BottomSheetModal.tsx
+@@ -374,6 +374,9 @@ function BottomSheetModalComponent<T = never>(
+       }
+ 
+       if (statusRef.current === MODAL_STATUS.INITIAL) {
++        // A render that was still on its way when the sheet was dismissed can
++        // have put it back in the portal, where no `present()` would open it.
++        unmountPortal(key);
+         return;
+       }
+ 
+@@ -394,7 +397,7 @@ function BottomSheetModalComponent<T = never>(
+       willUnmountSheet(key);
+       bottomSheetRef.current?.close();
+     },
+-    [key, unmount, willUnmountSheet]
++    [key, unmount, unmountPortal, willUnmountSheet]
+   );
+   const handlePortalRender = useCallback(function handlePortalRender(
+     render: () => void
