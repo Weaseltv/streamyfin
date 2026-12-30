@@ -1,3 +1,4 @@
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { getItemsApi, getUserLibraryApi } from "@jellyfin/sdk/lib/utils/api";
 import { AxiosError } from "axios";
 import { useAtomValue } from "jotai";
@@ -30,12 +31,9 @@ export const useTwoWaySync = () => {
       return false;
     }
 
-    const localItem = getDownloadedItemById(itemId);
-    if (!localItem) return false;
+    if (!getDownloadedItemById(itemId)) return false;
 
-    const fetchRemoteItem = async (): Promise<
-      (typeof localItem)["item"] | undefined
-    > => {
+    const fetchRemoteItem = async (): Promise<BaseItemDto | undefined> => {
       try {
         return (
           await getUserLibraryApi(api).getItem(
@@ -56,7 +54,10 @@ export const useTwoWaySync = () => {
       }
     };
     const remoteItem = await fetchRemoteItem();
-    if (!remoteItem) return false;
+    // Read only now: the download may have been deleted, downloaded again or
+    // watched further while the server answered.
+    const localItem = getDownloadedItemById(itemId);
+    if (!remoteItem || !localItem) return false;
 
     const localLastPlayed = localItem.item.UserData?.LastPlayedDate
       ? new Date(localItem.item.UserData.LastPlayedDate)

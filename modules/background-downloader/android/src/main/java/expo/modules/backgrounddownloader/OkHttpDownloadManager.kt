@@ -79,7 +79,7 @@ class OkHttpDownloadManager {
     }
   }
 
-  /** Thrown for failures a retry cannot fix (HTTP 4xx, disk). */
+  /** Thrown for failures a retry cannot fix (HTTP 4xx, not a video, disk). */
   private class PermanentFailure(message: String) : IOException(message)
 
   fun startDownload(
@@ -220,6 +220,9 @@ class OkHttpDownloadManager {
           throw IOException("Range not satisfiable")
         }
         response.isSuccessful -> {
+          // Before anything on disk is touched: a part we could still resume
+          // is worth more than a sign-in page.
+          rejectNonMedia(response)
           // A full body: the first attempt, a changed file (If-Range failed)
           // or a server that ignores ranges. Start the part over.
           val total = response.body?.contentLength() ?: -1L
@@ -232,6 +235,21 @@ class OkHttpDownloadManager {
         }
         else -> throw IOException("HTTP error: ${response.code} ${response.message}")
       }
+    }
+  }
+
+  /**
+   * A 200 can be empty or a sign-in page; neither is a finished download.
+   * Same rules as `validateFinishedDownload` on iOS. Only HTML counts as a web
+   * page: subtitles can be XML, so `<?xml` alone must not be refused.
+   */
+  private fun rejectNonMedia(response: Response) {
+    val start = response.peekBody(512).bytes()
+    if (start.isEmpty()) throw PermanentFailure("Server returned an empty file")
+    val type = response.header("Content-Type").orEmpty().trim().lowercase()
+    val text = String(start, Charsets.UTF_8).removePrefix("\uFEFF").trim().lowercase()
+    if (type.startsWith("text/html") || text.startsWith("<!doctype html") || text.startsWith("<html")) {
+      throw PermanentFailure("Server returned a web page instead of media")
     }
   }
 
