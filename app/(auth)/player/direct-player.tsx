@@ -902,6 +902,7 @@ export default function DirectPlayerPage() {
   const onProgress = useCallback(
     async (data: { nativeEvent: MpvOnProgressEventPayload }) => {
       if (isSeeking.get() || isPlaybackStoppedRef.current) return;
+      sleepTimer.check();
 
       // An in-place episode switch clears the stream and resets the position
       // while MPV can still emit one last tick for the previous episode.
@@ -959,6 +960,7 @@ export default function DirectPlayerPage() {
       stream,
       isSeeking,
       isBuffering,
+      sleepTimer.check,
     ],
   );
 
