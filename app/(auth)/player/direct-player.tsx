@@ -25,6 +25,7 @@ import { Button } from "@/components/Button";
 import { Text } from "@/components/common/Text";
 import { Loader } from "@/components/Loader";
 import { keepAudioAdjustmentsForReload } from "@/components/video-player/controls/android/usePlayerAudioAdjustments";
+import { useSleepTimer } from "@/components/video-player/controls/android/useSleepTimer";
 import { Controls } from "@/components/video-player/controls/Controls";
 import { Controls as TVControls } from "@/components/video-player/controls/Controls.tv";
 import { PlayerProvider } from "@/components/video-player/controls/contexts/PlayerContext";
@@ -116,6 +117,7 @@ export default function DirectPlayerPage() {
   }, []);
   const [showControls, _setShowControls] = useState(true);
   const [isPipMode, setIsPipMode] = useState(false);
+  const sleepTimer = useSleepTimer();
   const [aspectRatio] = useState<"default" | "16:9" | "4:3" | "1:1" | "21:9">(
     "default",
   );
@@ -1919,6 +1921,7 @@ export default function DirectPlayerPage() {
                   getTechnicalInfo={getTechnicalInfo}
                   playMethod={playMethod}
                   transcodeReasons={transcodeReasons}
+                  sleepTimer={sleepTimer}
                 />
               ))}
           </View>
