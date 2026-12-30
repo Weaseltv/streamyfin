@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { AppState, Platform } from "react-native";
@@ -101,9 +102,14 @@ export function WifiSsidProvider({ children }: Props): React.ReactElement {
     return () => listener.remove();
   }, [setAnyLocalNetworkEnabled]);
 
+  // Counts what the phone said about its network, so that a slow answer can't
+  // undo something newer.
+  const newestRef = useRef(0);
   const fetchSSID = useCallback(async () => {
     if (Platform.isTV) return;
+    const sample = ++newestRef.current;
     const result = await getSSID();
+    if (sample !== newestRef.current) return;
     setSSID(result.ssid);
     setConnectedToWifi(result.connectedToWifi);
   }, []);
@@ -171,6 +177,7 @@ export function WifiSsidProvider({ children }: Props): React.ReactElement {
       if (state.type === "wifi") {
         void fetchSSID();
       } else {
+        newestRef.current++;
         setSSID(null);
         setConnectedToWifi(false);
       }
