@@ -41,11 +41,13 @@ export function buildDownloadRows(downloadedFiles: DownloadedItem[]): {
     if (type === "Movie") {
       movies.push({ item: f.item, sizeBytes });
     } else if (type === "Episode") {
-      const seriesName = f.item.SeriesName!;
-      let group = seriesMap.get(seriesName);
+      // Different shows can share a name, and deleting from a header deletes
+      // its whole group. Without a show ID, an episode stands on its own.
+      const seriesKey = f.item.SeriesId ?? `episode-${f.item.Id}`;
+      let group = seriesMap.get(seriesKey);
       if (!group) {
         group = { items: [], sizes: new Map() };
-        seriesMap.set(seriesName, group);
+        seriesMap.set(seriesKey, group);
       }
       group.items.push(f.item);
       group.sizes.set(f.item, sizeBytes);
@@ -72,9 +74,7 @@ export function buildDownloadRows(downloadedFiles: DownloadedItem[]): {
       });
     }
   }
-  for (const group of seriesMap.values()) {
-    const seriesKey =
-      group.items[0].SeriesId ?? group.items[0].SeriesName ?? "";
+  for (const [seriesKey, group] of seriesMap) {
     out.push({ kind: "series", key: `s-${seriesKey}`, items: group.items });
     for (const ep of sortEpisodes(group.items)) {
       out.push({
