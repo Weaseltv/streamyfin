@@ -12,6 +12,7 @@ import type {
 import { filePathToUri } from "./utils";
 
 const DOWNLOADS_DATABASE_KEY = "downloads.v2.json";
+const OLD_DOWNLOADS_USER_KEY = "downloads.oldProgressUserId";
 
 // Performance optimization: Cache the parsed database to avoid repeated JSON.parse calls
 let cachedDb: DownloadsDatabase | null = null;
@@ -29,6 +30,26 @@ let indexCacheVersion = -1;
 let downloadsUserId: string | undefined;
 /** The person `cachedDb` was last prepared for. */
 let cachedDbUserId: string | undefined;
+
+/**
+ * Whose progress the downloads from before the app kept people apart hold: the
+ * last person signed in, because that version synced them with that person.
+ * Read as the app starts, since asking who's watching signs that person out.
+ */
+const oldDownloadsUserId = ((): string | undefined => {
+  let userId: string | undefined;
+  try {
+    userId = storage.getString(OLD_DOWNLOADS_USER_KEY);
+    const lastUser = userId ? undefined : storage.getString("user");
+    if (lastUser) {
+      userId = JSON.parse(lastUser).Id;
+      if (userId) storage.set(OLD_DOWNLOADS_USER_KEY, userId);
+    }
+  } catch {
+    // The storage is full or the last user unreadable: go by what was read.
+  }
+  return userId;
+})();
 
 /**
  * Everyone on the phone shares the downloads, but not what they have watched.
@@ -52,11 +73,9 @@ function withProgressOf(
   userId: string | undefined,
   download: DownloadedItem,
 ): DownloadedItem {
-  const owner = download.progressUserId;
-  if (!userId || owner === userId) return download;
-  // Saved before the app kept people apart. It was last synced with the person
-  // who was signed in, so it is theirs.
-  if (!owner) return { ...download, progressUserId: userId };
+  if (!userId || download.progressUserId === userId) return download;
+  const owner = download.progressUserId ?? oldDownloadsUserId;
+  if (owner === userId) return { ...download, progressUserId: userId };
   const { [userId]: progress, ...others } = download.otherProgress ?? {};
   return {
     ...download,
@@ -69,7 +88,9 @@ function withProgressOf(
       },
     },
     progressUserId: userId,
-    otherProgress: { ...others, [owner]: download.item.UserData },
+    otherProgress: owner
+      ? { ...others, [owner]: download.item.UserData }
+      : others,
   };
 }
 

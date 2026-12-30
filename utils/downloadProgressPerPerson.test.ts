@@ -173,13 +173,48 @@ test("a download that finishes in the next profile keeps its position for who st
   expect(position()).toBe(10);
 });
 
-test("downloads from an older app version stay with the person signed in, also after a restart", () => {
-  downloads.setDownloadsUser(undefined);
-  downloads.clearAllDownloadedItems();
-  downloads.addDownloadedItem(movie(watched(10, 10)));
-  openProfile("anna");
-  expect(position()).toBe(10);
-  // What the next start of the app finds
-  const file = JSON.parse(stored.get("downloads.v2.json")!);
-  expect(file.movies.movie.progressUserId).toBe("anna");
+/** The phone right after an update from a version that kept one position. */
+function updateFromOldVersion(lastPerson?: string) {
+  stored.clear();
+  stored.set(
+    "downloads.v2.json",
+    JSON.stringify({ movies: { movie: movie(watched(30, 30)) }, series: {} }),
+  );
+  if (lastPerson) stored.set("user", JSON.stringify({ Id: lastPerson }));
+}
+
+let starts = 0;
+/** Starts the app, which signs out to ask who's watching. */
+async function start() {
+  const app: typeof downloads = await import(
+    `@/providers/Downloads/database?person=${starts++}`
+  );
+  stored.delete("user");
+  return (person: string) => {
+    app.setDownloadsUser(person);
+    return app.getDownloadedItemById("movie")?.item.UserData
+      ?.PlaybackPositionTicks;
+  };
+}
+
+test("after an update, what the last person watched is theirs, whoever opens first", async () => {
+  updateFromOldVersion("anna");
+  const positionOf = await start();
+  expect(positionOf("ben")).toBe(0);
+  expect(positionOf("anna")).toBe(30);
+  // And after a restart
+  expect((await start())("anna")).toBe(30);
+});
+
+test("after an update, the last person is remembered when nobody opened a profile at the first start", async () => {
+  updateFromOldVersion("anna");
+  await start();
+  const positionOf = await start();
+  expect(positionOf("ben")).toBe(0);
+  expect(positionOf("anna")).toBe(30);
+});
+
+test("after an update, a position nobody can be matched to is given to no one", async () => {
+  updateFromOldVersion();
+  expect((await start())("ben")).toBe(0);
 });
