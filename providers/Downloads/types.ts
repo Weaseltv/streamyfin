@@ -63,8 +63,12 @@ export interface DownloadedItem {
  * Represents a downloaded Season, containing a map of its episodes.
  */
 export interface DownloadedSeason {
-  /** A map of episode numbers to their downloaded item data. */
-  episodes: Record<number, DownloadedItem>;
+  /**
+   * Downloaded episodes by episode number. When two episodes have the same
+   * number, the later one is stored under its item ID instead, so read the
+   * number from the item, never from the key.
+   */
+  episodes: Record<string, DownloadedItem>;
 }
 
 /**
@@ -74,13 +78,7 @@ export interface DownloadedSeries {
   /** The Jellyfin item DTO for the series. */
   seriesInfo: BaseItemDto;
   /** A map of season numbers to their downloaded season data. */
-  seasons: Record<
-    number,
-    {
-      /** A map of episode numbers to their downloaded episode data. */
-      episodes: Record<number, DownloadedItem>;
-    }
-  >;
+  seasons: Record<number, DownloadedSeason>;
 }
 
 /**
