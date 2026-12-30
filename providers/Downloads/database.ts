@@ -4,7 +4,11 @@ import { Platform } from "react-native";
 import { writeInfoLog } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
 import { withoutMissingVideos } from "./missingVideos";
-import type { DownloadedItem, DownloadsDatabase } from "./types";
+import type {
+  DownloadedItem,
+  DownloadedSeason,
+  DownloadsDatabase,
+} from "./types";
 import { filePathToUri } from "./utils";
 
 const DOWNLOADS_DATABASE_KEY = "downloads.v2.json";
@@ -158,6 +162,14 @@ export function getDownloadedItemById(id: string): DownloadedItem | undefined {
   return itemIndex!.get(id);
 }
 
+/** The key this episode is stored under in its season, if it is. */
+function storedEpisodeKey(
+  episodes: DownloadedSeason["episodes"],
+  id: string | undefined,
+): string | undefined {
+  return Object.keys(episodes).find((key) => episodes[key].item.Id === id);
+}
+
 /**
  * Add a downloaded item to the database
  */
@@ -196,10 +208,14 @@ export function addDownloadedItem(item: DownloadedItem): void {
       };
     }
 
-    // Add episode
-    const episodeNumber = baseItem.IndexNumber;
-    db.series[baseItem.SeriesId].seasons[seasonNumber].episodes[episodeNumber] =
-      item;
+    // Add episode: under its number, or under its own ID when another episode
+    // already has that number, so neither pushes the other out of the list
+    const { episodes } = db.series[baseItem.SeriesId].seasons[seasonNumber];
+    const episodeNumber = String(baseItem.IndexNumber);
+    const key =
+      storedEpisodeKey(episodes, baseItem.Id) ??
+      (episodes[episodeNumber] && baseItem.Id ? baseItem.Id : episodeNumber);
+    episodes[key] = item;
   } else if (baseItem.Id) {
     if (!db.other) db.other = {};
     db.other[baseItem.Id] = item;
@@ -283,14 +299,11 @@ export function updateDownloadedItem(
     baseItem.IndexNumber !== undefined &&
     baseItem.IndexNumber !== null
   ) {
-    const seriesId = baseItem.SeriesId;
-    const seasonNumber = baseItem.ParentIndexNumber;
-    const episodeNumber = baseItem.IndexNumber;
-
-    if (db.series[seriesId]?.seasons[seasonNumber]?.episodes[episodeNumber]) {
-      db.series[seriesId].seasons[seasonNumber].episodes[episodeNumber] =
-        updatedItem;
-    }
+    const episodes =
+      db.series[baseItem.SeriesId]?.seasons[baseItem.ParentIndexNumber]
+        ?.episodes;
+    const key = episodes && storedEpisodeKey(episodes, baseItem.Id);
+    if (key !== undefined) episodes[key] = updatedItem;
   } else if (baseItem.Id && db.other?.[baseItem.Id]) {
     db.other[baseItem.Id] = updatedItem;
   }
