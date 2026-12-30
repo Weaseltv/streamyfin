@@ -25,6 +25,10 @@ export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
 
       const api = store.get(apiAtom);
       const user = store.get(userAtom);
+      // The server can answer after someone else opened their profile. What
+      // follows the answer then has to be left out: it would act as them.
+      const stillOwns = () =>
+        store.get(apiAtom) === api && store.get(userAtom)?.Id === user?.Id;
       const itemIds = items.map((item) => item.Id).filter(Boolean) as string[];
 
       const previousQueriesByItemId = itemIds.map((itemId) => ({
@@ -106,7 +110,7 @@ export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
           }),
         );
         // Clear the shared dismissal only after the played operation succeeds.
-        if (played) {
+        if (played && stillOwns()) {
           await Promise.all(
             items
               .filter((item) => item.Type === "Episode")
@@ -116,18 +120,22 @@ export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
           );
         }
       } catch (error) {
-        for (const { queries } of previousQueriesByItemId) {
-          for (const [queryKey, data] of queries) {
-            queryClient.setQueryData(queryKey, data);
+        if (stillOwns()) {
+          for (const { queries } of previousQueriesByItemId) {
+            for (const [queryKey, data] of queries) {
+              queryClient.setQueryData(queryKey, data);
+            }
           }
         }
         if (throwOnError) throw error;
       } finally {
-        const revalidation = invalidatePlaybackProgressCache();
-        if (throwOnError) void revalidation.catch(() => {});
-        else await revalidation;
-        for (const itemId of itemIds) {
-          queryClient.invalidateQueries({ queryKey: ["item", itemId] });
+        if (stillOwns()) {
+          const revalidation = invalidatePlaybackProgressCache();
+          if (throwOnError) void revalidation.catch(() => {});
+          else await revalidation;
+          for (const itemId of itemIds) {
+            queryClient.invalidateQueries({ queryKey: ["item", itemId] });
+          }
         }
       }
     },
