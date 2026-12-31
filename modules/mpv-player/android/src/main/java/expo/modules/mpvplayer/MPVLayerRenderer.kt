@@ -95,6 +95,8 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
         fun onPositionChanged(position: Double, duration: Double, cacheSeconds: Double)
         fun onPauseChanged(isPaused: Boolean)
         fun onLoadingChanged(isLoading: Boolean)
+        /** The file has run out (mpv then pauses itself), or no longer has after a seek back. */
+        fun onEndedChanged(isEnded: Boolean)
         fun onReadyToSeek()
         fun onTracksReady()
         fun onError(message: String)
@@ -900,6 +902,7 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
         mpv?.observeProperty("pause", MPV_FORMAT_FLAG)
         mpv?.observeProperty("track-list/count", MPV_FORMAT_INT64)
         mpv?.observeProperty("paused-for-cache", MPV_FORMAT_FLAG)
+        mpv?.observeProperty("eof-reached", MPV_FORMAT_FLAG)
         mpv?.observeProperty("demuxer-cache-duration", MPV_FORMAT_DOUBLE)
         // Video dimensions for PiP aspect ratio
         mpv?.observeProperty("video-params/w", MPV_FORMAT_INT64)
@@ -1302,6 +1305,7 @@ class MPVLayerRenderer(private val context: Context) : MPVLib.EventObserver {
                     notifyMain { delegate?.onLoadingChanged(value) }
                 }
             }
+            "eof-reached" -> notifyMain { delegate?.onEndedChanged(value) }
         }
     }
     
