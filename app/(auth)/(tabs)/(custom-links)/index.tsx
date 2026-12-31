@@ -13,7 +13,6 @@ const WebBrowser = !Platform.isTV ? require("expo-web-browser") : null;
 export interface MenuLink {
   name: string;
   url: string;
-  icon: string;
 }
 
 export default function CustomLinksPage() {

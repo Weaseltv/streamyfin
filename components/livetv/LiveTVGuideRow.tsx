@@ -21,8 +21,6 @@ const ROW_STYLE = {
   borderBottomColor: NeonBoard.line,
 } as const;
 
-const HIDDEN_ROW_STYLE = { height: GUIDE_ROW_HEIGHT } as const;
-
 const CELL_BASE_STYLE = {
   height: "100%",
   position: "absolute",
@@ -143,7 +141,6 @@ export const LiveTVGuideRow = memo(function LiveTVGuideRow({
   scrollX,
   now,
   nowMs: nowMsProp,
-  isVisible = true,
   onProgramPress,
   onProgramLongPress,
 }: {
@@ -153,7 +150,6 @@ export const LiveTVGuideRow = memo(function LiveTVGuideRow({
   scrollX?: SharedValue<number>;
   now?: Date;
   nowMs?: number;
-  isVisible?: boolean;
   onProgramPress?: (program: BaseItemDto) => void;
   onProgramLongPress?: (program: BaseItemDto) => void;
 }) {
@@ -185,10 +181,6 @@ export const LiveTVGuideRow = memo(function LiveTVGuideRow({
     }
     return positioned;
   }, [programs, channel.Id, start0]);
-
-  if (!isVisible) {
-    return <View style={HIDDEN_ROW_STYLE} />;
-  }
 
   const nowMs = nowMsProp ?? (now ?? new Date()).getTime();
   return (

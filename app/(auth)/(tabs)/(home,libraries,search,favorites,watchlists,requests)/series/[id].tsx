@@ -392,7 +392,6 @@ const SeriesPage: React.FC = () => {
 
   const {
     data: allEpisodes,
-    isLoading,
     isFetching: allEpisodesFetching,
     isError: allEpisodesError,
   } = useQuery({
@@ -678,11 +677,7 @@ const SeriesPage: React.FC = () => {
     if (!item) return null;
     return (
       <OfflineModeProvider isOffline={isOffline}>
-        <TVSeriesPage
-          item={item}
-          allEpisodes={allEpisodes}
-          isLoading={isLoading}
-        />
+        <TVSeriesPage item={item} allEpisodes={allEpisodes} />
       </OfflineModeProvider>
     );
   }

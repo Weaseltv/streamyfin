@@ -63,9 +63,6 @@ const TRANSCODING_ICON_MAP = {
     <Ionicons name='speedometer-outline' size={12} color={NeonBoard.mid} />
   ),
   codec: <Ionicons name='layers-outline' size={12} color={NeonBoard.mid} />,
-  videoRange: (
-    <Ionicons name='color-palette-outline' size={12} color={NeonBoard.mid} />
-  ),
   resolution: <Ionicons name='film-outline' size={12} color={NeonBoard.mid} />,
   language: (
     <Ionicons name='language-outline' size={12} color={NeonBoard.mid} />
@@ -707,15 +704,12 @@ interface StreamProps {
   language?: string | null | undefined;
   codec?: string | null | undefined;
   bitrate?: number | null | undefined;
-  videoRange?: string | null | undefined;
   audioChannels?: string | null | undefined;
 }
 
 interface TranscodingStreamViewProps {
   title: string | undefined;
-  value?: string;
   isTranscoding: boolean;
-  transcodeValue?: string | undefined | null;
   properties: StreamProps;
   transcodeProperties?: StreamProps;
   first?: boolean;
@@ -881,7 +875,6 @@ const TranscodingView = memo(function TranscodingView({
           title={t("common.subtitle")}
           isTranscoding={false}
           properties={subtitleProperties}
-          transcodeValue={null}
         />
       )}
     </View>

@@ -1,6 +1,5 @@
 import { Feather } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { useNavigation } from "expo-router";
 import { t } from "i18next";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -73,7 +72,6 @@ const Wordmark: React.FC = () => (
 export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
-  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const {
     setServer,
@@ -93,14 +91,6 @@ export const Login: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const weaselPlexHost = serverHost(DEFAULT_SERVER_URL);
   const onWeaselPlex =
     weaselPlexHost !== "" && serverHost(api?.basePath) === weaselPlexHost;
-
-  // No "Change server" in the header: the app only signs in to WeaselPlex.
-  // Phone login hides the native stack header via LOGIN_SCREEN_OPTIONS, so
-  // calling setOptions on phones only causes a redundant stack re-render.
-  useEffect(() => {
-    if (!Platform.isTV) return;
-    navigation.setOptions({ headerTitle: "", headerLeft: () => null });
-  }, [navigation]);
 
   // Warm up Android Custom Tabs after mount so tapping Connect opens the
   // approve page without waiting for Chrome Custom Tabs service binding.

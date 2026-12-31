@@ -146,7 +146,6 @@ export interface ButtonProps
   extends React.ComponentProps<typeof TouchableOpacity> {
   onPress?: () => void;
   className?: string;
-  textClassName?: string;
   disabled?: boolean;
   children?: string | ReactNode;
   loading?: boolean;
@@ -246,7 +245,6 @@ const TVButton: React.FC<PropsWithChildren<ButtonProps>> = ({
 const PhoneButton: React.FC<PropsWithChildren<ButtonProps>> = ({
   onPress,
   className = "",
-  textClassName = "",
   disabled = false,
   loading = false,
   color = "primary",
@@ -349,7 +347,6 @@ const PhoneButton: React.FC<PropsWithChildren<ButtonProps>> = ({
             variant='button'
             numberOfLines={1}
             allowFontScaling={false}
-            className={textClassName}
             style={{ color: labelColor }}
           >
             {children}

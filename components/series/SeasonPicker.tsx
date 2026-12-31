@@ -84,11 +84,6 @@ type Props = {
   /** Below the episodes (More Like This). */
   pageFooter?: ReactNode;
   /**
-   * Called once the season on screen has been drawn, or when there is no
-   * season to draw.
-   */
-  onSeasonShown?: () => void;
-  /**
    * False while `item` is a tapped card standing in for the show: the
    * season's Download and Played buttons (and `full` timing) wait for the
    * show's own details.
@@ -274,7 +269,6 @@ export const SeasonPicker: React.FC<Props> = ({
   headerImage,
   pageHeader,
   pageFooter,
-  onSeasonShown,
   seasonActionsReady = true,
   onSeasonChange,
   onInitialSeasonUsed,
@@ -668,11 +662,6 @@ export const SeasonPicker: React.FC<Props> = ({
     "full",
     Boolean(seasonActionsReady && (episodes || seasonSettled)),
   );
-
-  // An effect runs after the commit that put the episode rows on screen
-  useEffect(() => {
-    if (seasonSettled) onSeasonShown?.();
-  }, [seasonSettled, onSeasonShown]);
 
   const insets = useSafeAreaInsets();
   const scrollOffset = useSharedValue(0);

@@ -52,7 +52,6 @@ export const useParallaxHeaderHeight = IS_ANDROID_PHONE
 interface Props extends ViewProps {
   headerImage: ReactElement;
   logo?: ReactElement;
-  episodePoster?: ReactElement;
   headerHeight?: number;
   /** How far the content overlaps the backdrop (the slate sits on it). */
   overlap?: number;
@@ -66,7 +65,6 @@ interface Props extends ViewProps {
 export const ParallaxScrollView: React.FC<PropsWithChildren<Props>> = ({
   children,
   headerImage,
-  episodePoster,
   headerHeight = 400,
   overlap = 50,
   logo,

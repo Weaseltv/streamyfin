@@ -5,7 +5,6 @@ import type { ResolveOptions } from "@/utils/serverUrl/resolve";
 import type { ServerProbe } from "@/utils/serverUrl/types";
 import { Input } from "./Input";
 import { ServerUrlStatusText } from "./ServerUrlStatusText";
-import { Text } from "./Text";
 
 interface ServerUrlFieldProps {
   /** Raw user input (controlled). */
@@ -23,8 +22,6 @@ interface ServerUrlFieldProps {
    * Not called for unparseable input, another service nor superseded (cancelled) attempts.
    */
   onCommit?: (url: string, resolved: boolean) => void;
-  label?: string;
-  hint?: string;
   placeholder?: string;
   editable?: boolean;
   resolveOptions?: ResolveOptions;
@@ -42,8 +39,6 @@ export function ServerUrlField({
   probe,
   onResolved,
   onCommit,
-  label,
-  hint,
   placeholder,
   editable = true,
   resolveOptions,
@@ -133,17 +128,6 @@ export function ServerUrlField({
 
   return (
     <View>
-      {label ? (
-        <Text variant='meta' muted className='mb-1'>
-          {label}
-        </Text>
-      ) : null}
-      {hint ? (
-        <Text variant='caption' muted className='mb-2'>
-          {hint}
-        </Text>
-      ) : null}
-
       <Input
         value={value}
         onChangeText={handleChange}

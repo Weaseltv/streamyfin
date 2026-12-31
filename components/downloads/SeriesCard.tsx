@@ -9,8 +9,6 @@ import { NeonBoard } from "@/constants/Colors";
 import { sortEpisodes } from "@/utils/downloadRows";
 import { countDownloadedEpisodes } from "@/utils/episodes";
 
-const _EPISODE_ROW = 44;
-
 const PRESSED_STYLE = { opacity: 0.7 } as const;
 const headerPressStyle = ({ pressed }: { pressed: boolean }) =>
   pressed ? PRESSED_STYLE : undefined;

@@ -29,7 +29,6 @@ interface CustomHeaderListProps {
    * to on the settings pages.
    */
   onAddPreset?: () => void;
-  disabled?: boolean;
   /**
    * Draw rows for a Settings panel the owner puts the list in (the WeaselTV
    * look): header blocks, an Enabled switch row and a red Remove row per
@@ -82,7 +81,6 @@ export function CustomHeaderList({
   onChange,
   onCommit,
   onAddPreset,
-  disabled,
   settingsPanel = false,
 }: CustomHeaderListProps): React.ReactElement {
   const { t } = useTranslation();
@@ -131,7 +129,6 @@ export function CustomHeaderList({
         value={headers[index].value}
         onChangeText={(value) => updateRow(index, { value })}
         onBlur={commitIfEdited}
-        editable={!disabled}
         secureTextEntry={!revealedRows.has(rowIds[index])}
         autoCapitalize='none'
         autoCorrect={false}
@@ -146,7 +143,6 @@ export function CustomHeaderList({
       />
       <TouchableOpacity
         onPress={() => toggleReveal(rowIds[index])}
-        disabled={disabled}
         className='absolute right-3'
         hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         accessibilityLabel={t(
@@ -174,7 +170,6 @@ export function CustomHeaderList({
       <View className='flex-row items-center gap-x-2'>
         <SettingSwitch
           value={group.indices.every((index) => headers[index].enabled)}
-          disabled={disabled}
           onValueChange={(enabled) =>
             updateRows(group.indices, { enabled }, true)
           }
@@ -185,7 +180,6 @@ export function CustomHeaderList({
       </View>
       <TouchableOpacity
         onPress={() => removeRows(group.indices)}
-        disabled={disabled}
         className='flex-row items-center gap-x-1 py-1 px-2'
         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       >
@@ -203,7 +197,6 @@ export function CustomHeaderList({
         title={t("custom_headers.add_preset")}
         icon='add-circle-outline'
         textColor='blue'
-        disabled={disabled}
         onPress={addPreset}
       />
     );
@@ -212,7 +205,6 @@ export function CustomHeaderList({
         title={t("custom_headers.add_custom")}
         icon='add-circle-outline'
         textColor='blue'
-        disabled={disabled}
         onPress={() => appendRows([{ key: "", value: "", enabled: true }])}
       />
     );
@@ -266,7 +258,6 @@ export function CustomHeaderList({
                           updateRow(group.indices[0], { key })
                         }
                         onBlur={commitIfEdited}
-                        editable={!disabled}
                         autoCapitalize='none'
                         autoCorrect={false}
                         autoComplete='off'
@@ -287,7 +278,6 @@ export function CustomHeaderList({
               <ListItem title={t("custom_headers.enabled")}>
                 <SettingSwitch
                   value={group.indices.every((index) => headers[index].enabled)}
-                  disabled={disabled}
                   onValueChange={(enabled) =>
                     updateRows(group.indices, { enabled }, true)
                   }
@@ -298,7 +288,6 @@ export function CustomHeaderList({
                 title={t("common.remove")}
                 icon='trash-outline'
                 textColor='red'
-                disabled={disabled}
                 onPress={() => removeRows(group.indices)}
               />
             </View>
@@ -358,7 +347,6 @@ export function CustomHeaderList({
                     value={headers[group.indices[0]].key}
                     onChangeText={(key) => updateRow(group.indices[0], { key })}
                     onBlur={commitIfEdited}
-                    editable={!disabled}
                     autoCapitalize='none'
                     autoCorrect={false}
                     autoComplete='off'
@@ -381,12 +369,7 @@ export function CustomHeaderList({
 
       <View className='flex-row gap-x-2 mt-2'>
         <View className='flex-1'>
-          <Button
-            variant='border'
-            compact
-            disabled={disabled}
-            onPress={addPreset}
-          >
+          <Button variant='border' compact onPress={addPreset}>
             {t("custom_headers.add_preset")}
           </Button>
         </View>
@@ -394,7 +377,6 @@ export function CustomHeaderList({
           <Button
             variant='border'
             compact
-            disabled={disabled}
             onPress={() => appendRows([{ key: "", value: "", enabled: true }])}
           >
             {t("custom_headers.add_custom")}

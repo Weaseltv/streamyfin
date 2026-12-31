@@ -93,9 +93,6 @@ export const SubtitleTrackSelector: React.FC<Props> = ({
       expoUIConfig={{
         hostStyle: { flex: 1 },
       }}
-      bottomSheetConfig={{
-        enablePanDownToClose: true,
-      }}
     />
   );
 };

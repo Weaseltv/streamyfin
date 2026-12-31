@@ -52,7 +52,6 @@ const RemoteSessionModal: React.FC<{
       : selectedOptions;
 
     try {
-      console.log(`Playing ${item.Name} on ${device} (session ${session.Id})`);
       await getSessionApi(api).play({
         sessionId: session.Id,
         itemIds: [item.Id],

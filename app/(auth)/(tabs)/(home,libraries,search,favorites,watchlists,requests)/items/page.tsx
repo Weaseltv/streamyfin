@@ -92,7 +92,6 @@ const ItemPage: React.FC = () => {
   const {
     data: item,
     isError,
-    isLoading,
     status,
     fetchStatus,
     errorUpdateCount,
@@ -139,7 +138,6 @@ const ItemPage: React.FC = () => {
         <ItemContent
           item={item}
           itemWithSources={item}
-          isLoading={isLoading}
           preview={preview}
           detailsFailed={detailsFailed}
           onRetryDetails={retryDetails}

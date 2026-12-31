@@ -112,7 +112,6 @@ export const Tags: React.FC<
       {tags.map((tag, idx) => (
         <View key={idx}>
           <Tag
-            key={idx}
             textClass={textClass}
             text={tag}
             borderTint={accent}

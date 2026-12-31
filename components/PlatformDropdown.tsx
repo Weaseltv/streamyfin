@@ -171,7 +171,6 @@ export interface PlatformDropdownProps {
     hostStyle?: any;
   };
   bottomSheetConfig?: {
-    enableDynamicSizing?: boolean;
     enablePanDownToClose?: boolean;
   };
   /**

@@ -17,7 +17,6 @@ type Props = {
 
 type SeasonKeys = {
   id: keyof BaseItemDto;
-  title: keyof BaseItemDto;
   index: keyof BaseItemDto;
 };
 
@@ -59,12 +58,10 @@ export const SeasonDropdown: React.FC<Props> = ({
       item.Type === "Episode"
         ? {
             id: "ParentId",
-            title: "SeasonName",
             index: "ParentIndexNumber",
           }
         : {
             id: "Id",
-            title: "Name",
             index: "IndexNumber",
           },
     [item],

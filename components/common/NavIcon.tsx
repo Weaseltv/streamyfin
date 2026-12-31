@@ -17,26 +17,6 @@ const NAV_ICON_PATHS = {
     "M6,10 H14 M10,6 V14",
   ],
   collections: ["M3,20 V5 H9 L12,8 H20 V11", "M3,20 L6,11 H22 L19,20 Z"],
-  movies: [
-    "M3,10 H21 V21 H3 Z",
-    "M3,10 L2,5 L20,1 L21,6 Z",
-    "M7,4 L11,8 M14,2.5 L18,6.5",
-  ],
-  tvshows: ["M3,8 H21 V21 H3 Z", "M7,2 L12,7 L17,2"],
-  standup: [
-    "M21,7 A5.5,5.5 0,1 1,10,7 A5.5,5.5 0,1 1,21,7",
-    "M11,11 L2,20 L5,22 L14,13",
-    "M12,3 L19,10",
-  ],
-  sports: [
-    "M6,3 H18 V10 C18,18 6,18 6,10 Z",
-    "M6,5 H2 V8 C2,12 4,13 7,13 M18,5 H22 V8 C22,12 20,13 17,13",
-    "M12,17 V22 M8,22 H16",
-  ],
-  settings: [
-    "M9,2 H15 L16,5 L19,6 L22,8 V14 L19,16 L17,19 L15,22 H9 L7,19 L4,17 L2,14 V8 L5,6 L8,5 Z",
-    "M16,12 A4,4 0,1 1,8,12 A4,4 0,1 1,16,12",
-  ],
 } as const;
 
 export type NavIconName = keyof typeof NAV_ICON_PATHS;

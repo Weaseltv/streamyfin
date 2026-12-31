@@ -188,7 +188,6 @@ const useMenuScrollHandlers: ScrollEventsHandlersHookType = (
 
 interface RowProps {
   label: string;
-  subtitle?: string | null;
   selected?: boolean;
   accent: string;
   onPress?: () => void;
@@ -208,7 +207,6 @@ interface RowProps {
  */
 export const NeonMenuRow: React.FC<RowProps> = ({
   label,
-  subtitle,
   selected = false,
   accent,
   onPress,
@@ -268,11 +266,6 @@ export const NeonMenuRow: React.FC<RowProps> = ({
       >
         {label}
       </Text>
-      {subtitle ? (
-        <Text variant='meta' muted numberOfLines={2} style={{ marginTop: 2 }}>
-          {subtitle}
-        </Text>
-      ) : null}
     </View>
     {right}
   </TouchableOpacity>

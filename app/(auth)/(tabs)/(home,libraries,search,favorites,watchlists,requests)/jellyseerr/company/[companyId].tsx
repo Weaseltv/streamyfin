@@ -31,7 +31,6 @@ export default function JellyseerrCompanyPage() {
 
   const { companyId, image, type } = local as unknown as {
     companyId: string;
-    name: string;
     image: string;
     type: DiscoverSliderType; //This gets converted to a string because it's a url param
   };
