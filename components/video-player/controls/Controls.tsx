@@ -45,6 +45,7 @@ import { AndroidPlayerChrome } from "./android/AndroidPlayerChrome";
 import { IOS_PLAYER, isAndroidPhone } from "./android/layout";
 import { useAndroidPlayerMenus } from "./android/useAndroidPlayerMenus";
 import { useRotatePlayer } from "./android/useRotatePlayer";
+import type { SleepTimer } from "./android/useSleepTimer";
 import { BottomControls } from "./BottomControls";
 import { CenterControls } from "./CenterControls";
 import { CONTROLS_CONSTANTS } from "./constants";
@@ -95,6 +96,7 @@ interface Props {
   getTechnicalInfo?: () => Promise<TechnicalInfo>;
   playMethod?: "DirectPlay" | "DirectStream" | "Transcode";
   transcodeReasons?: string[];
+  sleepTimer: SleepTimer;
 }
 
 const CONTROLS_ANIMATION_CONFIG = {
@@ -138,6 +140,7 @@ export const Controls: FC<Props> = ({
   getTechnicalInfo,
   playMethod,
   transcodeReasons,
+  sleepTimer,
 }) => {
   const offline = useOfflineMode();
   const { settings } = useSettings();
@@ -639,35 +642,6 @@ export const Controls: FC<Props> = ({
     menuTouchRef.current = true;
   }, []);
 
-  // Android phone sleep timer (the iPhone's): survives episode switches and
-  // closes the player when it runs out, so the phone can sleep.
-  const [sleepTimer, setSleepTimerState] = useState<{
-    minutes: number;
-    endsAt: number;
-  } | null>(null);
-  const setSleepTimer = useCallback(
-    (minutes: number) => {
-      lightHapticFeedback();
-      setSleepTimerState({ minutes, endsAt: Date.now() + minutes * 60_000 });
-    },
-    [lightHapticFeedback],
-  );
-  const cancelSleepTimer = useCallback(() => {
-    lightHapticFeedback();
-    setSleepTimerState(null);
-  }, [lightHapticFeedback]);
-  useEffect(() => {
-    if (!sleepTimer) return;
-    const id = setInterval(() => {
-      if (Date.now() >= sleepTimer.endsAt) {
-        clearInterval(id);
-        setSleepTimerState(null);
-        router.back();
-      }
-    }, 1000);
-    return () => clearInterval(id);
-  }, [sleepTimer, router]);
-
   // Edge pills shown on their own: volume on hardware presses or a swipe,
   // brightness on a swipe (the iPhone's transient reveal, 1 s).
   const [volumeRevealed, setVolumeRevealed] = useState(false);
@@ -728,9 +702,9 @@ export const Controls: FC<Props> = ({
     chapters: item.Chapters,
     seekTo,
     getPositionTicks: () => msToTicks(progress.get()),
-    sleepTimerMinutes: sleepTimer?.minutes ?? null,
-    setSleepTimer,
-    cancelSleepTimer,
+    sleepTimerMinutes: sleepTimer.timer?.minutes ?? null,
+    setSleepTimer: sleepTimer.set,
+    cancelSleepTimer: sleepTimer.cancel,
     onRotate: rotatePlayer,
     onLockControls: lockControls,
   });
@@ -823,7 +797,7 @@ export const Controls: FC<Props> = ({
                   durationMs={maxMs}
                   showControls={showControls}
                   playbackSpeed={playbackSpeed}
-                  sleepTimerEndsAt={sleepTimer?.endsAt ?? null}
+                  sleepTimerEndsAt={sleepTimer.timer?.endsAt ?? null}
                   isSliding={isSliding}
                   showRemoteBubble={showRemoteBubble}
                   progress={progress}
