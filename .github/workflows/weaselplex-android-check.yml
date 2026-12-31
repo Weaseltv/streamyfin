@@ -131,9 +131,9 @@ jobs:
           CI: "1"
         run: bunx expo prebuild --platform android --no-install
 
-      - name: Compile Kotlin (app + every autolinked module), test the transfer guard and downloads
+      - name: Compile Kotlin (app + every autolinked module), test the transfer guard, downloads and icon calendar
         working-directory: android
-        run: ./gradlew compileReleaseKotlin :transfer-guard:testReleaseUnitTest :background-downloader:testReleaseUnitTest --build-cache --no-daemon --console=plain
+        run: ./gradlew compileReleaseKotlin :transfer-guard:testReleaseUnitTest :background-downloader:testReleaseUnitTest :christmas-icon:testReleaseUnitTest --build-cache --no-daemon --console=plain
 
       - name: Report
         run: echo "COMPILE OK — $(git rev-parse --short HEAD)"

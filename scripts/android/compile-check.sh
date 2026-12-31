@@ -37,6 +37,6 @@ echo "NDK: $ANDROID_NDK_HOME"
 # android/ is gitignored; prebuild regenerates it from app.json.
 EXPO_TV=0 CI=1 bunx expo prebuild --platform android --no-install
 
-( cd android && ./gradlew compileReleaseKotlin :transfer-guard:testReleaseUnitTest :background-downloader:testReleaseUnitTest --no-daemon --console=plain )
+( cd android && ./gradlew compileReleaseKotlin :transfer-guard:testReleaseUnitTest :background-downloader:testReleaseUnitTest :christmas-icon:testReleaseUnitTest --no-daemon --console=plain )
 
 echo "COMPILE OK — $(git rev-parse --short HEAD) on $(hostname)"
