@@ -2,6 +2,7 @@
  * Process-wide request-session state that outlives scopes and client rebuilds (plan 5.3 rules 3
  * and 6): the recovery throttles and the other-server sign-in binding.
  */
+import { useSyncExternalStore } from "react";
 import { storage } from "@/utils/mmkv";
 import { emptyRecovery, markExchange, type RecoveryState } from "../recovery";
 import { accountKey, type SeerrBinding } from "../session";
@@ -96,4 +97,17 @@ export function readUpdatesEnabled(account: string | null): boolean {
 
 export function writeUpdatesEnabled(account: string, enabled: boolean): void {
   storage.set(UPDATES_KEY + account, enabled ? "on" : "off");
+  for (const changed of updatesListeners) changed();
 }
+
+const updatesListeners = new Set<() => void>();
+const onUpdatesChange = (changed: () => void) => {
+  updatesListeners.add(changed);
+  return () => {
+    updatesListeners.delete(changed);
+  };
+};
+
+/** The switch's current value, the same for everyone who shows it or acts on it. */
+export const useUpdatesEnabled = (account: string | null): boolean =>
+  useSyncExternalStore(onUpdatesChange, () => readUpdatesEnabled(account));

@@ -1,6 +1,6 @@
 import { t } from "i18next";
 import { useAtomValue } from "jotai";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
 import { Platform } from "react-native";
 import { toast } from "sonner-native";
 import useRouter from "@/hooks/useAppRouter";
@@ -24,7 +24,7 @@ import {
   writeJournal,
 } from "@/utils/requestStatus/journal";
 import {
-  readUpdatesEnabled,
+  useUpdatesEnabled,
   writeUpdatesEnabled,
 } from "@/utils/requestStatus/native/runtime";
 import { accountKey } from "@/utils/requestStatus/session";
@@ -102,13 +102,11 @@ export function useRequestUpdatesSetting(): [
   const user = useAtomValue(userAtom);
   const { settings } = useSettings();
   const account = accountKey(user?.Id, settings?.jellyseerrServerUrl);
-  const [enabled, setLocal] = useState(() => readUpdatesEnabled(account));
-  useEffect(() => setLocal(readUpdatesEnabled(account)), [account]);
+  const enabled = useUpdatesEnabled(account);
   const set = useCallback(
     (next: boolean) => {
       if (!account) return;
       writeUpdatesEnabled(account, next);
-      setLocal(next);
       // Off turns pending updates into acknowledged ones; the badge still counts.
       changeJournal((j) => setEnabled(j, next));
     },
