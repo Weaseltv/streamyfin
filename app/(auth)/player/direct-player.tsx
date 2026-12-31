@@ -235,6 +235,11 @@ export default function DirectPlayerPage() {
   if (livePlaybackTicksRef.current.itemId !== itemId) {
     livePlaybackTicksRef.current = { itemId, ticks: null };
   }
+  /** Where a reloaded player has to continue. */
+  const getPositionTicks = useCallback(
+    () => livePlaybackTicksRef.current.ticks ?? initialPlaybackTicksRef.current,
+    [],
+  );
   // A source keeps the position negotiated for its session. Later progress
   // must not rewrite that source or replay its initial seek.
   const [streamStartTicks, setStreamStartTicks] = useState(startTicks);
@@ -1766,6 +1771,7 @@ export default function DirectPlayerPage() {
         downloadedItem={downloadedItem}
       >
         <VideoProvider
+          getPositionTicks={getPositionTicks}
           onMuteChanged={setIsMuted}
           subtitlePreferenceRef={subtitlePreferenceRef}
         >

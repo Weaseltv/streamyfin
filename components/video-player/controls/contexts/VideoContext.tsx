@@ -95,15 +95,18 @@ interface VideoContextProps {
   audioTracks: Track[] | null;
   volumeSession: MediaVolumeSession;
   getUserSubtitleIndex: (index: number) => number;
+  /** Where playback is now. The route only knows where it was opened. */
+  getPositionTicks: () => number;
 }
 
 const VideoContext = createContext<VideoContextProps | undefined>(undefined);
 
 export const VideoProvider: React.FC<{
   children: ReactNode;
+  getPositionTicks: () => number;
   onMuteChanged?: (muted: boolean) => void;
   subtitlePreferenceRef?: MutableRefObject<(index: number) => number>;
-}> = ({ children, onMuteChanged, subtitlePreferenceRef }) => {
+}> = ({ children, getPositionTicks, onMuteChanged, subtitlePreferenceRef }) => {
   const [subtitleTracks, setSubtitleTracks] = useState<Track[] | null>(null);
   const [audioTracks, setAudioTracks] = useState<Track[] | null>(null);
 
@@ -152,14 +155,13 @@ export const VideoProvider: React.FC<{
     rememberSeriesTrackFromRow({ item, kind, row, settings });
   };
 
-  const { itemId, audioIndex, bitrateValue, subtitleIndex, playbackPosition } =
+  const { itemId, audioIndex, bitrateValue, subtitleIndex } =
     useLocalSearchParams<{
       itemId: string;
       audioIndex: string;
       subtitleIndex: string;
       mediaSourceId: string;
       bitrateValue: string;
-      playbackPosition: string;
     }>();
 
   const mountedRef = useRef(true);
@@ -334,7 +336,7 @@ export const VideoProvider: React.FC<{
       subtitleIndex: params.subtitleIndex ?? fallbackSubtitleIndex,
       mediaSourceId: mediaSource?.Id ?? "",
       bitrateValue: bitrateValue,
-      playbackPosition: playbackPosition,
+      playbackPosition: `${getPositionTicks()}`,
     }).toString();
     keepAudioAdjustmentsForReload();
     router.replace(`player/direct-player?${queryParams}` as any);
@@ -565,6 +567,7 @@ export const VideoProvider: React.FC<{
         audioTracks,
         volumeSession,
         getUserSubtitleIndex,
+        getPositionTicks,
       }}
     >
       {children}
