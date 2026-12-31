@@ -867,6 +867,9 @@ export default function DirectPlayerPage() {
   // on every render.
   useEffect(() => {
     if (!item?.Id || !stream || !hasPlaybackStarted) return;
+    // On an in-place episode switch this still sees the previous episode, whose
+    // "stopped" report is out, next to the new one's source and a zero position.
+    if (item.Id !== itemId) return;
     // Destroying the player emits a last paused event, which lands here: read
     // the ref so the transition report doesn't follow the "stopped" report.
     if (isPlaybackStoppedRef.current) return;
