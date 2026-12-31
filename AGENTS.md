@@ -32,7 +32,7 @@ Unless the owner explicitly asks for a **Release** build, use:
   - If your machine can't run the guide emulator or reach the M4 Simulator, send the PR link to the phone guide thread yourself.
   - **TestFlight builds from a different commit** than the Android release get the same by hand: a guide PR with `ios_build` and the iPhone pages.
 
-## Fast releases: never repeat a check on the same code (owner, 2026-12-31)
+## Fast releases: never repeat a check on the same code (added 2026-12-31)
 
 The owner needs a fix released the same day. Tests that already passed on identical code add
 waiting, not safety.
