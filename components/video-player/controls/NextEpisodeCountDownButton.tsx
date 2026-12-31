@@ -19,24 +19,29 @@ interface NextEpisodeCountDownButtonProps extends TouchableOpacityProps {
   onFinish?: () => void;
   onPress?: () => void;
   show: boolean;
+  /** Holds the countdown where it is. */
+  waits?: boolean;
 }
+
+const COUNTDOWN_MS = 10000;
 
 const NextEpisodeCountDownButton: React.FC<NextEpisodeCountDownButtonProps> = ({
   onFinish,
   onPress,
   show,
+  waits = false,
   ...props
 }) => {
   const progress = useSharedValue(0);
   const accent = usePlayerAccent();
 
   useEffect(() => {
-    if (show) {
-      progress.value = 0;
+    if (!show) progress.value = 0;
+    if (show && !waits) {
       progress.value = withTiming(
         1,
         {
-          duration: 10000, // 10 seconds
+          duration: COUNTDOWN_MS * (1 - progress.value),
           easing: Easing.linear,
           // This is the autoplay timer, not decoration: with the system's
           // reduce-motion setting on, Reanimated would finish it at once and
@@ -45,6 +50,8 @@ const NextEpisodeCountDownButton: React.FC<NextEpisodeCountDownButtonProps> = ({
         },
         (finished) => {
           if (finished && onFinish) {
+            // Used up: resuming a full bar would go to the next episode again
+            progress.value = 0;
             runOnJS(onFinish)();
           }
         },
@@ -55,7 +62,7 @@ const NextEpisodeCountDownButton: React.FC<NextEpisodeCountDownButtonProps> = ({
         cancelAnimation(progress);
       };
     }
-  }, [show, onFinish]);
+  }, [show, waits, onFinish]);
 
   const animatedStyle = useAnimatedStyle(() => {
     return {

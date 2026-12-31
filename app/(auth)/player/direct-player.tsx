@@ -141,6 +141,7 @@ export default function DirectPlayerPage() {
   const [tracksReady, setTracksReady] = useState(false);
   const androidInitialSubtitleApplied = useRef(false);
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState(false);
+  const [hasEnded, setHasEnded] = useState(false);
   const [currentPlaybackSpeed, setCurrentPlaybackSpeed] = useState(1.0);
   const [showTechnicalInfo, setShowTechnicalInfo] = useState(false);
 
@@ -434,6 +435,7 @@ export default function DirectPlayerPage() {
       // by the progress report below: left as-is, the new item is reported at
       // the previous one's position before its own playback has even started.
       setHasPlaybackStarted(false);
+      setHasEnded(false);
       progress.set(0);
       fetchItemData();
     }
@@ -1178,7 +1180,14 @@ export default function DirectPlayerPage() {
   /** Playback state handler for MPV */
   const onPlaybackStateChanged = useCallback(
     async (e: { nativeEvent: MpvOnPlaybackStateChangePayload }) => {
-      const { isPaused, isPlaying: playing, isLoading } = e.nativeEvent;
+      const {
+        isPaused,
+        isPlaying: playing,
+        isLoading,
+        isEnded,
+      } = e.nativeEvent;
+
+      if (isEnded !== undefined) setHasEnded(isEnded);
 
       if (playing) {
         setPlaying(true);
@@ -1905,6 +1914,7 @@ export default function DirectPlayerPage() {
                   item={item}
                   togglePlay={togglePlay}
                   isPlaying={isPlaying}
+                  hasEnded={hasEnded}
                   isSeeking={isSeeking}
                   progress={progress}
                   cacheProgress={cacheProgress}

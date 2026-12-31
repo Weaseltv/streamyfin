@@ -67,6 +67,8 @@ import { type AspectRatio } from "./VideoScalingModeSelector";
 interface Props {
   item: BaseItemDto;
   isPlaying: boolean;
+  /** The file has run out, which may be before the runtime the server knows. */
+  hasEnded: boolean;
   isSeeking: SharedValue<boolean>;
   cacheProgress: SharedValue<number>;
   progress: SharedValue<number>;
@@ -119,6 +121,7 @@ export const Controls: FC<Props> = ({
   pause,
   togglePlay,
   isPlaying,
+  hasEnded,
   isSeeking,
   progress,
   isBuffering,
@@ -926,6 +929,9 @@ export const Controls: FC<Props> = ({
         onNextPress={handleNextEpisodeManual}
         onContinue={handleContinueWatching}
         controlsLocked={controlsLocked}
+        isHeld={isSliding}
+        // At the end the player pauses itself; the countdown moves on from there.
+        isStopped={(!isPlaying || isBuffering) && !hasEnded}
       />
     </View>
   );
@@ -994,6 +1000,10 @@ type TimingProps = Pick<
   episodeView: boolean;
   /** Android phone lock mode hides the skip and countdown buttons. */
   controlsLocked: boolean;
+  /** The slider is being dragged. */
+  isHeld: boolean;
+  /** Paused by the viewer, or waiting for the server. */
+  isStopped: boolean;
   onAutoPlay: () => void;
   onNextPress: () => void;
   onContinue: (options: {
@@ -1017,6 +1027,8 @@ function PlaybackTimingOverlays({
   showControls,
   episodeView,
   controlsLocked,
+  isHeld,
+  isStopped,
   onAutoPlay,
   onNextPress,
   onContinue,
@@ -1071,7 +1083,8 @@ function PlaybackTimingOverlays({
   const showNextEpisode =
     willShowNextEpisode &&
     ((showSkipCreditButton && !hasContentAfterCredits) ||
-      remainingTime < 10000);
+      // Without a runtime there is no telling how much is left
+      (maxMs > 0 && remainingTime < 10000));
 
   // Autoplay would run at EOF but the episode cap stops it: ask "Still
   // watching?" there instead, with playback paused — mirroring the native
@@ -1141,6 +1154,7 @@ function PlaybackTimingOverlays({
             showNextEpisode={showNextEpisode}
             skipIntro={skipIntro}
             skipCredit={skipCredit}
+            nextEpisodeWaits={isHeld || isStopped}
             onNextEpisodeFinish={onAutoPlay}
             onNextEpisodePress={onNextPress}
             controlsVisible={showControls}

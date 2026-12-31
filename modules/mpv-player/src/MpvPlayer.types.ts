@@ -9,6 +9,8 @@ export type OnPlaybackStateChangePayload = {
   isPlaying?: boolean;
   isLoading?: boolean;
   isReadyToSeek?: boolean;
+  /** Android: the file has run out. The player pauses itself there. */
+  isEnded?: boolean;
 };
 
 export type OnProgressEventPayload = {

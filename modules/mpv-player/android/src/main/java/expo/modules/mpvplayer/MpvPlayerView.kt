@@ -630,6 +630,12 @@ class MpvPlayerView(context: Context, appContext: AppContext) : ExpoView(context
         ))
     }
 
+    override fun onEndedChanged(isEnded: Boolean) {
+        onPlaybackStateChange(mapOf(
+            "isEnded" to isEnded
+        ))
+    }
+
     override fun onReadyToSeek() {
         onPlaybackStateChange(mapOf(
             "isReadyToSeek" to true
