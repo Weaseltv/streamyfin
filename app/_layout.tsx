@@ -27,6 +27,7 @@ import { AppUpdatePrompt } from "@/components/AppUpdatePrompt";
 import { ConfirmDeleteHost } from "@/components/common/ConfirmDeleteHost";
 import { GlobalModal } from "@/components/GlobalModal";
 import { PendingAccountSaveModal } from "@/components/PendingAccountSaveModal";
+import { SeasonalAppIcon } from "@/components/SeasonalAppIcon";
 import { Freshness } from "@/constants/queryFreshness";
 import { useOpenRequestRow } from "@/hooks/useRequestStatus";
 import { enableTVMenuKeyInterception } from "@/hooks/useTVBackHandler";
@@ -876,6 +877,9 @@ function Layout() {
                                     />
                                   </Stack>
                                   <ChristmasSnowfall />
+                                  {Platform.OS === "ios" && !Platform.isTV && (
+                                    <SeasonalAppIcon />
+                                  )}
                                   <Toaster
                                     duration={4000}
                                     toastOptions={TOAST_OPTIONS}

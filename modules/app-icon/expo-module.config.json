@@ -1,0 +1,8 @@
+{
+  "name": "app-icon",
+  "version": "1.0.0",
+  "platforms": ["ios"],
+  "ios": {
+    "modules": ["AppIconModule"]
+  }
+}
