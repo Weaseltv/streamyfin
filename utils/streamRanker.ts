@@ -72,7 +72,10 @@ abstract class StreamRankerStrategy {
     let bestStreamIndex = null;
     let bestStreamScore = 0;
 
-    const prevStream = prevSource.MediaStreams[prevIndex];
+    // The Index is Jellyfin's track number, not a position in this list.
+    const prevStream = prevSource.MediaStreams.find(
+      (stream) => stream.Type === this.streamType && stream.Index === prevIndex,
+    );
 
     if (!prevStream) {
       console.debug(`AutoSet ${this.streamType} - No prevStream`);

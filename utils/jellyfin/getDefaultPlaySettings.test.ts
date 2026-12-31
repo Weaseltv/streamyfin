@@ -258,6 +258,29 @@ describe("precedence", () => {
     expect(result.subtitleIndex).toBe(2);
   });
 
+  test("carry-over follows the chosen track when a download left a gap", () => {
+    // A subtitle that failed to download is dropped without renumbering, so a
+    // track's Index is no longer its position in the list.
+    const downloaded = source([
+      audio(1, "eng"),
+      audio(2, "fre"),
+      sub(3, "eng"),
+      sub(4, "spa"),
+      sub(5, "fre"),
+    ]);
+    const next = episode(
+      source([audio(1, "eng"), audio(2, "fre"), sub(3, "eng"), sub(4, "spa")], {
+        audio: 2,
+        subtitle: 4,
+      }),
+    );
+    const result = getDefaultPlaySettings(next, settingsWith({}), {
+      indexes: { audioIndex: 1, subtitleIndex: 3 },
+      source: downloaded,
+    });
+    expect([result.audioIndex, result.subtitleIndex]).toEqual([1, 3]);
+  });
+
   test("series memory beats the language preference", () => {
     rememberSeriesTrack("series-1", { subtitleLang: "tur" });
     const item = episode(source([sub(0, "eng"), sub(1, "tur")]));
