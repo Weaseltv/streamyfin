@@ -190,6 +190,14 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
     null,
   );
 
+  // The connection the app wants to have. Letting go of it first is what sets
+  // our own closing apart from the server's.
+  const wantedSocketRef = useRef<WebSocket | null>(null);
+  const closeSocket = useCallback((socket: WebSocket | null) => {
+    if (wantedSocketRef.current === socket) wantedSocketRef.current = null;
+    socket?.close();
+  }, []);
+
   // Pub/sub registry: messageType -> set of handlers. Stored in a ref so
   // subscribing/dispatching never triggers a re-render.
   const bus = useRef(
@@ -237,6 +245,7 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
           headers: customHeaders,
         })
       : new WebSocket(url);
+    wantedSocketRef.current = newWebSocket;
     let keepAliveInterval: ReturnType<typeof setInterval> | null = null;
 
     const maxReconnectAttempts = 5;
@@ -256,9 +265,10 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
       }, 30000);
     };
 
-    newWebSocket.onerror = () => {
-      // Don't log errors - this is expected when offline or server unreachable
-      setIsConnected(false);
+    const reconnectLater = () => {
+      // An error is followed by a close, which is the same failure.
+      if (wantedSocketRef.current !== newWebSocket) return;
+      wantedSocketRef.current = null;
 
       // Replace any still-pending reconnect so only one is ever queued; the
       // previously untracked handle could leak and open a second socket.
@@ -274,11 +284,18 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
       }
     };
 
+    newWebSocket.onerror = () => {
+      // Don't log errors - this is expected when offline or server unreachable
+      setIsConnected(false);
+      reconnectLater();
+    };
+
     newWebSocket.onclose = () => {
       if (keepAliveInterval) {
         clearInterval(keepAliveInterval);
       }
       setIsConnected(false);
+      reconnectLater();
     };
     newWebSocket.onmessage = (e) => {
       try {
@@ -299,9 +316,9 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
         clearTimeout(reconnectTimeoutRef.current);
         reconnectTimeoutRef.current = null;
       }
-      newWebSocket.close();
+      closeSocket(newWebSocket);
     };
-  }, [api, deviceId, isNetworkConnected, dispatchMessage]);
+  }, [api, deviceId, isNetworkConnected, dispatchMessage, closeSocket]);
 
   const handleLibraryChanged = useCallback(
     (data: any) => {
@@ -406,7 +423,7 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
     const handleAppStateChange = (state: AppStateStatus) => {
       if (state === "background" || state === "inactive") {
         console.log("App moving to background, closing WebSocket...");
-        ws?.close();
+        closeSocket(ws);
       } else if (state === "active" && wsStartupReady) {
         console.log("App coming to foreground, reconnecting WebSocket...");
         connectWebSocket();
@@ -420,9 +437,9 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
 
     return () => {
       subscription.remove();
-      ws?.close();
+      closeSocket(ws);
     };
-  }, [ws, wsStartupReady, connectWebSocket]);
+  }, [ws, wsStartupReady, connectWebSocket, closeSocket]);
   const sendMessage = useCallback(
     (message: any) => {
       if (ws && isConnected) {
