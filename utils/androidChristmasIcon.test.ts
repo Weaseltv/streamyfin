@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import appJson from "../app.json";
 import {
   addIconAliases,
+  iconFiles,
   removeIconAliases,
 } from "../plugins/withAndroidChristmasIcon";
 
@@ -85,4 +86,17 @@ test("links and the launch intent go to the activity, which is always enabled", 
 test("a second prebuild starts from what Expo generated", () => {
   expect(removeIconAliases(addIconAliases(generated()))).toEqual(generated());
   expect(removeIconAliases(generated())).toEqual(generated());
+});
+
+test("Android 8 and 9 show the regular icon on both entries", () => {
+  const files = iconFiles("regular", "regular round");
+  expect(files["mipmap-anydpi-v26/ic_launcher_christmas.xml"]).toBe("regular");
+  expect(files["mipmap-anydpi-v26/ic_launcher_christmas_round.xml"]).toBe(
+    "regular round",
+  );
+  for (const name of ["ic_launcher_christmas", "ic_launcher_christmas_round"]) {
+    expect(files[`mipmap-anydpi-v29/${name}.xml`]).toContain(
+      "@mipmap/ic_launcher_christmas_foreground",
+    );
+  }
 });
