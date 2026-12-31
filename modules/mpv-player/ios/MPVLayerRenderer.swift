@@ -99,7 +99,6 @@ final class MPVLayerRenderer {
     
     // Thread-safe state for playback
     private var _cachedDuration: Double = 0
-    private var _cachedPosition: Double = 0
     private var _cachedCacheSeconds: Double = 0
     private var _isPaused: Bool = true
     private var _playbackSpeed: Double = 1.0
@@ -129,8 +128,8 @@ final class MPVLayerRenderer {
         set { stateQueue.async(flags: .barrier) { self._cachedDuration = newValue } }
     }
     private var cachedPosition: Double {
-        get { stateQueue.sync { _cachedPosition } }
-        set { stateQueue.async(flags: .barrier) { self._cachedPosition = newValue } }
+        get { loads.position }
+        set { loads.position = newValue }
     }
     private var cachedCacheSeconds: Double {
         get { stateQueue.sync { _cachedCacheSeconds } }
@@ -157,6 +156,39 @@ final class MPVLayerRenderer {
         set { stateQueue.async(flags: .barrier) { self._isSeeking = newValue } }
     }
 
+    // MARK: - Loads
+
+    /// Decides which load an event belongs to and when the start watchdog
+    /// below runs.
+    private let loads = LoadTracker()
+
+    /// The load asked for last. The engine uses it to drop what is still on
+    /// its way to the screen when the stream changes.
+    var currentLoad: Int { loads.current }
+
+    func isCurrentLoad(_ load: Int) -> Bool { loads.isCurrent(load) }
+
+    /// Must run on the mpv queue.
+    /// - Returns: false when the event is about a stream that has been
+    ///   replaced and has to be ignored.
+    @discardableResult
+    private func track(_ event: LoadTracker.Event, reason: String = "") -> Bool {
+        let decision = loads.handle(event)
+        switch decision.timeout {
+        case .start: armStartWatchdog(reason: reason)
+        case .stop: disarmStartWatchdog()
+        case .keep: break
+        }
+        if decision.announcePlaying {
+            let load = loads.active
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.loads.isCurrent(load) else { return }
+                self.delegate?.renderer(self, didChangePause: self.isPaused)
+            }
+        }
+        return decision.isCurrent
+    }
+
     // MARK: - Start watchdog
 
     /// How long a load or a seek may sit without a PLAYBACK_RESTART before it
@@ -174,8 +206,8 @@ final class MPVLayerRenderer {
     private func armStartWatchdog(reason: String) {
         startWatchdog?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            guard let self, self.isRunning, !self.isStopping, self.isLoading,
-                  let handle = self.mpv else { return }
+            guard let self, self.isRunning, !self.isStopping,
+                  let handle = self.mpv, self.loads.timeoutExpired() else { return }
             Logger.shared.log(
                 "Playback did not start within \(Self.startDeadlineSeconds)s after \(reason)",
                 type: "Error"
@@ -190,8 +222,9 @@ final class MPVLayerRenderer {
                 mpvErrorCode: 0,
                 message: "Playback did not start"
             )
+            let load = self.loads.active
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.loads.isCurrent(load) else { return }
                 self.delegate?.renderer(self, didChangeLoading: false)
                 self.delegate?.renderer(self, didFailWith: failure)
             }
@@ -415,6 +448,8 @@ final class MPVLayerRenderer {
         isRunning = false
         isStopping = true
         disarmStartWatchdog()
+        // What is still queued for this handle must not reach the next one.
+        loads.begin()
 
         // Stop observing display layer status
         statusObservation?.invalidate()
@@ -472,8 +507,10 @@ final class MPVLayerRenderer {
         currentPreset = preset
         currentURL = url
         currentHeaders = headers
+        let load = loads.begin()
         queue.async { [weak self] in
-            guard let self else { return }
+            // Replaced, or the player stopped, before its turn came.
+            guard let self, self.loads.isCurrent(load) else { return }
             // Assigned on the queue, not the caller's thread: these three are
             // read AND cleared by the FILE_LOADED handler, which also runs on
             // this queue. A caller-thread write racing that handler is an
@@ -533,8 +570,8 @@ final class MPVLayerRenderer {
                 self.disableSubtitles()
             }
             let target = url.isFileURL ? url.path : url.absoluteString
-            self.command(handle, ["loadfile", target, "replace"])
-            self.armStartWatchdog(reason: "load")
+            self.command(handle, ["loadfile", target, "replace"], replyId: UInt64(load))
+            self.track(.sent(load: load, startPosition: startPosition ?? 0), reason: "load")
             self.startDiagnostics(reason: startPosition.map { $0 > 0 ? String(format: "load@%.0fs", $0) : "load" } ?? "load")
         }
     }
@@ -638,10 +675,10 @@ final class MPVLayerRenderer {
         }
     }
     
-    private func command(_ handle: OpaquePointer, _ args: [String]) {
+    private func command(_ handle: OpaquePointer, _ args: [String], replyId: UInt64 = 0) {
         guard !args.isEmpty else { return }
         _ = withCStringArray(args) { pointer in
-            mpv_command_async(handle, 0, pointer)
+            mpv_command_async(handle, replyId, pointer)
         }
     }
     
@@ -698,7 +735,17 @@ final class MPVLayerRenderer {
     
     private func handleEvent(_ event: mpv_event) {
         switch event.event_id {
+        case MPV_EVENT_COMMAND_REPLY:
+            // Only `loadfile` is sent with an id: the number of its load.
+            if event.reply_userdata != 0 {
+                track(.confirmed(load: Int(event.reply_userdata)))
+            }
+
+        case MPV_EVENT_START_FILE:
+            track(.fileStarted)
+
         case MPV_EVENT_FILE_LOADED:
+            guard track(.fileOpened) else { return }
             // Add external subtitles now that the file is loaded.
             //
             // Every sidecar used to be added with a *blocking* commandSync here,
@@ -774,9 +821,9 @@ final class MPVLayerRenderer {
             detectHDRMode()
 
         case MPV_EVENT_SEEK:
+            guard track(.seekStarted, reason: "seek") else { return }
             // Seek started - show loading indicator and enable immediate progress updates
             isSeeking = true
-            armStartWatchdog(reason: "seek")
             startDiagnostics(reason: "seek")
             if !isLoading {
                 isLoading = true
@@ -787,6 +834,7 @@ final class MPVLayerRenderer {
             }
             
         case MPV_EVENT_PLAYBACK_RESTART:
+            guard track(.pictureShown) else { return }
             // Video playback has started/restarted (including after seek)
             if diagnosticsActive {
                 Logger.shared.log(
@@ -795,7 +843,6 @@ final class MPVLayerRenderer {
                     type: "Info"
                 )
             }
-            disarmStartWatchdog()
             isSeeking = false
             if isLoading {
                 isLoading = false
@@ -805,7 +852,8 @@ final class MPVLayerRenderer {
                 }
             }
         case MPV_EVENT_END_FILE:
-            disarmStartWatchdog()
+            guard track(.fileEnded) else { return }
+            let load = loads.active
             // Only a real EOF counts as "playback ended". Stop, quit and
             // redirect fire during teardown and stream replacement, where an
             // end event would incorrectly trigger the native player's
@@ -819,7 +867,7 @@ final class MPVLayerRenderer {
             if let endFile = event.data?.assumingMemoryBound(to: mpv_event_end_file.self).pointee {
                 if endFile.reason == MPV_END_FILE_REASON_EOF {
                     DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.loads.isCurrent(load) else { return }
                         self.delegate?.rendererDidReachEnd(self)
                     }
                 } else if endFile.reason == MPV_END_FILE_REASON_ERROR {
@@ -833,7 +881,7 @@ final class MPVLayerRenderer {
                     isLoading = false
                     Logger.shared.log("Playback failed: \(text) (\(code))", type: "Error")
                     DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.loads.isCurrent(load) else { return }
                         // Clear the spinner explicitly: mpv does not flip pause
                         // on a fatal error, so nothing else would.
                         self.delegate?.renderer(self, didChangeLoading: false)
@@ -879,25 +927,27 @@ final class MPVLayerRenderer {
         case "duration":
             var value = Double(0)
             let status = getProperty(handle: handle, name: name, format: MPV_FORMAT_DOUBLE, value: &value)
-            if status >= 0 {
+            if status >= 0, track(.progressed) {
                 cachedDuration = value
+                let load = loads.active
                 DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.loads.isCurrent(load) else { return }
                     self.delegate?.renderer(self, didUpdatePosition: self.cachedPosition, duration: self.cachedDuration, cacheSeconds: self.cachedCacheSeconds)
                 }
             }
         case "time-pos":
             var value = Double(0)
             let status = getProperty(handle: handle, name: name, format: MPV_FORMAT_DOUBLE, value: &value)
-            if status >= 0 {
+            if status >= 0, track(.progressed) {
                 cachedPosition = value
                 // Always update immediately when seeking, otherwise throttle to once per second
                 let now = CFAbsoluteTimeGetCurrent()
                 let shouldUpdate = isSeeking || (now - lastProgressUpdateTime >= 1.0)
                 if shouldUpdate {
                     lastProgressUpdateTime = now
+                    let load = loads.active
                     DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.loads.isCurrent(load) else { return }
                         self.delegate?.renderer(self, didUpdatePosition: self.cachedPosition, duration: self.cachedDuration, cacheSeconds: self.cachedCacheSeconds)
                     }
                 }
@@ -917,11 +967,7 @@ final class MPVLayerRenderer {
                     isPaused = newPaused
                     // A user pause is not a stall; re-arm on resume if the
                     // stream still has not produced anything.
-                    if newPaused {
-                        disarmStartWatchdog()
-                    } else if isLoading {
-                        armStartWatchdog(reason: "unpause")
-                    }
+                    track(.paused(newPaused), reason: "unpause")
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
                         self.delegate?.renderer(self, didChangePause: self.isPaused)
@@ -933,7 +979,7 @@ final class MPVLayerRenderer {
             let status = getProperty(handle: handle, name: name, format: MPV_FORMAT_FLAG, value: &flag)
             if status >= 0 {
                 let buffering = flag != 0
-                if buffering != isLoading {
+                if track(.buffering(buffering)), buffering != isLoading {
                     isLoading = buffering
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
