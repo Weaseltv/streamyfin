@@ -44,6 +44,10 @@ android {
   lintOptions {
     abortOnError false
   }
+  testOptions {
+    // android.util.Log does nothing in tests instead of throwing
+    unitTests.returnDefaultValues = true
+  }
   sourceSets {
     main {
       jniLibs.srcDirs = ['libs']
@@ -54,4 +58,7 @@ android {
 dependencies {
   // libmpv from Maven Central
   implementation 'dev.jdtech.mpv:libmpv:1.0.0'
+  testImplementation 'junit:junit:4.13.2'
+  // Stands in for Android and mpv; the version Expo's own tests use
+  testImplementation 'io.mockk:mockk:1.14.9'
 }
