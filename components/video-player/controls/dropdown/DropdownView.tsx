@@ -53,10 +53,8 @@ const DropdownView = ({
   const { t } = useTranslation();
 
   const { subtitleIndex, audioIndex, bitrateValue } = useLocalSearchParams<{
-    itemId: string;
     audioIndex: string;
     subtitleIndex: string;
-    mediaSourceId: string;
     bitrateValue: string;
   }>();
 
@@ -229,10 +227,6 @@ const DropdownView = ({
       title={t("player.menu.playback_options")}
       groups={optionGroups}
       trigger={trigger}
-      expoUIConfig={{}}
-      bottomSheetConfig={{
-        enablePanDownToClose: true,
-      }}
     />
   );
 };

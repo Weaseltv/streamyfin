@@ -615,7 +615,6 @@ export const applyMpvSubtitleSelection = async (
         externalOrdinal: t.externalOrdinal,
         language: t.lang,
         title: t.title,
-        codec: t.codec,
       })),
       getExpectedExternalUrl: params.getExpectedExternalUrl,
     });

@@ -30,7 +30,6 @@ export interface SubtitleSearchResult {
   isHashMatch?: boolean;
   hearingImpaired?: boolean;
   aiTranslated?: boolean;
-  machineTranslated?: boolean;
   /** For OpenSubtitles: file ID to download */
   fileId?: number;
   /** Source: 'jellyfin' or 'opensubtitles' */
@@ -58,7 +57,6 @@ function jellyfinToResult(sub: RemoteSubtitleInfo): SubtitleSearchResult {
     isHashMatch: sub.IsHashMatch ?? undefined,
     hearingImpaired: sub.HearingImpaired ?? undefined,
     aiTranslated: sub.AiTranslated ?? undefined,
-    machineTranslated: sub.MachineTranslated ?? undefined,
     source: "jellyfin",
   };
 }
@@ -84,7 +82,6 @@ function openSubtitlesToResult(
     isHashMatch: false,
     hearingImpaired: sub.attributes.hearing_impaired,
     aiTranslated: sub.attributes.ai_translated,
-    machineTranslated: sub.attributes.machine_translated,
     fileId: firstFile.file_id,
     source: "opensubtitles",
   };
@@ -321,15 +318,12 @@ export function useRemoteSubtitles({
     // State
     hasOpenSubtitlesApiKey,
     isSearching: searchMutation.isPending,
-    isDownloading: downloadMutation.isPending,
     searchError: searchMutation.error,
-    downloadError: downloadMutation.error,
     searchResults: searchMutation.data,
 
     // Actions
     search: searchMutation.mutate,
     searchAsync: searchMutation.mutateAsync,
-    download: downloadMutation.mutate,
     downloadAsync: downloadMutation.mutateAsync,
     reset: () => {
       searchMutation.reset();

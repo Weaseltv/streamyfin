@@ -231,10 +231,6 @@ class StreamRanker {
     this.strategy = strategy;
   }
 
-  setStrategy(strategy: StreamRankerStrategy) {
-    this.strategy = strategy;
-  }
-
   rankStream(
     prevIndex: number,
     prevSource: MediaSourceInfo,

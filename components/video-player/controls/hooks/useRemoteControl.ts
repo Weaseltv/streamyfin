@@ -8,8 +8,6 @@ import i18n from "@/i18n";
 interface UseRemoteControlProps {
   showControls: boolean;
   toggleControls: () => void;
-  /** When true, disables handling D-pad events (e.g., when settings modal is open) */
-  disableSeeking?: boolean;
   /** Callback for back/menu button press (tvOS: menu, Android TV: back) */
   onBack?: () => void;
   /** Callback to hide controls (called on back press when controls are visible) */

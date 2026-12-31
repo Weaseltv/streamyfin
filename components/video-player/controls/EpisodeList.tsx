@@ -234,7 +234,6 @@ export const EpisodeList: React.FC<Props> = ({ item, close, goToItem }) => {
           renderItem={(otherItem, _idx) => (
             <View
               key={otherItem.Id}
-              style={{}}
               className={`flex flex-col w-44 ${
                 item.Id !== otherItem.Id ? "opacity-50" : ""
               }`}

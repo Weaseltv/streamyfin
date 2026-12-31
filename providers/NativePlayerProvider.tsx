@@ -1557,10 +1557,6 @@ const NativePlayerProviderInner: React.FC<{
         );
       }),
 
-      addNativePlayerListener("onPictureInPictureChange", () => {
-        // Informational; reporting continues off onProgress either way.
-      }),
-
       addNativePlayerListener("onError", (payload) => {
         writeToLog("ERROR", "NativePlayer playback error", payload.error);
       }),

@@ -156,7 +156,6 @@ export const getStreamUrl = async ({
   userId,
   startTimeTicks = 0,
   maxStreamingBitrate,
-  playSessionId,
   deviceProfile,
   audioStreamIndex = 0,
   subtitleStreamIndex = undefined,
@@ -169,11 +168,9 @@ export const getStreamUrl = async ({
   userId: string | null | undefined;
   startTimeTicks: number;
   maxStreamingBitrate?: number;
-  playSessionId?: string | null;
   deviceProfile: any;
   audioStreamIndex?: number;
   subtitleStreamIndex?: number;
-  height?: number;
   mediaSourceId?: string | null;
   deviceId?: string | null;
   signal?: AbortSignal;
@@ -279,7 +276,6 @@ export const getStreamUrl = async ({
     startTimeTicks,
     maxStreamingBitrate,
     userId,
-    playSessionId: playSessionId || undefined,
   });
 
   return {

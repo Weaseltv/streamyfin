@@ -70,7 +70,6 @@ export const useGestureDetection = ({
 }: SwipeGestureOptions = {}) => {
   const touchStartTime = useRef(0);
   const touchStartPosition = useRef({ x: 0, y: 0 });
-  const lastTouchPosition = useRef({ x: 0, y: 0 });
   const isDragging = useRef(false);
   const dragSide = useRef<"left" | "right" | null>(null);
   const hasMovedEnough = useRef(false);
@@ -200,10 +199,6 @@ export const useGestureDetection = ({
         x: event.nativeEvent.pageX,
         y: startY,
       };
-      lastTouchPosition.current = {
-        x: event.nativeEvent.pageX,
-        y: startY,
-      };
       isDragging.current = false;
       dragSide.current = null;
       hasMovedEnough.current = false;
@@ -275,7 +270,6 @@ export const useGestureDetection = ({
         cancelLongPressTimer();
         // Edge zones never start drags or swipes.
         if (tapOnly.current) {
-          lastTouchPosition.current = currentPosition;
           return;
         }
 
@@ -307,8 +301,6 @@ export const useGestureDetection = ({
           currentPosition.y,
         );
       }
-
-      lastTouchPosition.current = currentPosition;
     },
     [
       onVerticalDragStart,

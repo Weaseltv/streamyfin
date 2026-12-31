@@ -32,7 +32,6 @@ export function useVideoSlider({
   const [isSliding, setIsSliding] = useState(false);
   const [time, setTime] = useState({ hours: 0, minutes: 0, seconds: 0 });
   const wasPlayingRef = useRef(false);
-  const lastProgressRef = useRef<number>(0);
 
   const handleSliderStart = useCallback(() => {
     if (!showControls) {
@@ -41,7 +40,6 @@ export function useVideoSlider({
 
     setIsSliding(true);
     wasPlayingRef.current = isPlaying;
-    lastProgressRef.current = progress.value;
 
     pause();
     isSeeking.value = true;
