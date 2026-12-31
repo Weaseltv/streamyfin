@@ -32,6 +32,23 @@ Unless the owner explicitly asks for a **Release** build, use:
   - If your machine can't run the guide emulator or reach the M4 Simulator, send the PR link to the phone guide thread yourself.
   - **TestFlight builds from a different commit** than the Android release get the same by hand: a guide PR with `ios_build` and the iPhone pages.
 
+## Fast releases: never repeat a check on the same code (added 2026-12-31)
+
+The owner needs a fix released the same day. Tests that already passed on identical code add
+waiting, not safety.
+
+- **Same code, same result.** Compare trees, not commits:
+  `git rev-parse <tested commit>^{tree} <release commit>^{tree}`. When both lines match, use the
+  earlier result and name it in your report. Run a check again only when the code, the tools or
+  the check itself changed, or when the earlier run failed or is incomplete.
+- **An APK built and signed from the PR head may be published after the merge** when the merge commit's
+  tree is the same. Don't build it again.
+- **Do independent work at the same time**, on different workers: the signed build, the notes,
+  emulator checks, the guide.
+- **Report the time.** Every release report says how long it took from the owner's request to live, the
+  slowest step with its minutes, and how long it waited for a machine or another agent. If a
+  step repeated something or waited needlessly, fix the script or this file in the same task.
+
 ## Publishing to theweasel.tv: releases only, never the pages (added 2026-09-30)
 
 On 2026-09-26 and 2026-09-28 a phone publish deployed a stale copy of the download pages. That
@@ -92,6 +109,8 @@ done; wait
   test run over two workers, or a separate thread or subagent on each worker.
 - Run one heavy job at a time per worker, under that worker's lock
   (`flock /tmp/thinkcentre-build.lock`). Only when every suitable worker is busy may a job wait.
+  Run the check above again right before you wait, and every five minutes while you wait: on
+  2026-12-31 a release build sat in a queue while the ThinkCentre was idle.
 - Move code through GitHub only: push the branch, then make a new worktree on the other worker.
   Never change one branch on two machines at once, and never copy credentials between machines.
 - Remove what you made on the other worker when you are done, and say in your report which worker
