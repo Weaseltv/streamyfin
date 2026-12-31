@@ -20,7 +20,6 @@ class DownloadService : Service() {
   private val CHANNEL_ID = "download_channel"
 
   private val binder = DownloadServiceBinder()
-  private var activeDownloadCount = 0
   private var currentDownloadTitle = "Preparing download..."
   private var currentProgress = 0
   private var isForegroundStarted = false
@@ -37,9 +36,7 @@ class DownloadService : Service() {
 
     val pm = getSystemService(PowerManager::class.java)
     wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Streamyfin::DownloadWakeLock")
-    wakeLock?.acquire()
-
-    Log.d(TAG, "Wake lock acquired")
+    keepAwake()
   }
 
   override fun onBind(intent: Intent?): IBinder {
@@ -94,12 +91,21 @@ class DownloadService : Service() {
   }
   
   override fun onDestroy() {
-    wakeLock?.let { if (it.isHeld) it.release() }
-    Log.d(TAG, "Wake lock released")
+    allowSleep()
     Log.d(TAG, "DownloadService destroyed")
     super.onDestroy()
   }
   
+  private fun keepAwake() {
+    wakeLock?.let { if (!it.isHeld) it.acquire() }
+    Log.d(TAG, "Wake lock acquired")
+  }
+
+  private fun allowSleep() {
+    wakeLock?.let { if (it.isHeld) it.release() }
+    Log.d(TAG, "Wake lock released")
+  }
+
   private fun createNotificationChannel() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val channel = NotificationChannel(
@@ -135,24 +141,23 @@ class DownloadService : Service() {
     return builder.build()
   }
   
+  /** A download runs: stay in the foreground and keep the phone awake. */
   fun startDownload() {
-    activeDownloadCount++
-    Log.d(TAG, "Download started, active count: $activeDownloadCount")
-    if (activeDownloadCount == 1) {
-      startForegroundSafely()
-    }
+    keepAwake()
+    startForegroundSafely()
   }
-  
+
+  /**
+   * No download is left. The module stays bound for the next one, so this
+   * service lives on and onDestroy can't be what lets the phone sleep.
+   */
   fun stopDownload() {
-    activeDownloadCount = maxOf(0, activeDownloadCount - 1)
-    Log.d(TAG, "Download stopped, active count: $activeDownloadCount")
-    if (activeDownloadCount == 0) {
-      if (isForegroundStarted) {
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        isForegroundStarted = false
-      }
-      stopSelf()
+    allowSleep()
+    if (isForegroundStarted) {
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      isForegroundStarted = false
     }
+    stopSelf()
   }
   
   fun updateProgress(title: String, progress: Int) {

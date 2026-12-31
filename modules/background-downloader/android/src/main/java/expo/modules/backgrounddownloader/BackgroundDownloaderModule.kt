@@ -58,8 +58,12 @@ class BackgroundDownloaderModule : Module() {
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
       Log.d(TAG, "Service connected")
       val binder = service as DownloadService.DownloadServiceBinder
-      downloadService = binder.getService()
-      serviceBound = true
+      synchronized(stateLock) {
+        downloadService = binder.getService()
+        serviceBound = true
+        // The download this was started for can already have failed.
+        if (downloadTasks.isEmpty()) downloadService?.stopDownload()
+      }
     }
 
     override fun onServiceDisconnected(name: ComponentName?) {
@@ -115,22 +119,21 @@ class BackgroundDownloaderModule : Module() {
         Log.d(TAG, "Enqueuing download: url=$urlString")
 
         val taskId = synchronized(stateLock) {
-          // Add to queue
-          val wasEmpty = downloadQueue.isEmpty()
-          downloadQueue.add(
-            QueuedDownload(
-              url = urlString,
-              destinationPath = destinationPath,
-              itemId = metadata?.get("itemId") as? String,
-              headers = headers
-            )
-          )
-          Log.d(TAG, "Queue size: ${downloadQueue.size}")
+          val itemId = metadata?.get("itemId") as? String
 
-          // If queue was empty and no active downloads, start processing immediately
-          if (wasEmpty && downloadTasks.isEmpty()) {
-            processNextInQueueLocked()
+          // Nothing waiting or running: start now, so a failed start is this call's answer
+          if (downloadQueue.isEmpty() && downloadTasks.isEmpty()) {
+            startDownloadLocked(urlString, destinationPath, itemId, headers)
           } else {
+            downloadQueue.add(
+              QueuedDownload(
+                url = urlString,
+                destinationPath = destinationPath,
+                itemId = itemId,
+                headers = headers
+              )
+            )
+            Log.d(TAG, "Queue size: ${downloadQueue.size}")
             // Return placeholder taskId for queued items
             -1
           }
@@ -144,13 +147,7 @@ class BackgroundDownloaderModule : Module() {
     Function("cancelDownload") { taskId: Int ->
       Log.d(TAG, "Cancelling download: taskId=$taskId")
       _downloadManager?.cancelDownload(taskId)
-      downloadService?.stopDownload()
-
-      synchronized(stateLock) {
-        downloadTasks.remove(taskId)
-        // Process next item in queue after cancellation
-        processNextInQueueLocked()
-      }
+      synchronized(stateLock) { finishTaskLocked(taskId) }
     }
 
     Function("cancelQueuedDownload") { url: String ->
@@ -219,15 +216,16 @@ class BackgroundDownloaderModule : Module() {
       throw IllegalArgumentException("Destination path is required")
     }
 
+    // Start foreground service if not running. Android refuses this while the app is in the
+    // background, so it comes before the task exists: a leftover task would block the queue.
+    startDownloadService()
+
     downloadTasks[taskId] = DownloadTaskInfo(
       url = urlString,
       destinationPath = destinationPath,
       itemId = itemId,
       headers = headers
     )
-
-    // Start foreground service if not running
-    startDownloadService()
     downloadService?.startDownload()
 
     Log.d(TAG, "Starting download: taskId=$taskId, url=$urlString")
@@ -281,9 +279,22 @@ class BackgroundDownloaderModule : Module() {
       startDownloadLocked(next.url, next.destinationPath, next.itemId, next.headers)
     } catch (e: Exception) {
       Log.e(TAG, "Error processing queue item: ${e.message}", e)
+      val payload = mutableMapOf<String, Any>(
+        "taskId" to -1,
+        "error" to (e.message ?: "Failed to start download")
+      )
+      next.itemId?.let { payload["itemId"] = it }
+      sendEvent("onDownloadError", payload)
       // Try to process next item
       processNextInQueueLocked()
     }
+  }
+
+  /** The next download starts before this one lets go, so the phone can't doze off in between. */
+  private fun finishTaskLocked(taskId: Int) {
+    downloadTasks.remove(taskId)
+    processNextInQueueLocked()
+    if (downloadTasks.isEmpty()) downloadService?.stopDownload()
   }
 
   // Called from OkHttp dispatcher threads.
@@ -331,13 +342,7 @@ class BackgroundDownloaderModule : Module() {
     taskInfo.itemId?.let { payload["itemId"] = it }
     sendEvent("onDownloadComplete", payload)
 
-    downloadService?.stopDownload()
-
-    synchronized(stateLock) {
-      downloadTasks.remove(taskId)
-      // Process next item in queue
-      processNextInQueueLocked()
-    }
+    synchronized(stateLock) { finishTaskLocked(taskId) }
   }
 
   private fun handleError(taskId: Int, error: String) {
@@ -352,13 +357,7 @@ class BackgroundDownloaderModule : Module() {
     taskInfo?.itemId?.let { payload["itemId"] = it }
     sendEvent("onDownloadError", payload)
 
-    downloadService?.stopDownload()
-
-    synchronized(stateLock) {
-      downloadTasks.remove(taskId)
-      // Process next item in queue even on error
-      processNextInQueueLocked()
-    }
+    synchronized(stateLock) { finishTaskLocked(taskId) }
   }
 
   private fun startDownloadService() {
