@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import java.time.ZonedDateTime
@@ -23,6 +24,9 @@ class ChristmasIconReceiver : BroadcastReceiver() {
  * Each icon is an activity-alias from plugins/withAndroidChristmasIcon.ts, and one of the two is
  * enabled. Android removes the app's task when the alias that opened it is disabled, so the icon
  * only changes while the app isn't in use. Until then it stays as it is and an alarm tries again.
+ *
+ * Android 8 and 9 always show the regular icon: their home screens delete the app's icon when its
+ * alias is disabled. The aliases stay as they are there, also where 1.57 has changed them.
  */
 internal object ChristmasIcon {
   private const val TAG = "ChristmasIcon"
@@ -122,6 +126,7 @@ internal object ChristmasIcon {
 
   /** An icon is never worth a crash. */
   private fun orTryLater(context: Context, block: () -> Unit) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
     try {
       block()
     } catch (e: Exception) {

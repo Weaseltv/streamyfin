@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { generateImageAsync } from "@expo/image-utils";
 import {
@@ -123,6 +123,35 @@ class PhoneActivity : MainActivity()
   );
 }
 
+// The artwork fills its square. The inset keeps the hat and the lights inside
+// the shape a home screen cuts, also when that is a circle.
+const CHRISTMAS_ICON = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/christmasIconBackground"/>
+    <foreground>
+        <inset android:drawable="@mipmap/${ICON}_foreground" android:inset="18%"/>
+    </foreground>
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
+</adaptive-icon>
+`;
+
+/**
+ * The icon of the Christmas entry: the Christmas one from Android 10, the regular
+ * one on Android 8 and 9. There modules/christmas-icon never changes the entry,
+ * but 1.57 did, and phones it left on this entry have to keep it.
+ */
+export const iconFiles = (regular: string, regularRound: string) => ({
+  [`mipmap-anydpi-v26/${ICON}.xml`]: regular,
+  [`mipmap-anydpi-v26/${ICON}_round.xml`]: regularRound,
+  [`mipmap-anydpi-v29/${ICON}.xml`]: CHRISTMAS_ICON,
+  [`mipmap-anydpi-v29/${ICON}_round.xml`]: CHRISTMAS_ICON,
+  "values/christmas_icon.xml": `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="christmasIconBackground">#01000D</color>
+</resources>
+`,
+});
+
 async function writeIcons(projectRoot: string) {
   const resources =
     await AndroidConfig.Paths.getResourceFolderAsync(projectRoot);
@@ -150,26 +179,12 @@ async function writeIcons(projectRoot: string) {
   await image(`${ICON}_round`, 48, true);
   await image(`${ICON}_foreground`, 108);
 
-  // The artwork fills its square. The inset keeps the hat and the lights inside
-  // the shape a home screen cuts, also when that is a circle.
-  const adaptive = `<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/christmasIconBackground"/>
-    <foreground>
-        <inset android:drawable="@mipmap/${ICON}_foreground" android:inset="18%"/>
-    </foreground>
-    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
-</adaptive-icon>
-`;
-  const files = {
-    [`mipmap-anydpi-v26/${ICON}.xml`]: adaptive,
-    [`mipmap-anydpi-v26/${ICON}_round.xml`]: adaptive,
-    "values/christmas_icon.xml": `<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="christmasIconBackground">#01000D</color>
-</resources>
-`,
-  };
+  const regular = (name: string) =>
+    readFile(path.join(resources, `mipmap-anydpi-v26/${name}.xml`), "utf8");
+  const files = iconFiles(
+    await regular("ic_launcher"),
+    await regular("ic_launcher_round"),
+  );
   for (const [name, contents] of Object.entries(files)) {
     const file = path.join(resources, name);
     await mkdir(path.dirname(file), { recursive: true });
