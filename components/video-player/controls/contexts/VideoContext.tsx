@@ -476,6 +476,8 @@ export const VideoProvider: React.FC<{
             router.setParams({ subtitleIndex: "-1" });
             return;
           }
+          // Not from this closure: a menu can keep its rows past a choice
+          const before = muteState.current.currentSubtitleIndex;
           router.setParams({ subtitleIndex: String(row.index) });
           const selectionSource = mediaSource;
           const selectionOwner = playerControls.getSubtitleSelectionOwner?.();
@@ -498,12 +500,18 @@ export const VideoProvider: React.FC<{
             ) {
               return;
             }
+            if (result.kind !== "notFound" && result.kind !== "burnedIn")
+              return;
+            // A download has no server to ask, and a reload would leave it for
+            // the online version: stay with the subtitle on screen.
+            if (offline) {
+              router.setParams({ subtitleIndex: String(before) });
+              return;
+            }
             // Safety net: a menu-listed sub the player can't select (server-
             // burned Encode, sidecar never sub-added) only shows up after the
             // server re-processes the stream with it.
-            if (result.kind === "notFound" || result.kind === "burnedIn") {
-              replacePlayer({ subtitleIndex: String(row.index) });
-            }
+            replacePlayer({ subtitleIndex: String(row.index) });
           });
         },
       }));
