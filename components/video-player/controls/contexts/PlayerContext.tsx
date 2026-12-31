@@ -104,27 +104,6 @@ export const usePlayerControls = () => {
       setAudioTrack: (trackId: number) => {
         playerRef.current?.setAudioTrack?.(trackId);
       },
-
-      // Playback controls
-      play: () => playerRef.current?.play?.(),
-      pause: () => playerRef.current?.pause?.(),
-      seekTo: (position: number) => playerRef.current?.seekTo?.(position),
-      seekBy: (offset: number) => playerRef.current?.seekBy?.(offset),
-      setSpeed: (speed: number) => playerRef.current?.setSpeed?.(speed),
-
-      // Subtitle positioning
-      setSubtitleScale: (scale: number) =>
-        playerRef.current?.setSubtitleScale?.(scale),
-      setSubtitlePosition: (position: number) =>
-        playerRef.current?.setSubtitlePosition?.(position),
-      setSubtitleMarginY: (margin: number) =>
-        playerRef.current?.setSubtitleMarginY?.(margin),
-      setSubtitleFontSize: (size: number) =>
-        playerRef.current?.setSubtitleFontSize?.(size),
-
-      // PiP
-      startPictureInPicture: () => playerRef.current?.startPictureInPicture?.(),
-      stopPictureInPicture: () => playerRef.current?.stopPictureInPicture?.(),
     }),
     [playerRef],
   );

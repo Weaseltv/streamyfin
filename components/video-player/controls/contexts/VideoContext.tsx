@@ -160,7 +160,6 @@ export const VideoProvider: React.FC<{
       itemId: string;
       audioIndex: string;
       subtitleIndex: string;
-      mediaSourceId: string;
       bitrateValue: string;
     }>();
 
@@ -377,7 +376,6 @@ export const VideoProvider: React.FC<{
             {
               name: downloadedTrack.DisplayTitle || "Audio",
               index: downloadedTrack.Index ?? 0,
-              mpvIndex: 1, // Only track in file (MPV uses 1-based indexing)
               setTrack: () => {
                 // Track is already selected (only one available)
                 router.setParams({ audioIndex: String(downloadedTrack.Index) });
@@ -405,7 +403,6 @@ export const VideoProvider: React.FC<{
         }).map((row) => ({
           name: row.label,
           index: row.index,
-          mpvIndex: -1,
           setTrack: () => {
             // Inert by construction — the row exists only to show what is
             // baked into the file.
@@ -452,9 +449,7 @@ export const VideoProvider: React.FC<{
       }).map((row) => ({
         name: row.label,
         index: row.index,
-        mpvIndex: -1,
         isLocal: row.kind === "sidecar",
-        localPath: row.localPath,
         setTrack: () => {
           rememberRef.current("subtitle", row);
           if (row.kind === "sidecar" && row.localPath) {
@@ -530,7 +525,6 @@ export const VideoProvider: React.FC<{
         return {
           name: row.label,
           index: row.index,
-          mpvIndex: mpvId,
           setTrack: () => {
             rememberRef.current("audio", row);
             if (row.requiresReload) {

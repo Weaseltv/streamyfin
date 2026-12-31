@@ -118,9 +118,6 @@ export default function DirectPlayerPage() {
   const [showControls, _setShowControls] = useState(true);
   const [isPipMode, setIsPipMode] = useState(false);
   const sleepTimer = useSleepTimer();
-  const [aspectRatio] = useState<"default" | "16:9" | "4:3" | "1:1" | "21:9">(
-    "default",
-  );
   const [isZoomedToFill, setIsZoomedToFill] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   // Mirror of isPlaying that is already correct when a report is built.
@@ -531,7 +528,6 @@ export default function DirectPlayerPage() {
       try {
         // Don't attempt to fetch stream data if item is not available
         if (!item?.Id) {
-          console.log("Item not loaded yet, skipping stream data fetch");
           setStreamStatus({ isLoading: false, isError: false });
           return null;
         }
@@ -855,7 +851,6 @@ export default function DirectPlayerPage() {
       PlaybackOrder: PlaybackOrder.Default,
     };
   }, [
-    isPlaybackStopped,
     stream,
     item?.Id,
     currentAudioIndex,
@@ -964,9 +959,6 @@ export default function DirectPlayerPage() {
       currentPlayStateInfo,
       item?.Id,
       itemId,
-      currentAudioIndex,
-      currentSubtitleIndex,
-      mediaSourceId,
       stream,
       isSeeking,
       isBuffering,
@@ -1153,12 +1145,6 @@ export default function DirectPlayerPage() {
     try {
       const { volume: currentVolume } = await VolumeManager.getVolume();
       const newVolume = Math.max(currentVolume - 0.1, 0); // Decrease by 10%
-      console.log(
-        "Volume Down",
-        Math.round(currentVolume * 100),
-        "→",
-        Math.round(newVolume * 100),
-      );
       await VolumeManager.setVolume(newVolume);
     } catch (error) {
       console.error("Error adjusting volume:", error);
@@ -1170,7 +1156,6 @@ export default function DirectPlayerPage() {
 
     try {
       const clampedVolume = Math.max(0, Math.min(newVolume, 100));
-      console.log("Setting volume to", clampedVolume);
       await VolumeManager.setVolume(clampedVolume / 100);
     } catch (error) {
       console.error("Error setting volume:", error);
@@ -1928,7 +1913,6 @@ export default function DirectPlayerPage() {
                   pause={pause}
                   seek={seek}
                   enableTrickplay={true}
-                  aspectRatio={aspectRatio}
                   isZoomedToFill={isZoomedToFill}
                   onZoomToggle={handleZoomToggle}
                   api={api}

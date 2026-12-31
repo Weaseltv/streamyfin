@@ -126,9 +126,6 @@ const fetchMediaSegments = async (
         case "Outro":
           creditSegments.push(timeSegment);
           break;
-        // Optionally handle other types like Recap, Commercial, Preview
-        default:
-          break;
       }
     });
 

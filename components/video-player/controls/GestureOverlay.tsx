@@ -345,10 +345,6 @@ export const GestureOverlay = ({
     },
     [onZoomToggle, lightHaptic],
   );
-  const handlePinchEnd = useCallback(() => {
-    pinchActionTakenRef.current = false;
-  }, []);
-
   // Double tap to seek (Android phone; iPhone doubleTapSeek): the right half
   // jumps forward, the left half back, by the same amounts as the buttons,
   // and the numbered seek glyph flashes on the tapped side.
@@ -417,7 +413,6 @@ export const GestureOverlay = ({
     onDoubleTap: doubleTapEnabled ? handleDoubleTap : undefined,
     onPinchStart: pinchEnabled ? handlePinchStart : undefined,
     onPinchChange: pinchEnabled ? handlePinchChange : undefined,
-    onPinchEnd: pinchEnabled ? handlePinchEnd : undefined,
     // The Android chrome lets taps through everywhere, like the iPhone.
     edgeZonesBlockTaps: !isAndroidPhone,
     longPressDuration: CONTROLS_CONSTANTS.HOLD_SPEED_DELAY,
