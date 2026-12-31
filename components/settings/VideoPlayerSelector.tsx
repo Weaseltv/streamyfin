@@ -25,7 +25,6 @@ const PLAYER_OPTIONS: { key: string; value: VideoPlayer }[] = [
 
 const VideoPlayerSelectorContent: React.FC<ViewProps> = ({ ...props }) => {
   const videoPlayer = useSetting("videoPlayer");
-  const nativeVideoPlayerTV = useSetting("nativeVideoPlayerTV");
   const updateSettings = useUpdateSettings();
   const { t } = useTranslation();
 
@@ -34,7 +33,6 @@ const VideoPlayerSelectorContent: React.FC<ViewProps> = ({ ...props }) => {
   // picked anything.
   const activePlayer = getActiveVideoPlayer({
     videoPlayer,
-    nativeVideoPlayerTV,
   });
 
   const getPlayerOptionGroups = useCallback(

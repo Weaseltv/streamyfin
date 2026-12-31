@@ -23,7 +23,6 @@ import {
   RefreshControl,
   ScrollView,
   type StyleProp,
-  type TextInput,
   type TextStyle,
   View,
 } from "react-native";
@@ -144,7 +143,6 @@ const RequestsSearchField = memo(
     ref,
   ) {
     const [search, setSearch] = useState("");
-    const inputRef = useRef<TextInput>(null);
     const typingRef = useRef(false);
     const { query: debouncedSearch, submit: submitSearch } = useSearchQuery(
       search,
@@ -186,7 +184,6 @@ const RequestsSearchField = memo(
 
     return (
       <SearchField
-        ref={inputRef}
         value={search}
         onChangeText={handleChangeText}
         onSubmitEditing={submitSearch}

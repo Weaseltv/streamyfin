@@ -204,9 +204,6 @@ const MediaSourceSheet: React.FC<{
       // layout pass. The sheet keeps the trigger in React Native and matches
       // what Android already shows here.
       presentation='sheet'
-      bottomSheetConfig={{
-        enablePanDownToClose: true,
-      }}
     />
   );
 };

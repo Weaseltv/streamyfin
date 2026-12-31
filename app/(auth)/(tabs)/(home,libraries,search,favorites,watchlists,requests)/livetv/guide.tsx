@@ -387,7 +387,6 @@ export default function LiveTvGuidePage() {
       />
       <ScrollView
         nestedScrollEnabled
-        key={"home"}
         contentContainerStyle={scrollContentStyle}
       >
         <PageButtons

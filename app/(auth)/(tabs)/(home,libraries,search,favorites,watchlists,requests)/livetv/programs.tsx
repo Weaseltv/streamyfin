@@ -254,7 +254,6 @@ function MobileLiveTVPrograms() {
     <Animated.ScrollView
       nestedScrollEnabled
       contentInsetAdjustmentBehavior='automatic'
-      key={"home"}
       onScroll={onScroll}
       scrollEventThrottle={16}
       onContentSizeChange={nearScreen.onContentSizeChange}

@@ -523,7 +523,6 @@ export const SettingsPrimaryButton: React.FC<{
   chevron?: boolean;
   /** Working (signing in…): a spinner in place of the chevron, and no taps. */
   loading?: boolean;
-  accessibilityHint?: string;
 }> = memo(function SettingsPrimaryButton({
   label,
   icon,
@@ -531,7 +530,6 @@ export const SettingsPrimaryButton: React.FC<{
   disabled,
   chevron = true,
   loading = false,
-  accessibilityHint,
 }) {
   return (
     <Pressable
@@ -539,7 +537,6 @@ export const SettingsPrimaryButton: React.FC<{
       disabled={disabled || loading}
       accessibilityRole='button'
       accessibilityLabel={label}
-      accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled: !!disabled, busy: loading }}
       style={({ pressed }) => [
         styles.primaryButtonBase,

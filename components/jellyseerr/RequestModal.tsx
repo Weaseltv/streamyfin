@@ -52,7 +52,6 @@ interface Props {
   /** Series only: the season rows; those already available are not selectable. */
   seasons?: RequestSeason[];
   isAnime?: boolean;
-  is4k?: boolean;
   /** Gate service/user queries until the advanced request sheet is actually open. */
   isOpen?: boolean;
   onRequested?: () => void;

@@ -334,7 +334,6 @@ const MobilePage: React.FC = () => {
   } = params as unknown as {
     mediaTitle?: string;
     releaseYear?: string | number;
-    canRequest?: string;
     posterSrc?: string;
     mediaType: MediaType;
     card?: string | string[];

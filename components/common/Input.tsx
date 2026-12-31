@@ -146,7 +146,6 @@ function TVInput(props: InputProps) {
 
 function PhoneInput(props: InputProps) {
   const { style, extraClassName = "", ...otherProps } = props;
-  const inputRef = useRef<TextInput>(null);
   const [isFocused, setIsFocused] = useState(false);
   const inSettingsPage = useInSettingsPage();
   const pageAccent = useAccent(inSettingsPage ? NeonBoard.settings : null);
@@ -156,7 +155,6 @@ function PhoneInput(props: InputProps) {
   // On a Settings page: the WeaselTV field (`settingsFieldStyle`).
   return (
     <TextInput
-      ref={inputRef}
       className={extraClassName}
       allowFontScaling
       maxFontSizeMultiplier={MAX_FONT_SCALE}

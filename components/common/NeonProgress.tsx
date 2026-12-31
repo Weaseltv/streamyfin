@@ -6,8 +6,6 @@ import { glowProgress, Sizes } from "@/constants/neon";
 interface Props {
   /** Played fraction, 0..1. Values outside the range are clamped. */
   progress: number;
-  /** Buffered fraction, 0..1. Drawn behind the fill, ahead of the track. */
-  buffered?: number;
   /** Fill colour: the item's type accent. */
   color?: string;
   height?: number;
@@ -35,19 +33,11 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
   },
-  buffered: {
-    position: "absolute",
-    left: 0,
-    top: 0,
-    bottom: 0,
-    backgroundColor: NeonBoard.low,
-  },
 });
 
 /** A flat 3pt progress bar: `line2` track, accent fill with a glow. */
 export const NeonProgress = memo<Props>(function NeonProgress({
   progress,
-  buffered,
   color = NeonBoard.volt,
   height = Sizes.progress,
   glow = true,
@@ -62,11 +52,6 @@ export const NeonProgress = memo<Props>(function NeonProgress({
       : [styles.track, { height }, style];
   return (
     <View style={trackStyle}>
-      {buffered !== undefined && (
-        <View
-          style={[styles.buffered, { width: `${clamp(buffered) * 100}%` }]}
-        />
-      )}
       <View
         style={[
           styles.bar,

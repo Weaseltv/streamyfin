@@ -15,8 +15,6 @@ interface FilterButtonProps<T> extends ViewProps {
   /** Shared endpoint results; suppress the individual query when supplied. */
   options?: T[];
   renderItemLabel: (item: T) => string;
-  multiple?: boolean;
-  icon?: "filter" | "sort";
   /** Chip accent when a value is selected: the library's colour. */
   accent?: string;
   /** Show the selected value in the label ("Sort by: Name"). */
@@ -33,7 +31,6 @@ export const FilterButton = <T,>({
   values, // selected values
   title,
   renderItemLabel,
-  multiple = false,
   accent,
   showValue = false,
   style,
@@ -58,7 +55,6 @@ export const FilterButton = <T,>({
         initialValues={values}
         set={set}
         renderItemLabel={renderItemLabel}
-        multiple={multiple}
         accent={accent}
         onClose={hideModal}
       />,

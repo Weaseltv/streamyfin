@@ -2,8 +2,6 @@ import { StyleSheet, Text, type TextProps } from "react-native";
 import { Colors } from "@/constants/Colors";
 
 export type ThemedTextProps = TextProps & {
-  lightColor?: string;
-  darkColor?: string;
   type?: "default" | "title" | "defaultSemiBold" | "subtitle" | "link";
 };
 

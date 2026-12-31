@@ -6,7 +6,6 @@ import { NeonBoard } from "@/constants/Colors";
 type PosterProps = {
   id?: string | null;
   url?: string | null;
-  showProgress?: boolean;
   blurhash?: string | null;
 };
 

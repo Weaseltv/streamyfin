@@ -229,7 +229,6 @@ function ItemActionSheet({
     );
   }, [
     atomStore,
-    request.ownerKey,
     showActionSheetWithOptions,
     close,
     isFavorite,

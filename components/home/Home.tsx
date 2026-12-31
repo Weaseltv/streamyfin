@@ -10,7 +10,6 @@ import {
 } from "@jellyfin/sdk/lib/utils/api";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import {
-  onlineManager,
   type QueryFunction,
   useQuery,
   useQueryClient,
@@ -20,7 +19,6 @@ import { useAtomValue, useSetAtom } from "jotai";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Dimensions,
   InteractionManager,
   Platform,
   RefreshControl,
@@ -44,7 +42,6 @@ import { StreamingServicesRow } from "@/components/home/StreamingServicesRow";
 import { StreamystatsPromotedWatchlists } from "@/components/home/StreamystatsPromotedWatchlists";
 import { StreamystatsRecommendations } from "@/components/home/StreamystatsRecommendations";
 import { ItemCardText } from "@/components/ItemCardText";
-import { MediaListSection } from "@/components/medialists/MediaListSection";
 import { libraryAccent, NeonBoard } from "@/constants/Colors";
 import { Sizes } from "@/constants/neon";
 import { Freshness } from "@/constants/queryFreshness";
@@ -73,15 +70,11 @@ import {
   pendingAccountSaveAtom,
   userAtom,
 } from "@/providers/JellyfinProvider";
-import {
-  OfflineModeProvider,
-  useOfflineMode,
-} from "@/providers/OfflineModeProvider";
+import { OfflineModeProvider } from "@/providers/OfflineModeProvider";
 import {
   useDismissedNextUp,
   useRefreshDismissedNextUp,
 } from "@/utils/atoms/dismissedNextUp";
-import { SortByOption, SortOrderOption } from "@/utils/atoms/filters";
 import { useSetPageAccent } from "@/utils/atoms/pageAccent";
 import { useSetting, useSettingsActions } from "@/utils/atoms/settings";
 import {
@@ -96,18 +89,7 @@ import {
   JUSTWATCH_HOME_ROWS,
 } from "@/utils/justWatchLists";
 import { storage } from "@/utils/mmkv";
-import {
-  markNavTap,
-  useFocusNavTimingStage,
-  useNavTimingStage,
-} from "@/utils/navTiming";
-import {
-  isRecommendedLibrary,
-  libraryGridPageSize,
-  libraryGridQueryOptions,
-  prefetchLibraryLanding,
-  resolveInitialMobileFilters,
-} from "@/utils/query/libraryQueries";
+import { useFocusNavTimingStage, useNavTimingStage } from "@/utils/navTiming";
 import { userViewsQuery } from "@/utils/query/userViews";
 import { serverHost } from "@/utils/serverHost";
 
@@ -147,16 +129,8 @@ type InfiniteScrollingCollectionListSection = {
   pageSize?: number;
   staleTime?: number;
   priority?: 1 | 2; // 1 = high priority (loads first), 2 = low priority
-  parentId?: string; // Library ID for "See All" navigation
   /** Recently Added: show names and "N New" on Season and Series cards. */
   recentlyAdded?: boolean;
-};
-
-type MediaListSectionType = {
-  type: "MediaListSection";
-  queryKey: (string | undefined)[];
-  queryFn: QueryFunction<BaseItemDto>;
-  priority?: 1 | 2;
 };
 
 type StreamingSection = {
@@ -174,7 +148,6 @@ type JustWatchSection = {
 
 type Section =
   | InfiniteScrollingCollectionListSection
-  | MediaListSectionType
   | StreamingSection
   | JustWatchSection;
 
@@ -272,7 +245,6 @@ const HomeSectionItem = memo<{
   excludeDismissedSeries: (item: BaseItemDto) => boolean;
   onHighPrioritySettled: (queryKey: (string | undefined | null)[]) => void;
   onRecentSettled: (queryKey: (string | undefined | null)[]) => void;
-  onSeeAll: (parentId: string) => void;
   isLast: boolean;
   streamyMovieRecs: boolean;
   streamySeriesRecs: boolean;
@@ -284,7 +256,6 @@ const HomeSectionItem = memo<{
   excludeDismissedSeries,
   onHighPrioritySettled,
   onRecentSettled,
-  onSeeAll,
   isLast,
   streamyMovieRecs,
   streamySeriesRecs,
@@ -300,17 +271,6 @@ const HomeSectionItem = memo<{
       onRecentSettled(section.queryKey);
     }
   }, [section, onHighPrioritySettled, onRecentSettled]);
-
-  const handlePressSeeAll = useMemo(() => {
-    if (
-      section.type !== "InfiniteScrollingCollectionList" ||
-      !section.parentId
-    ) {
-      return undefined;
-    }
-    const parentId = section.parentId;
-    return () => onSeeAll(parentId);
-  }, [section, onSeeAll]);
 
   const footer = isLast ? (
     <StreamystatsFooter
@@ -375,20 +335,7 @@ const HomeSectionItem = memo<{
             isHighPriority || !staggerLowPriority || allHighPrioritySettled
           }
           onSettled={needsSettledCallback ? handleSettled : undefined}
-          onPressSeeAll={handlePressSeeAll}
           recentlyAdded={section.recentlyAdded}
-        />
-        {footer}
-      </View>
-    );
-  }
-
-  if (section.type === "MediaListSection") {
-    return (
-      <View className='flex flex-col space-y-4'>
-        <MediaListSection
-          queryKey={section.queryKey}
-          queryFn={section.queryFn}
         />
         {footer}
       </View>
@@ -404,7 +351,6 @@ const HomeMobile = () => {
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
-  const isOffline = useOfflineMode();
   const { excludeItem: excludeDismissedSeries } = useDismissedNextUp();
   const insets = useSafeAreaInsets();
   const { refreshStreamyfinPluginSettings } = useSettingsActions();
@@ -520,14 +466,6 @@ const HomeMobile = () => {
     }, START_SYNC_DELAY_MS);
     return () => clearTimeout(timer);
   }, [syncDownloadedPlayback, invalidateCache]);
-
-  useEffect(() => {
-    if (Platform.isTV) {
-      navigation.setOptions({
-        headerLeft: () => null,
-      });
-    }
-  }, [navigation]);
 
   useEffect(() => {
     const unsubscribe = eventBus.on("scrollToTop", () => {
@@ -1074,73 +1012,6 @@ const HomeMobile = () => {
     [],
   );
 
-  const handleSeeAll = useCallback(
-    (parentId: string) => {
-      const nav = {
-        // Home's own stack, so Back returns to Home rather than
-        // walking the Library tab's history.
-        pathname: "/(auth)/(tabs)/(home)/library/[libraryId]" as const,
-        params: {
-          libraryId: parentId,
-          sortBy: SortByOption.DateCreated,
-          sortOrder: SortOrderOption.Descending,
-        },
-      };
-      markNavTap(nav);
-      if (
-        !isOffline &&
-        !Platform.isTV &&
-        onlineManager.isOnline() &&
-        api &&
-        user?.Id
-      ) {
-        const library = userViews?.find((view) => view.Id === parentId);
-        const screenWidth = Dimensions.get("window").width;
-        if (library && isRecommendedLibrary(library)) {
-          void prefetchLibraryLanding(
-            queryClient,
-            api,
-            user.Id,
-            library,
-            screenWidth,
-            { storage },
-          ).catch(() => undefined);
-        } else {
-          const filters = resolveInitialMobileFilters(
-            {
-              libraryId: parentId,
-              sortBy: SortByOption.DateCreated,
-              sortOrder: SortOrderOption.Descending,
-            },
-            storage,
-          );
-          void queryClient
-            .prefetchInfiniteQuery(
-              libraryGridQueryOptions({
-                api,
-                userId: user.Id,
-                libraryId: parentId,
-                collectionType: library?.CollectionType,
-                selectedGenres: filters.selectedGenres,
-                selectedYears: filters.selectedYears,
-                selectedTags: filters.selectedTags,
-                sortBy: [SortByOption.DateCreated],
-                sortOrder: [SortOrderOption.Descending],
-                filterBy: filters.filterBy,
-                searchTerm: "",
-                jumpStart: 0,
-                pageSize: libraryGridPageSize(screenWidth),
-                group: null,
-              }),
-            )
-            .catch(() => undefined);
-        }
-      }
-      router.push(nav as any);
-    },
-    [router, isOffline, api, user?.Id, userViews, queryClient],
-  );
-
   const homeHasContent = showSections && !l1 && sections.length > 0;
   const homeFullReady =
     homeHasContent &&
@@ -1186,7 +1057,6 @@ const HomeMobile = () => {
         excludeDismissedSeries={excludeDismissedSeries}
         onHighPrioritySettled={markSectionSettled}
         onRecentSettled={markRecentSettled}
-        onSeeAll={handleSeeAll}
         isLast={index === sectionsLength - 1}
         streamyMovieRecs={streamyStatsMovieRecommendations}
         streamySeriesRecs={streamyStatsSeriesRecommendations}
@@ -1199,7 +1069,6 @@ const HomeMobile = () => {
       excludeDismissedSeries,
       markSectionSettled,
       markRecentSettled,
-      handleSeeAll,
       sectionsLength,
       streamyStatsMovieRecommendations,
       streamyStatsSeriesRecommendations,

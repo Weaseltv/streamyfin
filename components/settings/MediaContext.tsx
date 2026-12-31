@@ -1,7 +1,4 @@
-import type {
-  CultureDto,
-  UserDto,
-} from "@jellyfin/sdk/lib/generated-client/models";
+import type { CultureDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { useAtomValue } from "jotai";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useMediaPreferences } from "@/hooks/useMediaPreferences";
@@ -11,7 +8,6 @@ import type { Settings } from "@/utils/atoms/settings";
 interface MediaContextType {
   settings: Settings | null;
   updateSettings: (update: Partial<Settings>) => void;
-  user: UserDto | undefined;
   cultures: CultureDto[];
   supportsOriginalAudioLanguage: boolean;
   isReady: boolean;
@@ -37,7 +33,6 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
   const {
     settings,
     updateMediaSettings,
-    user,
     cultures,
     supportsOriginalAudioLanguage,
     isReady,
@@ -47,7 +42,6 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     () => ({
       settings,
       updateSettings: updateMediaSettings,
-      user,
       cultures,
       supportsOriginalAudioLanguage,
       isReady,
@@ -55,7 +49,6 @@ export const MediaProvider = ({ children }: { children: ReactNode }) => {
     [
       settings,
       updateMediaSettings,
-      user,
       cultures,
       supportsOriginalAudioLanguage,
       isReady,

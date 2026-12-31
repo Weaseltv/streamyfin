@@ -15,8 +15,6 @@ interface Props {
   badge?: string | null;
   badgeColor?: string;
   size?: "normal" | "small";
-  /** Custom collection posters retain their artwork's 2:3 ratio. */
-  posterDimensions?: { w: number; h: number };
   /** False hides a show's unwatched-episode count (Recently Added). */
   unplayedCount?: boolean;
 }
@@ -29,7 +27,6 @@ export const ItemCard: React.FC<Props> = memo(function ItemCard({
   badge,
   badgeColor,
   size = "normal",
-  posterDimensions,
   unplayedCount,
 }) {
   if (orientation === "horizontal") {
@@ -57,14 +54,7 @@ export const ItemCard: React.FC<Props> = memo(function ItemCard({
       />
     );
   }
-  return (
-    <MoviePoster
-      item={item}
-      size={size}
-      badge={badge}
-      dimensions={posterDimensions}
-    />
-  );
+  return <MoviePoster item={item} size={size} badge={badge} />;
 });
 
 /** Card width for a rail, so snap offsets and skeletons agree with the cards. */
