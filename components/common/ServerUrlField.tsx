@@ -20,7 +20,7 @@ interface ServerUrlFieldProps {
    * the canonical URL when resolution succeeded, the raw trimmed input when
    * the server merely didn't answer (so a URL can still be saved while its
    * server is unreachable, e.g. a LAN address configured from elsewhere).
-   * Not called for unparseable input nor superseded (cancelled) attempts.
+   * Not called for unparseable input, another service nor superseded (cancelled) attempts.
    */
   onCommit?: (url: string, resolved: boolean) => void;
   label?: string;
@@ -110,8 +110,9 @@ export function ServerUrlField({
     // guard against a newer attempt having already claimed the ref.
     if (lastResolvedInput.current === input) lastResolvedInput.current = null;
     // Unreachable input is still worth persisting (the server may simply be
-    // unreachable from here right now); unparseable input is not.
-    if (result.reason !== "invalid") onCommit?.(input, false);
+    // unreachable from here right now); unparseable input and the address of
+    // another service are not.
+    if (result.reason === "unreachable") onCommit?.(input, false);
   }, [value, resolver, onChangeText, onResolved, onCommit]);
 
   const handleBlur = useCallback(() => {
