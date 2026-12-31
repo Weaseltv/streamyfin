@@ -34,10 +34,8 @@ import { StreamystatsRecommendations } from "@/components/home/StreamystatsRecom
 import { TVHeroCarousel } from "@/components/home/TVHeroCarousel";
 import { Loader } from "@/components/Loader";
 import { useScaledTVTypography } from "@/constants/TVTypography";
-import useRouter from "@/hooks/useAppRouter";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useRefreshLibraryOnFocus } from "@/hooks/useRefreshLibraryOnFocus";
-import { useInvalidatePlaybackProgressCache } from "@/hooks/useRevalidatePlaybackProgressCache";
 import { useTVItemActionModal } from "@/hooks/useTVItemActionModal";
 import {
   apiAtom,
@@ -76,7 +74,6 @@ const BACKDROP_DEBOUNCE_MS = 300;
 
 export const Home = () => {
   const typography = useScaledTVTypography();
-  const _router = useRouter();
   const { t } = useTranslation();
   const api = useAtomValue(apiAtom);
   const user = useAtomValue(userAtom);
@@ -85,14 +82,12 @@ export const Home = () => {
   const cacheVersion = useAtomValue(cacheVersionAtom);
   const insets = useSafeAreaInsets();
   const { settings } = useSettings();
-  const scrollRef = useRef<ScrollView>(null);
   const {
     isConnected,
     serverConnected,
     loading: retryLoading,
     retryCheck,
   } = useNetworkStatus();
-  const _invalidateCache = useInvalidatePlaybackProgressCache();
   const { showItemActions } = useTVItemActionModal();
 
   // Fallback refresh for newly added content when returning to the home screen
@@ -751,7 +746,6 @@ export const Home = () => {
       )}
 
       <ScrollView
-        ref={scrollRef}
         nestedScrollEnabled
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{

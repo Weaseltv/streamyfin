@@ -17,8 +17,6 @@ export interface TVSeriesSeasonCardProps {
   imageUrl: string | null;
   onPress: () => void;
   hasTVPreferredFocus?: boolean;
-  /** Setter function for the ref (for focus guide destinations) */
-  refSetter?: (ref: View | null) => void;
 }
 
 export const TVSeriesSeasonCard: React.FC<TVSeriesSeasonCardProps> = ({
@@ -27,7 +25,6 @@ export const TVSeriesSeasonCard: React.FC<TVSeriesSeasonCardProps> = ({
   imageUrl,
   onPress,
   hasTVPreferredFocus,
-  refSetter,
 }) => {
   const typography = useScaledTVTypography();
   const sizes = useScaledTVSizes();
@@ -102,7 +99,6 @@ export const TVSeriesSeasonCard: React.FC<TVSeriesSeasonCardProps> = ({
   return (
     <View style={{ width: sizes.posters.poster }}>
       <Pressable
-        ref={refSetter}
         onPress={onPress}
         onFocus={() => {
           setFocused(true);

@@ -28,7 +28,6 @@ interface SecurityOption {
   type: AccountSecurityType;
   titleKey: string;
   descriptionKey: string;
-  icon: keyof typeof Ionicons.glyphMap;
 }
 
 const SECURITY_OPTIONS: SecurityOption[] = [
@@ -36,19 +35,16 @@ const SECURITY_OPTIONS: SecurityOption[] = [
     type: "none",
     titleKey: "save_account.no_protection",
     descriptionKey: "save_account.no_protection_desc",
-    icon: "flash-outline",
   },
   {
     type: "pin",
     titleKey: "save_account.pin_code",
     descriptionKey: "save_account.pin_code_desc",
-    icon: "keypad-outline",
   },
   {
     type: "password",
     titleKey: "save_account.password",
     descriptionKey: "save_account.password_desc",
-    icon: "lock-closed-outline",
   },
 ];
 

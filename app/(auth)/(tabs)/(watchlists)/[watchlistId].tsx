@@ -7,7 +7,6 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   RefreshControl,
   ScrollView,
@@ -296,21 +295,6 @@ export default function WatchlistDetailScreen() {
         router.back();
       }
     };
-    if (Platform.isTV) {
-      Alert.alert(
-        t("watchlists.delete_confirm_title"),
-        t("watchlists.delete_confirm_message", { name: watchlist?.name }),
-        [
-          { text: t("watchlists.cancel_button"), style: "cancel" },
-          {
-            text: t("watchlists.delete_button"),
-            style: "destructive",
-            onPress: onConfirm,
-          },
-        ],
-      );
-      return;
-    }
     confirm({
       title: t("watchlists.delete_confirm_title"),
       message: t("watchlists.delete_confirm_message", {
@@ -370,21 +354,6 @@ export default function WatchlistDetailScreen() {
           watchlistName: watchlist?.name,
         });
       };
-      if (Platform.isTV) {
-        Alert.alert(
-          t("watchlists.remove_item_title"),
-          t("watchlists.remove_item_message", { name: item.Name }),
-          [
-            { text: t("watchlists.cancel_button"), style: "cancel" },
-            {
-              text: t("watchlists.remove_button"),
-              style: "destructive",
-              onPress: onConfirm,
-            },
-          ],
-        );
-        return;
-      }
       confirm({
         title: t("watchlists.remove_item_title"),
         message: t("watchlists.remove_item_message", { name: item.Name }),
@@ -532,7 +501,6 @@ export default function WatchlistDetailScreen() {
         keyExtractor={keyExtractor}
         drawDistance={GRID_DRAW_DISTANCE}
         overrideProps={GRID_OVERRIDE_PROPS}
-        onEndReachedThreshold={0.5}
         contentContainerStyle={contentContainerStyle}
         refreshControl={
           <RefreshControl

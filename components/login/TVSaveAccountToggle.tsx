@@ -7,7 +7,6 @@ interface TVSaveAccountToggleProps {
   value: boolean;
   onValueChange: (value: boolean) => void;
   label: string;
-  hasTVPreferredFocus?: boolean;
   disabled?: boolean;
 }
 
@@ -15,7 +14,6 @@ export const TVSaveAccountToggle: React.FC<TVSaveAccountToggleProps> = ({
   value,
   onValueChange,
   label,
-  hasTVPreferredFocus,
   disabled = false,
 }) => {
   const [isFocused, setIsFocused] = useState(false);
@@ -54,7 +52,6 @@ export const TVSaveAccountToggle: React.FC<TVSaveAccountToggleProps> = ({
       onPress={() => onValueChange(!value)}
       onFocus={handleFocus}
       onBlur={handleBlur}
-      hasTVPreferredFocus={hasTVPreferredFocus && !disabled}
       disabled={disabled}
       focusable={!disabled}
     >
