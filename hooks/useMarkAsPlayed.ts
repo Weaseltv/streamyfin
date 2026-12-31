@@ -32,7 +32,6 @@ export const useMarkAsPlayed = (items: BaseItemDto[], throwOnError = false) => {
       const itemIds = items.map((item) => item.Id).filter(Boolean) as string[];
 
       const previousQueriesByItemId = itemIds.map((itemId) => ({
-        itemId,
         queries: queryClient.getQueriesData<BaseItemDto | null>({
           queryKey: ["item", itemId],
         }),

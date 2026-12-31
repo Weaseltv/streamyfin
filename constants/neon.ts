@@ -72,8 +72,6 @@ export const Scrims = {
     NeonBoard.stage,
   ] as [string, string, string],
   backdropLocations: [0, 0.6, 1] as [number, number, number],
-  /** The player's bottom scrim: `#000` 0 → 0.85. */
-  player: ["rgba(0,0,0,0)", "rgba(0,0,0,0.85)"] as [string, string],
   /** Modal backdrop: `stage` at 0.6, flat. */
   modal: rgba(NeonBoard.stage, 0.6),
   /**

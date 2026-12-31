@@ -19,7 +19,6 @@ export type CardPrimary =
 
 export interface CardModel {
   events: RequestEvent[];
-  rows: RequestStatusItem[];
   /** The single row the card is about, when there is exactly one update. */
   single: RequestStatusItem | null;
   status: Text;
@@ -57,7 +56,6 @@ export function cardModel(
         : { kind: "details", requestId: rows[0].request.id };
   return {
     events,
-    rows,
     single,
     status: single
       ? single.stage.label

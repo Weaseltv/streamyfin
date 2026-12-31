@@ -34,10 +34,6 @@ export class ExchangeQueue {
     return () => this.listeners.delete(listener);
   }
 
-  get currentGeneration(): number {
-    return this.generation;
-  }
-
   async run<T>(
     task: (ctx: ExchangeContext) => Promise<T>,
   ): Promise<ExchangeOutcome<T>> {

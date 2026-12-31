@@ -75,7 +75,6 @@ export const useOrientation = () => {
 
   return {
     orientation,
-    setOrientation,
     lockOrientation,
     unlockOrientation,
   };

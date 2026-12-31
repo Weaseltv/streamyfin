@@ -186,9 +186,6 @@ export const useAddToWatchlist = () => {
       queryClient.invalidateQueries({
         queryKey: ["streamystats", "watchlistItems", variables.watchlistId],
       });
-      queryClient.invalidateQueries({
-        queryKey: ["streamystats", "itemInWatchlists", variables.itemId],
-      });
       if (variables.watchlistName) {
         toast.success(`Added to ${variables.watchlistName}`);
       } else {
@@ -246,9 +243,6 @@ export const useRemoveFromWatchlist = () => {
       });
       queryClient.invalidateQueries({
         queryKey: ["streamystats", "watchlistItems", variables.watchlistId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["streamystats", "itemInWatchlists", variables.itemId],
       });
       if (variables.watchlistName) {
         toast.success(`Removed from ${variables.watchlistName}`);

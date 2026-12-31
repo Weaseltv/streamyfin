@@ -1,7 +1,4 @@
-import type {
-  BaseItemDto,
-  ItemFields,
-} from "@jellyfin/sdk/lib/generated-client/models";
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api";
 import {
   type InfiniteData,
@@ -64,8 +61,6 @@ const STREAMING_SERVICES_CONCURRENCY = 2;
 const LIBRARY_COUNT_CONCURRENCY = 2;
 const IDLE_ARTWORK_CACHE_POLICY =
   Platform.OS === "android" ? ("disk" as const) : ("memory-disk" as const);
-
-const _KID_TITLE_FIELDS: ItemFields[] = ["Overview"];
 
 export interface UseHomeIdlePrefetchOptions {
   /** True when Home is focused, reachable, and rendering sections. */

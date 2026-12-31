@@ -430,7 +430,6 @@ export const useItemInWatchlists = (itemId: string | undefined) => {
       return {
         data: watchlistsContainingItem,
         isLoading: results.some((r) => r.isLoading),
-        isFetching: results.some((r) => r.isFetching),
       };
     },
   });
@@ -438,6 +437,5 @@ export const useItemInWatchlists = (itemId: string | undefined) => {
   return {
     data: combined.data,
     isLoading: watchlistsLoading || combined.isLoading,
-    isFetching: combined.isFetching,
   };
 };

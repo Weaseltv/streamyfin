@@ -92,16 +92,12 @@ export function useSearchResultPrefetch({
 
   const targetsRef = useRef({
     topMovie0,
-    topMovie1,
-    topEpisode0,
     topSeries0,
     topCollection0,
     topActor0,
   });
   targetsRef.current = {
     topMovie0,
-    topMovie1,
-    topEpisode0,
     topSeries0,
     topCollection0,
     topActor0,

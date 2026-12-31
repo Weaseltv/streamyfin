@@ -249,21 +249,8 @@ export const typeLabel = (item?: TypedItem | null): string | undefined => {
  */
 export const Colors = {
   primary: NeonBoard.volt,
-  primaryRGB: "rgb(198 255 0)",
-  primaryLightRGB: "rgb(198 255 0)",
   text: NeonBoard.text,
   background: NeonBoard.stage,
-  tint: NeonBoard.volt,
   icon: NeonBoard.mid,
-  tabIconDefault: NeonBoard.low,
-  tabIconSelected: NeonBoard.volt,
-  backgroundCanvas: NeonBoard.stage,
   surface: NeonBoard.card,
-  surfaceRaised: NeonBoard.card2,
-  border: NeonBoard.line2,
-  separator: NeonBoard.line,
-  textBody: NeonBoard.text,
-  textSecondary: NeonBoard.mid,
-  sectionLabel: NeonBoard.text,
-  destructive: NeonBoard.red,
 } as const;

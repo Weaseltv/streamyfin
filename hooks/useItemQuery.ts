@@ -7,18 +7,12 @@ import { useDownloadActions } from "@/providers/DownloadProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import { phoneSignal } from "@/utils/query/phoneSignal";
 import {
-  ALL_DETAIL_ITEM_FIELDS,
   DETAIL_ITEM_FIELDS,
   fetchItemDetail,
   itemDetailQueryKey,
 } from "@/utils/query/reusableItemMetadata";
 
-export {
-  ALL_DETAIL_ITEM_FIELDS,
-  DETAIL_ITEM_FIELDS,
-  fetchItemDetail,
-  itemDetailQueryKey,
-};
+export { DETAIL_ITEM_FIELDS, itemDetailQueryKey };
 
 // Helper to exclude specific fields
 export const excludeFields = (fieldsToExclude: ItemFields[]) => {

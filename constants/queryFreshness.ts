@@ -7,8 +7,6 @@
  * literal in a query is almost always that same bug.
  */
 export const Freshness = {
-  /** Live server state with no WebSocket push (sessions, playback negotiation). */
-  live: 0,
   /** Continue Watching, Next Up, and Kid continue rows. */
   progression: 30 * 1000,
   /** Default QueryClient staleTime for general catalog/browse queries. */

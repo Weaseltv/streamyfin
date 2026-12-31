@@ -12,11 +12,6 @@
  */
 export const Deadlines = {
   /**
-   * Ordinary metadata reads. Generous enough for a cold large library, short
-   * enough that a dead server surfaces as an error rather than a spinner.
-   */
-  metadata: 10_000,
-  /**
    * PlaybackInfo negotiation. Longer than metadata because the server may be
    * spinning up a transcode before it answers.
    */
