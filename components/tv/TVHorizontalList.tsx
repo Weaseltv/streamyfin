@@ -24,8 +24,6 @@ interface TVHorizontalListProps<T> {
   scrollViewRef?: React.RefObject<ScrollView | FlatList<T> | null>;
   /** Footer component (only for FlatList) */
   ListFooterComponent?: React.ReactElement | null;
-  /** Whether this is the first section (for initial focus) */
-  isFirstSection?: boolean;
   /** Loading state */
   isLoading?: boolean;
   /** Skeleton item count when loading */

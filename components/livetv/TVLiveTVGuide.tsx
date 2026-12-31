@@ -70,7 +70,6 @@ export const TVLiveTVGuide: React.FC = () => {
 
   // Scroll refs for synchronization
   const channelListRef = useRef<ScrollView>(null);
-  const mainVerticalRef = useRef<ScrollView>(null);
 
   // Focus guide refs for bidirectional navigation
   const [firstProgramRef, setFirstProgramRef] = useState<View | null>(null);
@@ -329,7 +328,6 @@ export const TVLiveTVGuide: React.FC = () => {
 
             {/* Programs grid - vertical scroll */}
             <ScrollView
-              ref={mainVerticalRef}
               onScroll={handleVerticalScroll}
               scrollEventThrottle={16}
               showsVerticalScrollIndicator={false}

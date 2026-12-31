@@ -5,13 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSegments } from "expo-router";
 import { useAtom, useAtomValue } from "jotai";
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Dimensions, ScrollView, TVFocusGuideView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -89,26 +83,6 @@ export const TVSeriesPage: React.FC<TVSeriesPageProps> = ({
   // Focus guide refs (using useState to trigger re-renders when refs are set)
   const [playButtonRef, setPlayButtonRef] = useState<View | null>(null);
   const [firstEpisodeRef, setFirstEpisodeRef] = useState<View | null>(null);
-
-  // ScrollView ref for page scrolling
-  const mainScrollRef = useRef<ScrollView>(null);
-  // ScrollView ref for scrolling back
-  const episodeListRef = useRef<ScrollView>(null);
-  const [focusedCount, setFocusedCount] = useState(0);
-  const prevFocusedCount = useRef(0);
-
-  // Track focus count for episode list
-  useEffect(() => {
-    prevFocusedCount.current = focusedCount;
-  }, [focusedCount]);
-
-  const handleEpisodeFocus = useCallback(() => {
-    setFocusedCount((c) => c + 1);
-  }, []);
-
-  const handleEpisodeBlur = useCallback(() => {
-    setFocusedCount((c) => Math.max(0, c - 1));
-  }, []);
 
   // Online queries must not depend on the download count: see series/[id].
   const offlineRevision = isOffline ? downloadedItems.length : 0;
@@ -401,7 +375,6 @@ export const TVSeriesPage: React.FC<TVSeriesPageProps> = ({
 
       {/* Main content */}
       <ScrollView
-        ref={mainScrollRef}
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingTop: insets.top + TOP_PADDING,
@@ -563,9 +536,6 @@ export const TVSeriesPage: React.FC<TVSeriesPageProps> = ({
             disabled={isSeasonModalVisible}
             onEpisodePress={handleEpisodePress}
             onEpisodeLongPress={showItemActions}
-            onFocus={handleEpisodeFocus}
-            onBlur={handleEpisodeBlur}
-            scrollViewRef={episodeListRef}
             firstEpisodeRefSetter={setFirstEpisodeRef}
             emptyText={t("item_card.no_episodes_for_this_season")}
             horizontalPadding={HORIZONTAL_PADDING}

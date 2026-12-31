@@ -176,9 +176,6 @@ function TVTabLayout() {
     (key: string) => {
       if (key === currentTab) return;
 
-      if (key === "(home)") eventBus.emit("scrollToTop");
-      if (key === "(search)") eventBus.emit("searchTabPressed");
-
       router.replace(`/(auth)/(tabs)/${key}`);
     },
     [currentTab, router],
@@ -252,12 +249,7 @@ export default function TabLayout() {
   );
 
   if (phoneProfilesEnabled && !user) {
-    return (
-      <>
-        {Platform.isTV && <TVHomeBackHandler />}
-        <WeaselSeerrAutoConnectController />
-      </>
-    );
+    return <WeaselSeerrAutoConnectController />;
   }
 
   if (IS_ANDROID_TV) {

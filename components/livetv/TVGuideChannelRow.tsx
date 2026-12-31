@@ -10,7 +10,6 @@ interface TVGuideChannelRowProps {
   minProgramWidth: number;
   hoursToShow: number;
   onProgramPress: (program: BaseItemDto) => void;
-  disabled?: boolean;
   firstProgramRefSetter?: (ref: View | null) => void;
 }
 
@@ -21,7 +20,6 @@ export const TVGuideChannelRow: React.FC<TVGuideChannelRowProps> = ({
   minProgramWidth,
   hoursToShow,
   onProgramPress,
-  disabled = false,
   firstProgramRefSetter,
 }) => {
   const isCurrentlyAiring = (program: BaseItemDto): boolean => {
@@ -106,7 +104,6 @@ export const TVGuideChannelRow: React.FC<TVGuideChannelRowProps> = ({
             width={width}
             isCurrentlyAiring={isCurrentlyAiring(program)}
             onPress={() => onProgramPress(program)}
-            disabled={disabled}
             refSetter={index === 0 ? firstProgramRefSetter : undefined}
           />
         </View>

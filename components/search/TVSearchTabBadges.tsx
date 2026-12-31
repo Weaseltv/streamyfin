@@ -9,14 +9,12 @@ export interface TVSearchTabBadgesProps {
   searchType: SearchType;
   setSearchType: (type: SearchType) => void;
   showDiscover: boolean;
-  disabled?: boolean;
 }
 
 export const TVSearchTabBadges: React.FC<TVSearchTabBadgesProps> = ({
   searchType,
   setSearchType,
   showDiscover,
-  disabled = false,
 }) => {
   const { t } = useTranslation();
 
@@ -38,14 +36,12 @@ export const TVSearchTabBadges: React.FC<TVSearchTabBadgesProps> = ({
         value={t("search.library")}
         hasActiveFilter={searchType === "Library"}
         onPress={() => setSearchType("Library")}
-        disabled={disabled}
       />
       <TVFilterButton
         label=''
         value={t("search.discover")}
         hasActiveFilter={searchType === "Discover"}
         onPress={() => setSearchType("Discover")}
-        disabled={disabled}
       />
     </View>
   );

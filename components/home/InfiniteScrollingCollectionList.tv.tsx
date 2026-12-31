@@ -27,9 +27,6 @@ import { SortByOption, SortOrderOption } from "@/utils/atoms/filters";
 import { useSettings } from "@/utils/atoms/settings";
 import { scaleSize } from "@/utils/scaleSize";
 
-// Extra padding to accommodate scale animation (1.05x) and glow shadow
-const _SCALE_PADDING = scaleSize(20);
-
 interface Props extends ViewProps {
   title?: string | null;
   orientation?: "horizontal" | "vertical";
@@ -46,7 +43,6 @@ interface Props extends ViewProps {
    */
   excludeItem?: (item: BaseItemDto) => boolean;
   pageSize?: number;
-  onPressSeeAll?: () => void;
   enabled?: boolean;
   isFirstSection?: boolean;
   onItemFocus?: (item: BaseItemDto) => void;
@@ -60,20 +56,9 @@ type PosterSizes = ReturnType<typeof useScaledTVPosterSizes>;
 const TVSeeAllCard: React.FC<{
   onPress: () => void;
   orientation: "horizontal" | "vertical";
-  disabled?: boolean;
-  onFocus?: () => void;
-  onBlur?: () => void;
   typography: Typography;
   posterSizes: PosterSizes;
-}> = ({
-  onPress,
-  orientation,
-  disabled,
-  onFocus,
-  onBlur,
-  typography,
-  posterSizes,
-}) => {
+}> = ({ onPress, orientation, typography, posterSizes }) => {
   const { t } = useTranslation();
   const width =
     orientation === "horizontal" ? posterSizes.episode : posterSizes.poster;
@@ -81,12 +66,7 @@ const TVSeeAllCard: React.FC<{
 
   return (
     <View style={{ width }}>
-      <TVFocusablePoster
-        onPress={onPress}
-        disabled={disabled}
-        onFocus={onFocus}
-        onBlur={onBlur}
-      >
+      <TVFocusablePoster onPress={onPress}>
         <View
           style={{
             width,
@@ -399,7 +379,6 @@ export const InfiniteScrollingCollectionList: React.FC<Props> = ({
                 <TVSeeAllCard
                   onPress={handleSeeAllPress}
                   orientation={orientation}
-                  disabled={disabled}
                   typography={typography}
                   posterSizes={posterSizes}
                 />

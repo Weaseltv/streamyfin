@@ -76,7 +76,6 @@ import { Freshness } from "@/constants/queryFreshness";
 import useRouter from "@/hooks/useAppRouter";
 import { useAvailableItemFilters } from "@/hooks/useAvailableItemFilters";
 import { useFilterReset } from "@/hooks/useFilterReset";
-import { useOrientation } from "@/hooks/useOrientation";
 import { useGlobalModalActions } from "@/providers/GlobalModalProvider";
 import { apiAtom, userAtom } from "@/providers/JellyfinProvider";
 import {
@@ -115,7 +114,6 @@ import {
   ALPHABET_RAIL_WIDTH,
   getLibraryLetter,
   getNextLibraryPage,
-  getPreviousLibraryPage,
   loadLibraryAlphabet,
 } from "@/utils/libraryAlphabet";
 import {
@@ -305,7 +303,6 @@ const SORT_ORDER_KEYS: SortOrderOption[] = sortOrderOptions.map((s) => s.key);
 
 const TV_ITEM_GAP = 20;
 const TV_HORIZONTAL_PADDING = 60;
-const _TV_SCALE_PADDING = 20;
 const TV_PLAYLIST_SQUARE_SIZE = 180;
 
 function readSavedPreferenceMap<T>(key: string): Record<string, T> {
@@ -1784,7 +1781,6 @@ const TVLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
   const [yearPreference, setYearPreference] = useAtom(yearPreferenceAtom);
   const [tagPreference, setTagPreference] = useAtom(tagPreferenceAtom);
 
-  useOrientation();
   const insets = useSafeAreaInsets();
   const [filtersReady, setFiltersReady] = useState(false);
 
@@ -2125,8 +2121,6 @@ const TVLibraryPage: React.FC<{ searchParams: LibraryRouteParams }> = ({
       queryFn: fetchItems,
       getNextPageParam: (lastPage, _pages, lastPageParam) =>
         getNextLibraryPage(lastPage, lastPageParam),
-      getPreviousPageParam: (_firstPage, _pages, firstPageParam) =>
-        getPreviousLibraryPage(firstPageParam, pageSize),
       initialPageParam: 0,
       staleTime:
         filterBy.length > 0 ||

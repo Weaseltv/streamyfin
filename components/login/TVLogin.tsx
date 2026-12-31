@@ -149,7 +149,6 @@ export const TVLogin: React.FC = () => {
   useEffect(() => {
     return () => {
       stopQuickConnectPolling();
-      setShowPairingQR(false);
     };
   }, [stopQuickConnectPolling]);
 

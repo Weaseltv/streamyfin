@@ -108,9 +108,6 @@ export const ItemContentTV: React.FC<ItemContentTVProps> = React.memo(
     // Auto-play theme music (handles fade in/out and cleanup)
     useTVThemeMusic(item?.Id);
 
-    // State for first episode card ref (used for focus guide)
-    const [_firstEpisodeRef, setFirstEpisodeRef] = useState<View | null>(null);
-
     // Fetch season episodes for episodes
     const { data: seasonEpisodes = [] } = useQuery({
       queryKey: ["episodes", item?.SeasonId],
@@ -244,11 +241,6 @@ export const ItemContentTV: React.FC<ItemContentTVProps> = React.memo(
 
     // TV Subtitle Modal hook
     const { showSubtitleModal } = useTVSubtitleModal();
-
-    // State for first actor card ref (used for focus guide)
-    const [_firstActorCardRef, setFirstActorCardRef] = useState<View | null>(
-      null,
-    );
 
     /** Existing label format on this screen; kept so the menus read the same. */
     const tvTrackLabel = useCallback(
@@ -949,7 +941,6 @@ export const ItemContentTV: React.FC<ItemContentTVProps> = React.memo(
                   currentEpisodeId={item.Id}
                   onEpisodePress={handleEpisodePress}
                   onEpisodeLongPress={showItemActions}
-                  firstEpisodeRefSetter={setFirstEpisodeRef}
                   horizontalPadding={insets.left + 80}
                 />
               </View>
@@ -970,7 +961,6 @@ export const ItemContentTV: React.FC<ItemContentTVProps> = React.memo(
                 cast={fullCast}
                 apiBasePath={api?.basePath}
                 onActorPress={handleActorPress}
-                firstActorRefSetter={setFirstActorCardRef}
                 horizontalPadding={insets.left + 80}
               />
             )}

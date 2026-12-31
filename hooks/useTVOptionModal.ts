@@ -10,8 +10,6 @@ interface ShowOptionsParams<T> {
   title: string;
   options: TVOptionItem<T>[];
   onSelect: (value: T) => void;
-  cardWidth?: number;
-  cardHeight?: number;
   deferApplyUntilDismissed?: boolean;
 }
 
@@ -25,8 +23,6 @@ export const useTVOptionModal = () => {
         title: params.title,
         options: params.options,
         onSelect: params.onSelect,
-        cardWidth: params.cardWidth,
-        cardHeight: params.cardHeight,
         deferApplyUntilDismissed: params.deferApplyUntilDismissed,
       });
       router.push("/(auth)/tv-option-modal");

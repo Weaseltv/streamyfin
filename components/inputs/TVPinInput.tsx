@@ -7,15 +7,12 @@ import {
   TextInput,
   type TextInputProps,
 } from "react-native";
-import { Text } from "@/components/common/Text";
 
 interface TVPinInputProps
   extends Omit<TextInputProps, "value" | "onChangeText" | "style"> {
   value: string;
   onChangeText: (text: string) => void;
   length?: number;
-  label?: string;
-  hasTVPreferredFocus?: boolean;
 }
 
 export interface TVPinInputRef {
@@ -28,7 +25,6 @@ const TVPinInputComponent = React.forwardRef<TVPinInputRef, TVPinInputProps>(
       value,
       onChangeText,
       length = 4,
-      label,
       hasTVPreferredFocus,
       placeholder,
       ...rest
@@ -84,7 +80,6 @@ const TVPinInputComponent = React.forwardRef<TVPinInputRef, TVPinInputProps>(
             },
           ]}
         >
-          {label && <Text style={styles.label}>{label}</Text>}
           <TextInput
             ref={inputRef}
             value={value}
@@ -123,12 +118,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 4,
     minWidth: 280,
-  },
-  label: {
-    fontSize: 14,
-    color: "rgba(255,255,255,0.6)",
-    marginBottom: 4,
-    marginTop: 8,
   },
   input: {
     fontSize: 24,

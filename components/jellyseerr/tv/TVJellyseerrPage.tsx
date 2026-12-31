@@ -242,11 +242,6 @@ export const TVJellyseerrPage: React.FC = () => {
     );
   }, [details, mediaType]);
 
-  const _allSeasonsAvailable = useMemo(
-    () => seasons.every((season) => season.status === MediaStatus.AVAILABLE),
-    [seasons],
-  );
-
   // Check if there are any requestable seasons (status === UNKNOWN)
   const hasRequestableSeasons = useMemo(
     () =>
@@ -305,11 +300,6 @@ export const TVJellyseerrPage: React.FC = () => {
       mediaId: Number(result.id!),
       mediaType: mediaType!,
       tvdbId: details?.externalIds?.tvdbId,
-      ...(mediaType === MediaType.TV && {
-        seasons: (details as TvDetails)?.seasons
-          ?.filter?.((s) => s.seasonNumber !== 0)
-          ?.map?.((s) => s.seasonNumber),
-      }),
     };
 
     if (hasAdvancedRequestPermission) {

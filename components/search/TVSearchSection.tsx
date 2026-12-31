@@ -41,7 +41,6 @@ export const TVSearchSection: React.FC<TVSearchSectionProps> = ({
   const sizes = useScaledTVSizes();
   const ITEM_GAP = sizes.gaps.item;
   const edgePadding = horizontalPadding ?? sizes.padding.horizontal;
-  const flatListRef = useRef<FlatList<BaseItemDto>>(null);
   const [focusedCount, setFocusedCount] = useState(0);
   const prevFocusedCount = useRef(0);
 
@@ -285,7 +284,6 @@ export const TVSearchSection: React.FC<TVSearchSectionProps> = ({
       </Text>
 
       <FlatList
-        ref={flatListRef}
         horizontal
         data={items}
         keyExtractor={(item) => item.Id!}

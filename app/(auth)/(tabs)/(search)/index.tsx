@@ -1179,7 +1179,6 @@ function TVSearchPageContainer() {
         params: {
           mediaTitle: item.title,
           releaseYear: String(new Date(item.releaseDate || "").getFullYear()),
-          canRequest: "true",
           posterSrc: jellyseerrApi?.imageProxy(item.posterPath) || "",
           mediaType: MediaType.MOVIE,
           id: String(item.id),
@@ -1198,7 +1197,6 @@ function TVSearchPageContainer() {
         params: {
           mediaTitle: item.name,
           releaseYear: String(new Date(item.firstAirDate || "").getFullYear()),
-          canRequest: "true",
           posterSrc: jellyseerrApi?.imageProxy(item.posterPath) || "",
           mediaType: MediaType.TV,
           id: String(item.id),

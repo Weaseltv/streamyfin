@@ -40,9 +40,6 @@ export const TVGaps = {
 
   /** Small gap for tight layouts */
   small: 12,
-
-  /** Large gap for spacious layouts */
-  large: 48,
 } as const;
 
 /**
@@ -54,9 +51,6 @@ export const TVPadding = {
 
   /** Padding to accommodate scale animations (1.05x) */
   scale: 20,
-
-  /** Vertical padding for content areas */
-  vertical: 24,
 
   /** Hero section height as percentage of screen height (0.0 - 1.0) */
   heroHeight: 0.6,
@@ -99,13 +93,11 @@ export type ScaledTVGaps = {
   item: number;
   section: number;
   small: number;
-  large: number;
 };
 
 export type ScaledTVPadding = {
   horizontal: number;
   scale: number;
-  vertical: number;
   heroHeight: number;
 };
 
@@ -139,14 +131,12 @@ export const useScaledTVSizes = (): ScaledTVSizes => {
       item: Math.round(scaleSize(TVGaps.item) * scale),
       section: Math.round(scaleSize(TVGaps.section) * scale),
       small: Math.round(scaleSize(TVGaps.small) * scale),
-      large: Math.round(scaleSize(TVGaps.large) * scale),
     },
     padding: {
       // Static: matches the native tvOS search bar inset, which is a fixed
       // point value and does not change with the typography scale setting.
       horizontal: TVPadding.horizontal,
       scale: Math.round(scaleSize(TVPadding.scale) * scale),
-      vertical: Math.round(scaleSize(TVPadding.vertical) * scale),
       heroHeight: TVPadding.heroHeight * scale,
     },
     animation: TVAnimation,

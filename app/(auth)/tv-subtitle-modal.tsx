@@ -256,7 +256,6 @@ const SubtitleResultCard = React.forwardRef<
           {/* Format */}
           <Text
             style={[
-              styles.resultMetaText,
               {
                 color: focused ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.5)",
                 fontSize: scaleSize(12),
@@ -277,7 +276,6 @@ const SubtitleResultCard = React.forwardRef<
                 />
                 <Text
                   style={[
-                    styles.resultMetaText,
                     {
                       color: focused
                         ? "rgba(0,0,0,0.6)"
@@ -301,7 +299,6 @@ const SubtitleResultCard = React.forwardRef<
               />
               <Text
                 style={[
-                  styles.resultMetaText,
                   {
                     color: focused
                       ? "rgba(0,0,0,0.6)"
@@ -544,7 +541,6 @@ export default function TVSubtitleModal() {
   const [hasSearchedThisSession, setHasSearchedThisSession] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [isTabContentReady, setIsTabContentReady] = useState(false);
-  const firstTrackRef = useRef<View>(null);
 
   const overlayOpacity = useRef(new Animated.Value(0)).current;
   const sheetTranslateY = useRef(new Animated.Value(300)).current;
@@ -556,15 +552,10 @@ export default function TVSubtitleModal() {
     searchResults,
     search,
     downloadAsync,
-    reset,
   } = useRemoteSubtitles({
     itemId: modalState?.item?.Id ?? "",
     item: modalState?.item ?? ({} as any),
-    mediaSourceId: modalState?.mediaSourceId,
   });
-
-  const resetRef = useRef(reset);
-  resetRef.current = reset;
 
   const subtitleTracks = modalState?.subtitleTracks ?? [];
   const currentSubtitleIndex = modalState?.currentSubtitleIndex ?? -1;
@@ -753,7 +744,6 @@ export default function TVSubtitleModal() {
       value: -1,
       selected: currentSubtitleIndex === -1,
       setTrack: () => modalState?.onDisableSubtitles?.(),
-      isLocal: false,
     };
     const options = subtitleTracks.map((track: Track) => ({
       label: track.name,
@@ -763,7 +753,6 @@ export default function TVSubtitleModal() {
       value: track.index,
       selected: track.index === currentSubtitleIndex,
       setTrack: track.setTrack,
-      isLocal: track.isLocal ?? false,
     }));
     return [noneOption, ...options];
   }, [subtitleTracks, currentSubtitleIndex, t, modalState]);
@@ -827,11 +816,6 @@ export default function TVSubtitleModal() {
                   {trackOptions.map((option, index) => (
                     <TVTrackCard
                       key={option.value}
-                      ref={
-                        index === initialSelectedTrackIndex
-                          ? firstTrackRef
-                          : undefined
-                      }
                       label={option.label}
                       sublabel={option.sublabel}
                       selected={option.selected}
@@ -969,12 +953,7 @@ export default function TVSubtitleModal() {
                       size={scaleSize(16)}
                       color='rgba(255,255,255,0.4)'
                     />
-                    <Text
-                      style={[
-                        styles.apiKeyHintText,
-                        { fontSize: scaleSize(12) },
-                      ]}
-                    >
+                    <Text style={[{ fontSize: scaleSize(12) }]}>
                       {t("player.add_opensubtitles_key_hint") ||
                         "Add OpenSubtitles API key in settings for client-side fallback"}
                     </Text>
@@ -1237,7 +1216,6 @@ const styles = StyleSheet.create({
     gap: scaleSize(12),
     marginBottom: scaleSize(8),
   },
-  resultMetaText: {},
   ratingContainer: {
     flexDirection: "row",
     alignItems: "center",
@@ -1303,7 +1281,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: scaleSize(48),
     paddingTop: scaleSize(8),
   },
-  apiKeyHintText: {},
   // Settings tab styles
   settingsScroll: {
     maxHeight: scaleSize(300),

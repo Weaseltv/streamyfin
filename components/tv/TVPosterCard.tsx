@@ -50,8 +50,6 @@ export interface TVPosterCardProps {
 
   /** Shows a "Now Playing" badge on the card */
   isCurrent?: boolean;
-  /** Show a play button overlay */
-  showPlayButton?: boolean;
 
   // Handlers
   onPress: () => void;
@@ -105,7 +103,6 @@ export const TVPosterCard: React.FC<TVPosterCardProps> = ({
   disabled = false,
   focusableWhenDisabled = false,
   isCurrent = false,
-  showPlayButton = false,
   onPress,
   onLongPress,
   onFocus: onFocusProp,
@@ -414,23 +411,6 @@ export const TVPosterCard: React.FC<TVPosterCardProps> = ({
     </View>
   ) : null;
 
-  // Play button overlay component
-  const PlayButtonOverlay = showPlayButton ? (
-    <View
-      style={{
-        position: "absolute",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <Ionicons name='play-circle' size={scaleSize(56)} color='white' />
-    </View>
-  ) : null;
-
   // Render poster image
   const renderPosterImage = () => {
     // Empty placeholder when no URL
@@ -463,7 +443,6 @@ export const TVPosterCard: React.FC<TVPosterCardProps> = ({
             width={width}
             style={{ width }}
           />
-          {PlayButtonOverlay}
           {NowPlayingBadge}
           {/*
             The glass view draws the watched checkmark natively but cannot show
@@ -501,7 +480,6 @@ export const TVPosterCard: React.FC<TVPosterCardProps> = ({
             height: "100%",
           }}
         />
-        {PlayButtonOverlay}
         {NowPlayingBadge}
         {showWatchedIndicator && <WatchedIndicator item={item} />}
         <ProgressBar item={item} />
