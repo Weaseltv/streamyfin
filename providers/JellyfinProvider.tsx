@@ -198,8 +198,12 @@ export function getInflightServerValidation(
 }
 
 function getCachedDeviceName(): string {
-  const cached = storage.getString(CACHED_DEVICE_NAME_KEY);
-  if (cached) return cached;
+  try {
+    const cached = storage.getString(CACHED_DEVICE_NAME_KEY);
+    if (cached) return cached;
+  } catch (e) {
+    console.error("Failed to read the device name:", e);
+  }
   return Platform.OS === "android"
     ? Platform.isTV
       ? "Android TV"
@@ -1720,9 +1724,9 @@ export const JellyfinProvider: React.FC<{
 
   useEffect(() => {
     const initializeJellyfin = async () => {
-      if (!jellyfin) return;
-
       try {
+        if (!jellyfin) return;
+
         // Run migration to multi-account format (once)
         await migrateToMultiAccount();
 
