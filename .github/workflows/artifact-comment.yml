@@ -247,12 +247,9 @@ jobs:
 
                   if (job) {
                     buildStatuses[platform] = {
-                      name: job.name,
                       status: job.status,
                       conclusion: job.conclusion,
                       url: job.html_url,
-                      runId: latestAppsRun.id,
-                      created_at: job.started_at || latestAppsRun.created_at,
                       started_at: job.started_at,
                       completed_at: job.completed_at
                     };
@@ -260,12 +257,9 @@ jobs:
                   } else {
                     console.log(`No job found for ${platform}, using workflow status as fallback`);
                     buildStatuses[platform] = {
-                      name: latestAppsRun.name,
                       status: latestAppsRun.status,
                       conclusion: latestAppsRun.conclusion,
                       url: latestAppsRun.html_url,
-                      runId: latestAppsRun.id,
-                      created_at: latestAppsRun.created_at,
                       started_at: latestAppsRun.run_started_at,
                       completed_at: latestAppsRun.updated_at
                     };

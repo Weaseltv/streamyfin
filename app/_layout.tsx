@@ -240,10 +240,8 @@ const checkAndRequestPermissions = async () => {
       granted = status === "granted";
       if (granted) {
         writeToLog("INFO", "Notification permissions granted.");
-        console.log("Notification permissions granted.");
       } else {
         writeToLog("ERROR", "Notification permissions denied.");
-        console.log("Notification permissions denied.");
       }
       storage.set("hasAskedForNotificationPermission", "true");
     } else {
@@ -255,7 +253,6 @@ const checkAndRequestPermissions = async () => {
           "ERROR",
           "Notification permissions denied (already asked before).",
         );
-        console.log("Notification permissions denied (already asked before).");
       }
     }
     return granted;

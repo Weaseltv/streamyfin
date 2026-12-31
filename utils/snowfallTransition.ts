@@ -34,7 +34,6 @@ export function pauseSnowfallForTransition(
 ): void {
   if (resumeTimer !== null) {
     clearTimeout(resumeTimer);
-    resumeTimer = null;
   }
   const safeTimeout =
     Number.isFinite(timeoutMs) && timeoutMs > 0

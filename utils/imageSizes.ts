@@ -42,16 +42,12 @@ export const ImageWidths = {
   channelLogo: imageWidthFor(44),
   /** Cast/crew and artist avatars. */
   avatar: imageWidthFor(80),
-  /** Small poster rails (Sizes.posterSmall.w = 116). */
-  posterSmall: imageWidthFor(116),
   /**
    * Canonical mobile portrait poster width shared across Home rails, Library
    * grids, Collections, Watchlist, Search, and Movie/Series detail pages so
    * tapping any card hits RAM cache in 0ms (384px on 3x iPhone, 256px on 2x).
    */
   posterCanonical: imageWidthFor(116),
-  /** Standard poster (Sizes.poster.w = 132). */
-  poster: imageWidthFor(132),
   /** Canonical episode still thumbnail width (384px on 3x iPhone, 256px on 2x). */
   episodeThumb: imageWidthFor(128),
   /** Landscape thumbnails (Sizes.thumb.w = 212). */

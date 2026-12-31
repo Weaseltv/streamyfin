@@ -16,7 +16,6 @@ const QUERIES_TO_INVALIDATE = [
   ["AllEpisodes"],
   ["actor"],
   ["home"],
-  ["downloadedItems"],
 ] as const;
 
 /**

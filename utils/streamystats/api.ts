@@ -81,23 +81,6 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
     ) as Promise<StreamystatsSearchIdsResponse>;
   };
 
-  const searchFull = async (
-    query: string,
-    type?: StreamystatsSearchParams["type"],
-    limit?: number,
-    signal?: AbortSignal,
-  ): Promise<StreamystatsSearchFullResponse> => {
-    return search(
-      {
-        q: query,
-        format: "full",
-        type,
-        limit,
-      },
-      signal,
-    ) as Promise<StreamystatsSearchFullResponse>;
-  };
-
   const getRecommendations = async (
     params: StreamystatsRecommendationsParams,
     signal?: AbortSignal,
@@ -327,7 +310,6 @@ export const createStreamystatsApi = (config: StreamystatsApiConfig) => {
   return {
     search,
     searchIds,
-    searchFull,
     getRecommendations,
     getRecommendationIds,
     getPromotedWatchlists,

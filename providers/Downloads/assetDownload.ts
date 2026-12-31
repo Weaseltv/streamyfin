@@ -24,7 +24,6 @@ export async function downloadPreparationFile(
       throw new Error("download_asset_http_failure");
     // Small files can finish without a native progress callback.
     stage.progress(file.size);
-    return file;
   } finally {
     stage.signal.removeEventListener("abort", abort);
     if (stage.signal.aborted) {

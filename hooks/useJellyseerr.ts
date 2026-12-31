@@ -137,7 +137,6 @@ export const clearJellyseerrStorageData = () => {
 export enum Endpoints {
   STATUS = "/status",
   API_V1 = "/api/v1",
-  SEARCH = "/search",
   REQUEST = "/request",
   PERSON = "/person",
   COMBINED_CREDITS = "/combined_credits",
@@ -878,16 +877,6 @@ export const useJellyseerr = () => {
     [jellyseerrApi, queryClient],
   );
 
-  const jellyseerrRegion = useMemo(
-    // streamingRegion and discoverRegion exists. region doesn't
-    () => jellyseerrUser?.settings?.discoverRegion || "US",
-    [jellyseerrUser],
-  );
-
-  const jellyseerrLocale = useMemo(() => {
-    return jellyseerrUser?.settings?.locale || "en";
-  }, [jellyseerrUser]);
-
   return useMemo(
     () => ({
       jellyseerrApi,
@@ -897,9 +886,6 @@ export const useJellyseerr = () => {
       isJellyseerrMovieOrTvResult,
       getTitle: getJellyseerrTitle,
       getYear: getJellyseerrYear,
-      getMediaType: getJellyseerrMediaType,
-      jellyseerrRegion,
-      jellyseerrLocale,
       requestMedia,
     }),
     [
@@ -907,8 +893,6 @@ export const useJellyseerr = () => {
       jellyseerrUser,
       setJellyseerrUser,
       clearAllJellyseerData,
-      jellyseerrRegion,
-      jellyseerrLocale,
       requestMedia,
     ],
   );

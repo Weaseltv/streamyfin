@@ -1,8 +1,6 @@
 declare global {
   interface Number {
     bytesToReadable(decimals?: number): string;
-    secondsToMilliseconds(): number;
-    minutesToMilliseconds(): number;
   }
 }
 
@@ -17,14 +15,6 @@ Number.prototype.bytesToReadable = function (decimals = 2) {
   const i = Math.floor(Math.log(bytes) / Math.log(k));
 
   return `${Number.parseFloat((bytes / k ** i).toFixed(dm))} ${sizes[i]}`;
-};
-
-Number.prototype.secondsToMilliseconds = function () {
-  return this.valueOf() * 1000;
-};
-
-Number.prototype.minutesToMilliseconds = function () {
-  return this.valueOf() * (60).secondsToMilliseconds();
 };
 
 export {};

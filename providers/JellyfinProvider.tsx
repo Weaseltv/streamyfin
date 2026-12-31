@@ -525,7 +525,6 @@ interface LoginOptions {
 }
 
 interface JellyfinContextValue {
-  discoverServers: (url: string) => Promise<Server[]>;
   setServer: (server: Server) => Promise<void>;
   removeServer: () => void;
   login: (
@@ -1184,17 +1183,7 @@ export const JellyfinProvider: React.FC<{
     [pollQuickConnect],
   );
 
-  useEffect(() => {
-    store.set(apiAtom, api);
-  }, [api]);
-
   useInterval(pollQuickConnect, isPolling ? 1000 : null);
-
-  const discoverServers = async (url: string): Promise<Server[]> => {
-    const servers =
-      await jellyfin?.discovery.getRecommendedServerCandidates(url);
-    return servers?.map((server) => ({ address: server.address })) || [];
-  };
 
   const setServerMutation = useMutation({
     mutationFn: async (server: Server) => {
@@ -2001,7 +1990,6 @@ export const JellyfinProvider: React.FC<{
 
   const latestActionsRef = useRef<JellyfinContextValue>(null!);
   latestActionsRef.current = {
-    discoverServers,
     setServer: (server) => setServerMutation.mutateAsync(server),
     removeServer: () => removeServerMutation.mutateAsync(),
     login: (username, password, serverName, options) =>
@@ -2029,8 +2017,6 @@ export const JellyfinProvider: React.FC<{
   // JellyfinProvider never cascade re-renders to context consumers.
   const contextValue = useMemo<JellyfinContextValue>(
     () => ({
-      discoverServers: (...args) =>
-        latestActionsRef.current.discoverServers(...args),
       setServer: (...args) => latestActionsRef.current.setServer(...args),
       removeServer: () => latestActionsRef.current.removeServer(),
       login: (...args) => latestActionsRef.current.login(...args),

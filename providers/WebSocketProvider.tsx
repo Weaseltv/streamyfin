@@ -422,10 +422,8 @@ export const WebSocketProvider = ({ children }: WebSocketProviderProps) => {
   useEffect(() => {
     const handleAppStateChange = (state: AppStateStatus) => {
       if (state === "background" || state === "inactive") {
-        console.log("App moving to background, closing WebSocket...");
         closeSocket(ws);
       } else if (state === "active" && wsStartupReady) {
-        console.log("App coming to foreground, reconnecting WebSocket...");
         connectWebSocket();
       }
     };

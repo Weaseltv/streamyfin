@@ -23,10 +23,8 @@ const KIND_BY_PATHNAME: Record<string, NavTimingKind> = {
   "/items/page": "item",
   "/collections/[collectionId]": "collection",
   "/[libraryId]": "library",
-  "/library/[libraryId]": "library",
   "/(auth)/(tabs)/(home)/library/[libraryId]": "library",
   "/persons/[personId]": "person",
-  "/jellyseerr/page": "jellyseerr",
   "/jellyseerr/person/[personId]": "jellyseerr-person",
   "/livetv": "livetv",
 };

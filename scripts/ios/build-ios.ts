@@ -268,7 +268,6 @@ interface Device {
   udid: string;
   name: string;
   state: string;
-  isSimulator: boolean;
 }
 
 // =============================================================================
@@ -733,7 +732,6 @@ function getAvailableSimulators(): Device[] {
           udid: device.udid,
           name: device.name,
           state: device.state,
-          isSimulator: true,
         });
       }
     }
@@ -1168,11 +1166,6 @@ process.on("SIGTERM", handleExit("SIGTERM", 143));
 // =============================================================================
 
 interface AppConfig {
-  expo?: {
-    ios?: {
-      bundleIdentifier?: string;
-    };
-  };
   ios?: {
     bundleIdentifier?: string;
   };

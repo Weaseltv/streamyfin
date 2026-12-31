@@ -22,7 +22,6 @@ import {
   resolveEffectiveSettings,
 } from "./settingsOverrides";
 
-const _STREAMYFIN_PLUGIN_ID = "1e9e5d386e6746158719e98a5c34f004";
 const STREAMYFIN_PLUGIN_SETTINGS = "STREAMYFIN_PLUGIN_SETTINGS";
 
 export type DownloadQuality = "original" | "high" | "low";
