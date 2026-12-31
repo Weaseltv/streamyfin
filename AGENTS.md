@@ -63,30 +63,46 @@ The same publish path serves WeaselPlex, so these rules apply here too.
   doesn't keep a stale copy.
 - **Report what you published:** product, versionName, versionCode and the deployment id.
 
-## Machines: work on the machine the thread was opened on (owner, 2026-10-12)
+## Machines: use every free worker, never queue (owner, 2026-12-30)
 
-The owner works on the WeaselTV repos from four T3 machines and spreads threads
-between them to balance load: the T3 VPS (`srv1160496`, `100.72.23.45`), the ThinkCentre
-(`justin-ThinkCentre-M73`, SSH alias `thinkcentre`, `100.87.100.109`), the
-OVH worker (`t3-ovh`, SSH alias `t3-ovh`, `100.115.38.48`; added 2026-10-31) and
-the owner's laptop (`dell-laptop`, SSH alias `dell-laptop`, `100.117.114.40`; added
-2026-12-29).
-None is the default. Follow these rules even when Notion is
-unavailable or has not been read.
+The owner pays for several workers to speed work up and never have queuing. Any thread may use any
+of them for any part of its job, without asking. This replaces the 2026-10-12 rule that kept a
+thread's work on the machine it was opened on. If an old branch, plan, runbook, Notion page or
+thread still says that, this section wins.
 
-- Do all of a thread's work on the machine the owner opened it on: editing,
-  builds, tests and file transfers. Run `hostname` if unsure.
+| Worker (`hostname`) | SSH alias | Size | Use it for |
+|---|---|---|---|
+| `dell-laptop` (`100.117.114.40`) | `dell-laptop` | 12 CPUs, 12 GB | builds, tests, emulators |
+| `justin-ThinkCentre-M73` (`100.87.100.109`) | `thinkcentre` | 8 CPUs, 15 GB | builds, tests, emulators |
+| `t3-ovh` (`100.115.38.48`) | `t3-ovh` | 6 CPUs, 11 GB, small disk | builds, tests, emulators |
+| `srv1160496`, the T3 VPS (`100.72.23.45`) | `srv1160496` | 4 CPUs, 15 GB, no KVM | builds and tests, no emulators |
+
+- Before a heavy job (a full build, a test suite, an emulator), look at all four and start it on a
+  free one. Never wait for a busy machine's build lock while another suitable worker is free:
+
+```bash
+check='echo "$(hostname): load $(cut -d" " -f1 /proc/loadavg) of $(nproc) CPUs, $(free -g | awk "/^Mem/{print \$7}") GB memory free, $(df -h / | awk "END{print \$4}") disk free, build lock $(flock -n /tmp/thinkcentre-build.lock true && echo free || echo busy)"'
+bash -c "$check"
+for h in dell-laptop thinkcentre t3-ovh srv1160496; do
+  ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$h" "$check" 2>/dev/null || echo "$h: no answer (normal for the machine you are on)" &
+done; wait
+```
+
+- Split work that doesn't depend on each other: one branch's checks per worker, modules of a long
+  test run over two workers, or a separate thread or subagent on each worker.
+- Run one heavy job at a time per worker, under that worker's lock
+  (`flock /tmp/thinkcentre-build.lock`). Only when every suitable worker is busy may a job wait.
+- Move code through GitHub only: push the branch, then make a new worktree on the other worker.
+  Never change one branch on two machines at once, and never copy credentials between machines.
+- Remove what you made on the other worker when you are done, and say in your report which worker
+  ran what.
+- Rules that send a kind of job to a specific machine still apply: iOS only on the M4 and never
+  Android there, and release signing only where the key already is.
+- Never build or test on production (NC1).
 - Identify a machine by hostname, never by matching an IP address to
   documentation: addresses get reused. 135.148.43.25 was the old production
   server until 2026-10-27 and is now t3-ovh.
-- Never move a thread's work to another machine. That includes falling back
-  when a build or connection fails, the machine is busy, or an old procedure or
-  Notion log names another machine. Stop and report instead. Move work only
-  when the owner says so for that task.
-- Rules that send a kind of job to a specific machine still apply (iOS on the
-  M4, never Android there). Within those rules, use the thread's machine.
-- The one routine cross-machine action is the git refresh below. It only
-  fetches and fast-forwards; it never builds, edits or transfers files.
+- Follow these rules even when Notion is unavailable or has not been read.
 
 ### Keep all four machines' code current
 
