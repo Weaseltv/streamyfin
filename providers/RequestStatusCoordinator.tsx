@@ -677,6 +677,10 @@ export function RequestStatusCoordinator() {
         return;
       }
 
+      // What was requested (its row) or cancelled (null) here since the current
+      // read of the list began. That read may be from before the change.
+      const changedHere = new Map<number, RequestStatusItem | null>();
+
       // Verified: this person's rows from here on.
       const seed = (request: OwnRequest): boolean => {
         if (!isCurrent()) return false;
@@ -696,10 +700,12 @@ export function RequestStatusCoordinator() {
         );
         writeJournal(storage, scopeKey, seeded);
         journal = seeded;
+        const row: RequestStatusItem = { request, stage, fresh: true };
+        changedHere.set(request.id, row);
         setQueue((latest) => {
           if (latest.scopeKey !== scopeKey) return latest;
           const items = [
-            { request, stage, fresh: true },
+            row,
             ...latest.items.filter((i) => i.request.id !== request.id),
           ];
           if (!Platform.isTV) {
@@ -722,6 +728,7 @@ export function RequestStatusCoordinator() {
       };
       let cancelRefresh: ReturnType<typeof setTimeout> | null = null;
       const forget = (id: number) => {
+        changedHere.set(id, null);
         const forgottenMedia = store
           .get(requestQueueAtom)
           .items.find((i) => i.request.id === id)?.request;
@@ -884,6 +891,7 @@ export function RequestStatusCoordinator() {
         wokeManually = false;
         setQueue((q) => (isCurrent() ? { ...q, loading: true } : q));
         const previous = store.get(requestQueueAtom);
+        changedHere.clear();
         try {
           const result = await syncOwnRequests(readApi(client), {
             seerrUserId,
@@ -899,7 +907,13 @@ export function RequestStatusCoordinator() {
           });
           if (result.kind === "superseded" || !isCurrent()) return;
           missing = result.missing;
-          for (const item of result.items)
+          const items = result.items.filter(
+            (i) => changedHere.get(i.request.id) !== null,
+          );
+          for (const [id, row] of changedHere)
+            if (row && !items.some((i) => i.request.id === id))
+              items.unshift(row);
+          for (const item of items)
             if (item.fresh) snapshotOnly.delete(item.request.id);
           // Fold in journal changes made meanwhile (the queue was seen) before folding the read.
           const latest = store.get(requestQueueAtom);
@@ -907,7 +921,7 @@ export function RequestStatusCoordinator() {
             journal = latest.journal;
           const next = trackEvents(
             journal,
-            result.items,
+            items,
             scopeKey,
             result.confirmedGone,
             store.get(requestQueueVisibleAtom),
@@ -921,7 +935,7 @@ export function RequestStatusCoordinator() {
               storage,
               scopeKey,
               seerrUserId,
-              result.items,
+              items,
               result.syncComplete,
               now,
             );
@@ -930,7 +944,7 @@ export function RequestStatusCoordinator() {
             isCurrent()
               ? {
                   ...q,
-                  items: result.items,
+                  items,
                   journal,
                   loading: false,
                   lastUpdated: now,
@@ -941,7 +955,7 @@ export function RequestStatusCoordinator() {
                 }
               : q,
           );
-          prefetchMissingMetadata(result.items);
+          prefetchMissingMetadata(items);
           failures = nextFailures(failures, true);
         } catch (error) {
           if (!isCurrent()) return;
